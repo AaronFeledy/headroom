@@ -34,10 +34,13 @@ func Test_Load_returns_defaults_when_config_file_missing(t *testing.T) {
 	if cfg.PollInterval != 60*time.Second {
 		t.Fatalf("PollInterval = %s, want 60s", cfg.PollInterval)
 	}
-	for _, name := range []string{"claude", "codex", "cursor", "grok", "opencodego"} {
+	for _, name := range []string{"claude", "codex", "cursor", "grok", "opencodego", "musecode"} {
 		if got := cfg.Providers[name].Enabled; !got {
 			t.Fatalf("%s provider enabled = %v, want true", name, got)
 		}
+	}
+	if antigravity, ok := cfg.Providers["antigravity"]; !ok || antigravity.Enabled {
+		t.Fatalf("antigravity provider = %+v (present %v), want present and disabled", antigravity, ok)
 	}
 	if cfg.Providers["claude"].CredentialsPath != "" {
 		t.Fatalf("claude CredentialsPath = %q, want empty for discovery", cfg.Providers["claude"].CredentialsPath)

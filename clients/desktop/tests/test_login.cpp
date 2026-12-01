@@ -14,6 +14,7 @@
 #include <QSslServer>
 #include <QTemporaryDir>
 #include <QScopeGuard>
+#include <tuple>
 
 namespace {
 QByteArray proofJson(const QByteArray &nonce, const QByteArray &token, const QSslCertificate &certificate) {
@@ -144,6 +145,16 @@ private slots:
         auth["sign_in_command"] = QVariant(); row["auth"] = auth;
         QCOMPARE(LoginCopy::compose(row, "local", "disabled")["lines"].toStringList(),
             (QStringList{"Headroom couldn't find an OpenCode Go sign-in.", "OpenCode's database could not be read. Will retry."}));
+    }
+    void cliProviderSignInCopy() {
+        for (const auto &[name, command, expected] : {
+                std::tuple{"MuseCode", "muse", "Headroom couldn't find a Muse Code sign-in."},
+                std::tuple{"Antigravity", "agy", "Headroom couldn't find an Antigravity sign-in."}}) {
+            auto row = provider("signed_out", "cli", name); row["provider_name"] = name;
+            auto auth = row["auth"].toMap(); auth["sign_in_command"] = command; row["auth"] = auth;
+            QCOMPARE(LoginCopy::compose(row, "local", "disabled")["lines"].toStringList(),
+                (QStringList{expected, QString("Run %1 on this computer.").arg(command)}));
+        }
     }
     void proofVerification() {
         const QByteArray nonce(64, 'a'), token("synthetic-token");

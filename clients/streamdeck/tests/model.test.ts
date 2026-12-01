@@ -48,6 +48,21 @@ test("OpenCode Go keys use the OpenCodeGo identifier, display name and stable me
   assert.equal(keyView(ready, { provider: "OpenCodeGo", bucket: "monthly" }, now).value, "55%");
   assert.equal(keyView(ready, { provider: "Codex" }, now).value, "Disabled");
 });
+test("Muse Code and Antigravity keys use their API identifiers, display names and meters", () => {
+  const muse = { ...provider, provider_name: "MuseCode", provider_type: "MuseCode", buckets: [
+    { ...provider.buckets[0], id: "session", label: "5-Hour", utilization: 15 },
+    { ...provider.buckets[1], id: "weekly", label: "Weekly", utilization: 5 }] };
+  const antigravity = { ...provider, provider_name: "Antigravity", provider_type: "Antigravity", buckets: [
+    { ...provider.buckets[1], id: "weekly", label: "Gemini Weekly", utilization: 37 },
+    { ...provider.buckets[1], id: "weekly_claude_gpt", label: "Claude and GPT Weekly", utilization: 11 }] };
+  const ready: Snapshot = { status: "ready", providers: [muse, antigravity] };
+  assert.equal(settings({ provider: "MuseCode" }).provider, "MuseCode");
+  assert.equal(settings({ provider: "Antigravity" }).provider, "Antigravity");
+  assert.equal(keyView(ready, { provider: "MuseCode" }, now).provider, "Muse Code");
+  assert.equal(keyView(ready, { provider: "MuseCode", bucket: "weekly" }, now).value, "5%");
+  assert.equal(keyView(ready, { provider: "Antigravity" }, now).label, "Gemini Weekly");
+  assert.equal(keyView(ready, { provider: "Antigravity", bucket: "weekly_claude_gpt" }, now).value, "11%");
+});
 test("unavailable, signed-out and retrying states never show cached usage", () => {
   for (const status of ["offline", "missing", "invalid"] as const) {
     assert.equal(keyView({ ...snapshot, status }, { provider: "Codex" }).used, undefined);

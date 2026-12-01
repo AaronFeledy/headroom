@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 type warningState struct {
@@ -111,7 +112,13 @@ func render(providers []Provider, now time.Time, color bool, warnings map[string
 			if filled > 20 {
 				filled = 20
 			}
-			fmt.Fprintf(&output, "  %-18s [%s%s] %5.1f%% used  %s\n", terminalText(bucket.Label),
+			label := terminalText(bucket.Label)
+			if utf8.RuneCountInString(label) > 18 {
+				// A long label gets its own line so the bar and pace ruler stay aligned.
+				fmt.Fprintf(&output, "  %s\n", label)
+				label = ""
+			}
+			fmt.Fprintf(&output, "  %-18s [%s%s] %5.1f%% used  %s\n", label,
 				colored(strings.Repeat("#", filled), severity, color), strings.Repeat("-", 20-filled), bucket.Utilization, level)
 			if pace.available {
 				position := min(19, max(0, int(math.Round(pace.expected/5))))
@@ -162,6 +169,9 @@ func displayName(name string) string {
 	}
 	if strings.EqualFold(name, "OpenCodeGo") {
 		return "OpenCode Go"
+	}
+	if strings.EqualFold(name, "MuseCode") {
+		return "Muse Code"
 	}
 	return name
 }

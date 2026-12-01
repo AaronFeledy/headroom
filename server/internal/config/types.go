@@ -76,11 +76,13 @@ func Defaults() Config {
 		TLS:          "auto",
 		PollInterval: 60 * time.Second,
 		Providers: map[string]ProviderConfig{
-			"claude":     {Enabled: true},
-			"codex":      {Enabled: true},
-			"cursor":     {Enabled: true, BrowserCredentials: true},
-			"grok":       {Enabled: true},
-			"opencodego": {Enabled: true},
+			"claude":      {Enabled: true},
+			"codex":       {Enabled: true},
+			"cursor":      {Enabled: true, BrowserCredentials: true},
+			"grok":        {Enabled: true},
+			"opencodego":  {Enabled: true},
+			"musecode":    {Enabled: true},
+			"antigravity": {Enabled: false},
 		},
 	}
 }

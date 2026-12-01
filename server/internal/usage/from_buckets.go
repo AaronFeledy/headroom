@@ -27,14 +27,15 @@ func FromBuckets(providerName string, buckets []Bucket) UsageData {
 // NormalizeBuckets orders meters consistently, drops empty IDs, dedupes by ID
 // (first wins), and caps length at MaxBuckets.
 //
-// Order: session-like (session/plan/auto/api/credits) → weekly → weekly_* → credit-like
-// (extra/on_demand) → everything else (stable relative order within groups).
+// Order: session-like (session/plan/auto/api/credits) → session_* → weekly →
+// weekly_* → credit-like (extra/on_demand) → everything else (stable relative
+// order within groups).
 func NormalizeBuckets(buckets []Bucket) []Bucket {
 	if len(buckets) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(buckets))
-	groups := [5][]Bucket{}
+	groups := [6][]Bucket{}
 	for _, bucket := range buckets {
 		if bucket.ID == "" {
 			continue
@@ -59,14 +60,16 @@ func bucketGroup(id string) int {
 	switch {
 	case id == BucketSession || id == BucketPlan || id == BucketAuto || id == BucketAPI || id == BucketCredits:
 		return 0
-	case id == BucketWeekly:
+	case len(id) > 8 && id[:8] == "session_":
 		return 1
-	case len(id) > 7 && id[:7] == "weekly_":
+	case id == BucketWeekly:
 		return 2
-	case id == BucketExtra || id == BucketOnDemand:
+	case len(id) > 7 && id[:7] == "weekly_":
 		return 3
-	default:
+	case id == BucketExtra || id == BucketOnDemand:
 		return 4
+	default:
+		return 5
 	}
 }
 

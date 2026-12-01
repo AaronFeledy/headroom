@@ -330,3 +330,30 @@ func TestOpenCodeGoDisplayNameAndJSONPassThrough(t *testing.T) {
 		}
 	})
 }
+
+func TestCLIProviderDisplayNames(t *testing.T) {
+	body := []byte(`[{"provider_name":"MuseCode","provider_type":"MuseCode","error":null,"is_success":true,"needs_reauth":false,"buckets":[{"id":"session","label":"5-Hour","utilization":15,"resets_at":"2026-09-11T14:30:00Z","measurement":"percent"},{"id":"weekly","label":"Weekly","utilization":5,"resets_at":"2026-09-15T00:00:00Z","measurement":"percent"}]},` +
+		`{"provider_name":"Antigravity","provider_type":"Antigravity","error":null,"is_success":true,"needs_reauth":false,"buckets":[{"id":"weekly","label":"Gemini Weekly","utilization":37,"resets_at":"2026-09-15T00:00:00Z","measurement":"percent"},{"id":"weekly_claude_gpt","label":"Claude and GPT Weekly","utilization":11,"resets_at":"2026-09-15T00:00:00Z","measurement":"percent"}]}]`)
+	options, stdout, _ := baseOptions(body)
+	if err := Run(context.Background(), options); err != nil {
+		t.Fatal(err)
+	}
+	for _, wanted := range []string{"Muse Code", "Antigravity", "Gemini Weekly", "Claude and GPT Weekly"} {
+		if !strings.Contains(stdout.String(), wanted) {
+			t.Fatalf("output omitted %q:\n%s", wanted, stdout.String())
+		}
+	}
+	if strings.Contains(stdout.String(), "MuseCode") {
+		t.Fatalf("output kept the API name:\n%s", stdout.String())
+	}
+	// A label wider than the label column must not push its bar out of line.
+	columns := map[int]bool{}
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if strings.Contains(line, "% used") {
+			columns[strings.Index(line, "[")] = true
+		}
+	}
+	if len(columns) != 1 {
+		t.Fatalf("bars start in %d different columns:\n%s", len(columns), stdout.String())
+	}
+}

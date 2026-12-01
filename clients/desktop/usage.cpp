@@ -179,6 +179,7 @@ bool Usage::isPercent(const QVariantMap &bucket) {
 QString Usage::displayName(const QString &provider) {
     if (provider.compare("Codex", Qt::CaseInsensitive) == 0) return QString("ChatGPT");
     if (provider.compare("OpenCodeGo", Qt::CaseInsensitive) == 0) return QString("OpenCode Go");
+    if (provider.compare("MuseCode", Qt::CaseInsensitive) == 0) return QString("Muse Code");
     return provider;
 }
 
@@ -386,7 +387,7 @@ bool Usage::parse(const QByteArray &json, QVariantList &providers) {
         p["display_name"] = displayName(name);
         result.append(p.toVariantMap());
     }
-    const QStringList order {"claude", "codex", "cursor", "grok", "opencodego"};
+    const QStringList order {"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity"};
     std::stable_sort(result.begin(), result.end(), [&](const QVariant &a, const QVariant &b) {
         auto rank = [&](const QVariant &v) {
             const auto row = v.toMap();
@@ -433,12 +434,13 @@ QString Usage::resetTimeLabel(const QString &timestamp, const QDateTime &now, co
 
 QVariantMap Usage::period(const QString &provider, const QVariantMap &bucket) {
     const QString name = provider.toLower(), id = bucket["id"].toString().toLower();
-    const bool knownProvider = QStringList{"claude", "codex", "cursor", "grok", "opencodego"}.contains(name);
+    const bool knownProvider = QStringList{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity"}.contains(name);
     qint64 duration = 0, step = 0;
     QString window, unit;
     if (knownProvider && (id == "weekly" || id.startsWith("weekly_"))) {
         duration = 7 * 86400; step = 86400; window = "7-day window"; unit = "Day";
-    } else if ((name == "claude" || name == "codex" || name == "opencodego") && id == "session") {
+    } else if ((QStringList{"claude", "codex", "opencodego", "musecode", "antigravity"}.contains(name) && id == "session")
+        || (name == "antigravity" && id.startsWith("session_"))) {
         const bool weeklyFallback = bucket["label"].toString().contains("weekly", Qt::CaseInsensitive);
         duration = weeklyFallback ? 7 * 86400 : 5 * 3600;
         step = weeklyFallback ? 86400 : 3600;

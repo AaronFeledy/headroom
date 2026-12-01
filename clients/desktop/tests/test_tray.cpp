@@ -80,6 +80,26 @@ private slots:
         unbranded.provider = "Unbranded";
         QVERIFY(TrayVisual::icon(model).pixmap(64, 64).toImage() != TrayVisual::icon(unbranded).pixmap(64, 64).toImage());
     }
+    void cliProvidersUseDisplayNamesPacingAndIcons() {
+        auto session = meter("session", 42);
+        const auto muse = TrayVisual::build(ready(), {provider("MuseCode", {session})}, "MuseCode", {}, assess, now);
+        QCOMPARE(muse.providerType, QString("musecode"));
+        QCOMPARE(muse.expected, 50);
+        QVERIFY(muse.tooltip.startsWith("Muse Code · 5-Hour · 42% used"));
+
+        auto claudeGpt = meter("session_claude_gpt", 42);
+        claudeGpt["label"] = "Claude and GPT 5-Hour";
+        const auto antigravity = TrayVisual::build(ready(), {provider("Antigravity", {claudeGpt})}, "Antigravity", {}, assess, now);
+        QCOMPARE(antigravity.providerType, QString("antigravity"));
+        QCOMPARE(antigravity.used, 42);
+        QCOMPARE(antigravity.expected, 50);
+        QVERIFY(antigravity.tooltip.startsWith("Antigravity · Claude and GPT 5-Hour · 42% used"));
+        QVERIFY(!QIcon(":/provider-icons/antigravity.svg").isNull());
+        auto unbranded = antigravity;
+        unbranded.providerType = "unbranded";
+        unbranded.provider = "Unbranded";
+        QVERIFY(TrayVisual::icon(antigravity).pixmap(64, 64).toImage() != TrayVisual::icon(unbranded).pixmap(64, 64).toImage());
+    }
     void usesSharedLevelsForBothIndicators() {
         const auto model = TrayVisual::build(ready(), {provider("Codex", {meter("session", 12), meter("weekly", 8, 86400)})}, "Codex", {}, assess, now);
         QCOMPARE(model.kind, TrayVisual::Kind::Usage);

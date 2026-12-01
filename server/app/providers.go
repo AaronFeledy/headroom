@@ -8,10 +8,12 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/config"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/poller"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/presence"
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/antigravity"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/claude"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/codex"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/cursor"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/grok"
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/musecode"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/opencodego"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
@@ -108,6 +110,10 @@ func buildProvider(name string, providerCfg config.ProviderConfig, resetStateDir
 		return grok.NewProvider(grok.Options{CredentialsPath: providerCfg.CredentialsPath, Logger: logger})
 	case "opencodego":
 		return opencodego.NewProvider(opencodego.Options{CredentialsPath: providerCfg.CredentialsPath}), nil
+	case "musecode":
+		return musecode.NewProvider(musecode.Options{CredentialsPath: providerCfg.CredentialsPath}), nil
+	case "antigravity":
+		return antigravity.NewProvider(antigravity.Options{}), nil
 	default:
 		return nil, fmt.Errorf("unknown provider %q: %w", name, config.ErrInvalidConfig)
 	}

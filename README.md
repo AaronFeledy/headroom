@@ -1,11 +1,11 @@
 # Headroom
 
-**Know how much AI usage you have left, without checking five dashboards.**
+**Know how much AI usage you have left, without checking seven dashboards.**
 
-Headroom brings Claude, ChatGPT, Cursor, Grok, and OpenCode Go usage into one
-tray app for Windows, macOS, and Linux. See your remaining allowance, when limits
-reset, and whether you're on pace to run out. Prefer the terminal? The same
-installation includes a live CLI dashboard.
+Headroom brings Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, and
+Antigravity usage into one tray app for Windows, macOS, and Linux. See your
+remaining allowance, when limits reset, and whether you're on pace to run out.
+Prefer the terminal? The same installation includes a live CLI dashboard.
 
 [![Build](https://github.com/AaronFeledy/headroom/actions/workflows/build.yml/badge.svg)](https://github.com/AaronFeledy/headroom/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/AaronFeledy/headroom)](https://github.com/AaronFeledy/headroom/releases/latest)
@@ -85,13 +85,19 @@ startup needs attention. Settings and provider sign-ins are retained.
 | Cursor | cursor-agent, the Cursor app, or supported browser sign-ins |
 | Grok | Grok CLI credentials, with a browser sign-in fallback |
 | OpenCode Go | OpenCode CLI API key or console sign-in |
+| Muse Code | Muse Code CLI browser sign-in; Headroom runs your own `muse usage --json` |
+| Antigravity | Off by default; when enabled, Headroom runs your own `agy` CLI |
+
+Headroom never reads the Muse Code or Antigravity sign-in token. It asks each
+CLI for its usage instead. Antigravity stays off until you enable it on the
+server; read the [terms note](server/README.md#muse-code-and-antigravity) first.
 
 Windows desktop packages can share supported Cursor and Grok browser sign-ins
 with the server. Control this with **Share browser sign-ins with the server** in
 Settings. The [provider guide](server/README.md#configuration) covers credential
 locations, WSL discovery, and disabling providers you don't use. In server
-configuration and the API, ChatGPT is named `Codex` and OpenCode Go is named
-`OpenCodeGo`.
+configuration and the API, ChatGPT is named `Codex`, OpenCode Go is named
+`OpenCodeGo`, and Muse Code is named `MuseCode`.
 
 Click the tray icon to see your meters. Drag your main provider to the top to use
 it for the tray meter, or set **Tray icon** to **Nearest limit** in Settings

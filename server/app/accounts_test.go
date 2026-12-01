@@ -24,9 +24,26 @@ func Test_buildPoller_registers_all_default_providers(t *testing.T) {
 		t.Fatalf("buildPoller: %v", err)
 	}
 	sort.Strings(names)
-	want := []string{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo"}
+	want := []string{"Claude", "Codex", "Cursor", "Grok", "MuseCode", "OpenCodeGo"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)
+	}
+}
+
+func Test_buildPoller_registers_antigravity_only_when_enabled(t *testing.T) {
+	// Given
+	cfg := config.Defaults()
+	cfg.Providers = map[string]config.ProviderConfig{"antigravity": {Enabled: true}}
+
+	// When
+	_, _, _, _, _, names, err := buildPoller(cfg, discardLogger(), nil)
+
+	// Then
+	if err != nil {
+		t.Fatalf("buildPoller: %v", err)
+	}
+	if !reflect.DeepEqual(names, []string{"Antigravity"}) {
+		t.Fatalf("names = %v", names)
 	}
 }
 

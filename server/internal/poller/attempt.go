@@ -77,7 +77,7 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 	// Distinguish an upstream reply from a transport failure that never
 	// reached the provider.
 	responded := err == nil && entry.Data.Error == nil
-	if failure != nil && failure.HTTPStatus != 0 {
+	if failure != nil && (failure.HTTPStatus != 0 || failure.Responded) {
 		responded = true
 	}
 	if responded {

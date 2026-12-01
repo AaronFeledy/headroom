@@ -198,7 +198,8 @@ QString SettingsService::defaultLegacyPath()
 QString SettingsService::normalizeProvider(const QString &provider)
 {
     const QString candidate = provider.trimmed();
-    for (const QString &known : {QString("Claude"), QString("Codex"), QString("Cursor"), QString("Grok"), QString("OpenCodeGo")})
+    for (const QString &known : {QString("Claude"), QString("Codex"), QString("Cursor"), QString("Grok"), QString("OpenCodeGo"),
+                                  QString("MuseCode"), QString("Antigravity")})
         if (candidate.compare(known, Qt::CaseInsensitive) == 0) return known;
     const auto points = candidate.toUcs4();
     if (!points.isEmpty() && points.size() <= 80
@@ -215,7 +216,7 @@ bool SettingsService::validTrayProvider(const QString &value)
 
 QStringList SettingsService::normalizeOrder(const QStringList &values, const QString &legacyPrimary)
 {
-    const QStringList defaults{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo"};
+    const QStringList defaults{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"};
     QStringList result;
     int extras = 0;
     for (const auto &value : values) {

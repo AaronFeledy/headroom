@@ -322,7 +322,7 @@ eligibility check, consume call, and delayed refresh as a manual reset. The
 authorization is gone whatever happens next, so nothing is ever retried.
 
 Each usage entry includes additive `provider_type` (`Claude`, `Codex`, `Cursor`,
-`Grok`, or `OpenCodeGo`) and `account` (`null`, or `{"id", "label"}` for an extra
+`Grok`, `OpenCodeGo`, `MuseCode`, or `Antigravity`) and `account` (`null`, or `{"id", "label"}` for an extra
 Claude account). Each usage entry also includes an always-present `auth` object: `state`
 (`signed_in`, `signed_out`, or `expired`), nullable `{kind, name}` `source`,
 nullable `sign_in_command` and `sign_in_url`, `accepts_browser_credentials`, and
@@ -549,7 +549,7 @@ Environment variables:
 - `USAGE_TLS`, `USAGE_TLS_CERT_FILE`, `USAGE_TLS_KEY_FILE` - TLS settings.
 - `USAGE_POLL_INTERVAL` - Go duration.
 - `USAGE_SSH_ACCESS` - boolean enabling the Linux/WSL SSH socket.
-- `USAGE_PROVIDER_<NAME>_ENABLED` - boolean provider toggle, for example `USAGE_PROVIDER_CODEX_ENABLED=true`.
+- `USAGE_PROVIDER_<NAME>_ENABLED` - boolean provider toggle, for example `USAGE_PROVIDER_CODEX_ENABLED=true`. Antigravity is off until `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`.
 - `USAGE_PROVIDER_<NAME>_CREDENTIALS_PATH` - provider credential path, for example `USAGE_PROVIDER_GROK_CREDENTIALS_PATH=/var/lib/usage-server/grok-auth.json` or `USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=/var/lib/usage-server/opencode-go.json`.
 - `USAGE_PROVIDER_CURSOR_BROWSER_CREDENTIALS` - boolean; defaults to true.
 
@@ -587,17 +587,28 @@ providers:
   opencodego:
     enabled: true
     credentials_path: ""
+  musecode:
+    enabled: true
+    credentials_path: ""          # optional Muse Code auth file
+  antigravity:
+    enabled: false                # opt-in; see "Muse Code and Antigravity"
 ```
 
-All five providers are enabled by default and discover credentials automatically
-when no path is set. Claude checks, in order: Claude Code's macOS Keychain item
+Every provider except Antigravity is enabled by default and discovers credentials
+automatically when no path is set. Claude checks, in order: Claude Code's macOS Keychain item
 (macOS only), `~/.claude/.credentials.json`, the same file in the WSL home (native
 Windows only), then OpenCode's `auth.json`. An explicit Claude `credentials_path`
 reads only that file. For OpenCode Go, `credentials_path` may point at either the
 OpenCode SQLite database or an `auth.json`-format file; an empty path uses
 discovery. Disable unwanted providers with `enabled: false` or
 `USAGE_PROVIDER_<NAME>_ENABLED=false`. The API name `Codex` is intentionally
-retained while Headroom displays it as ChatGPT.
+retained while Headroom displays it as ChatGPT. Muse Code and Antigravity run
+your own CLIs instead of reading credentials; Antigravity is
+[opt-in](#muse-code-and-antigravity).
+
+`GET /api/v1/usage` lists provider rows in a fixed order: `Claude`, `Codex`,
+`Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, then `Antigravity` when enabled,
+followed by extra Claude account rows.
 
 Clients show only providers that have an account. An enabled provider without
 one keeps polling locally so a new sign-in is noticed, and still appears in the
@@ -784,6 +795,87 @@ holding only the key, as shown in the
 sign-in status values are in the
 [provider package reference](internal/providers/opencodego/doc.go).
 
+### Muse Code and Antigravity
+
+These two providers never open, refresh, or send a sign-in token and call no
+provider API. Each poll runs your own installed CLI on the server's computer
+with fixed arguments, without a terminal, and reads the usage it prints. A run
+is killed with its child processes when it times out, runs start at least five
+minutes apart, and a failed run is not retried within seconds. CLI error output
+is never logged or returned. Neither provider has a browser-credential push,
+credential route, SSH forward, usage details, or resets.
+
+**Muse Code** (`MuseCode` in the API, `musecode` in configuration) is enabled by
+default. Meta's Model API Terms (section 3.2) limit the Muse Code subscription
+credential to the coding harness, so Headroom runs `muse usage --json` instead
+of calling an API. That command arrived in Muse Code CLI 1.4.13 and runs no
+model turn. Muse Code is Meta's `muse` coding CLI; muse.ai is a different
+product and is not read.
+
+- The auth file is `providers.musecode.credentials_path`, then `$MUSE_AUTH_PATH`,
+  then `$XDG_CONFIG_HOME/muse/auth.json`, then `~/.config/muse/auth.json`, also
+  on Windows. Headroom reads only its schema version and the recorded sign-in
+  mechanism, storage, and email, never a token.
+- The CLI runs only when that file records a browser sign-in. Without the file,
+  the provider is signed out and nothing runs. An API-key sign-in reports
+  "no subscription allowance" and nothing runs.
+- The binary is `$MUSE_INSTALL_DIR/muse`, then `~/.local/bin/muse`, then `PATH`;
+  on Windows, `%LOCALAPPDATA%\Programs\muse\muse.cmd`, then `PATH`.
+- The child gets the server's environment without `USAGE_AUTH_TOKEN` or
+  `META_API_KEY` (which would switch the CLI to API-key billing), plus
+  `MUSE_NO_AUTO_UPDATE=1`, `MUSE_LOGIN=0`, `MUSE_LAUNCHER_INSTALL=0`, and
+  `NO_COLOR=1`. A configured `credentials_path` is passed as `MUSE_AUTH_PATH`.
+  The run is bounded to 30 seconds.
+- Meters are `session` (5-Hour) and `weekly`, and the plan tier is the subtitle.
+  An idle five-hour window is left out rather than shown as 0%.
+- The sign-in command is `muse`.
+
+**Antigravity** (`Antigravity` in the API, `antigravity` in configuration) is
+disabled by default. Enable it with:
+
+```yaml
+providers:
+  antigravity:
+    enabled: true
+```
+
+or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`.
+
+> **Read this before enabling Antigravity.** Section 6(a) of Google's
+> [Antigravity Terms](https://antigravity.google/terms) forbids using
+> Antigravity credentials such as OAuth tokens in third-party software, which is
+> why Headroom never touches them. The same section permits running the
+> unmodified CLI in headless mode, and that is all Headroom does. Whether
+> another application may start `agy -p` for you is less settled: Google's
+> [FAQ](https://antigravity.google/docs/faq) has said that wrapping `agy` in
+> third-party applications "is not supported under consumer plans", and as
+> checked on 2026-11-30 it says headless mode is permitted, including when
+> another tool calls it. Google offers no public quota API, and its terms allow
+> it to suspend Antigravity access for violations. Read both pages as they stand
+> today. If you enable this provider, you accept that risk.
+
+- Each poll runs `agy -p /usage --output-format json --log-file <null device>`
+  with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `NO_COLOR=1` added to the server's
+  environment, without `USAGE_AUTH_TOKEN`. The run is bounded to 90 seconds, because a cold start can take
+  over a minute. `credentials_path` is ignored.
+- Starting `agy` may also start MCP servers you have configured for it.
+- The binary is `~/.local/bin/agy`, `/opt/homebrew/bin/agy`,
+  `/usr/local/bin/agy`, then `PATH`; on Windows,
+  `%LOCALAPPDATA%\agy\bin\agy.exe`, then `PATH`. Without it the provider is
+  signed out and nothing runs.
+- On Unix, each run puts `open` and `xdg-open` commands that fail first on
+  `PATH` and names one in `BROWSER`, so a failed silent sign-in can't open a
+  browser on every poll. Windows has no such guard.
+- Gemini meters are `session` and `weekly`. Claude and GPT models are
+  `session_claude_gpt` and `weekly_claude_gpt`, and any other model group is
+  `session_<slug>` and `weekly_<slug>`. Free and AI Plus plans report weekly
+  meters only, and a quota Antigravity marks disabled is left out.
+- The sign-in command is `agy`.
+
+Exact rules are in the provider package references for
+[Muse Code](internal/providers/musecode/doc.go) and
+[Antigravity](internal/providers/antigravity/doc.go).
+
 ## HTTPS identity and verification
 
 TLS-enabled standalone servers accept both HTTP and HTTPS on the same port;
@@ -947,4 +1039,4 @@ docker run --rm -p 7823:7823 --user "$(id -u):$(id -g)" \
 On macOS, `claude auth login` keeps that sign-in in the Keychain instead of a
 file, so use the read-only mount.
 
-Add read-only credential mounts as needed. All five providers are enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path.
+Add read-only credential mounts as needed. Every provider except Antigravity is enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path. Muse Code and Antigravity run a CLI on the server's computer, and the image contains neither `muse` nor `agy`, so they report no usage there.
