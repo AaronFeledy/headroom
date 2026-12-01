@@ -34,6 +34,15 @@ func TestMain(m *testing.M) {
 		os.Exit(3)
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "orphan":
+		// The usage reply is complete, but a descendant keeps stdout open.
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), helperMode+"=sleep")
+		child.Stdout = os.Stdout
+		if err := child.Start(); err != nil {
+			os.Exit(2)
+		}
+		fmt.Printf("done %d", child.Process.Pid)
 	case "tree":
 		child := exec.Command(os.Args[0])
 		child.Env = append(os.Environ(), helperMode+"=sleep")
@@ -73,6 +82,31 @@ func Test_Run_timeout_kills_the_process_tree(t *testing.T) {
 	for processRunning(pid) {
 		if time.Now().After(deadline) {
 			t.Fatalf("grandchild %d still running", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func Test_Run_keeps_output_when_a_descendant_holds_the_pipe_past_the_deadline(t *testing.T) {
+	// Given a child that answers and exits at once while its own child keeps
+	// stdout open. The deadline equals the two-second pipe wait, so it passes
+	// while Run still waits for the pipe after any exit under two seconds.
+
+	// When
+	result, err := clirun.Run(context.Background(), helper("orphan", 2*time.Second))
+
+	// Then
+	if err != nil {
+		t.Fatalf("err = %v, want the completed output", err)
+	}
+	var pid int
+	if _, scanErr := fmt.Sscanf(string(result.Stdout), "done %d", &pid); scanErr != nil {
+		t.Fatalf("stdout = %q: %v", result.Stdout, scanErr)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for processRunning(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("descendant %d still running", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
