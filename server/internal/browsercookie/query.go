@@ -79,10 +79,12 @@ func Read(ctx context.Context, store Store, query Query, now time.Time) Result {
 			if err := rows.Scan(&name, &value, &expiry); err != nil {
 				return err
 			}
-			if store.Engine == Chromium {
+			// A stored expiry of 0 is a session cookie, live until the
+			// browser closes, as the Windows credential helper treats it.
+			if store.Engine == Chromium && expiry != 0 {
 				expiry = expiry/1000000 - 11644473600
 			}
-			if expiry <= now.Unix() {
+			if expiry != 0 && expiry <= now.Unix() {
 				if result.Status == "signed_out" {
 					result.Status = "expired"
 				}

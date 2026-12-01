@@ -100,6 +100,37 @@ func Test_Browser_checked_statuses_from_SQLite_rows(t *testing.T) {
 	}
 }
 
+// A session cookie has no expiry; both browsers record it as 0.
+func Test_Session_cookies_without_expiry_are_live(t *testing.T) {
+	now := time.Unix(1000, 0)
+	t.Run("firefox", func(t *testing.T) {
+		// Given
+		path, db := databaseFixture(t, `CREATE TABLE moz_cookies(host TEXT,name TEXT,value TEXT,expiry INTEGER,lastAccessed INTEGER)`)
+		if _, err := db.Exec(`INSERT INTO moz_cookies VALUES('.cursor.com','WorkosCursorSessionToken','session',0,1)`); err != nil {
+			t.Fatal(err)
+		}
+		// When
+		result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, now)
+		// Then
+		if result.Status != "signed_in" || result.Cookie != "WorkosCursorSessionToken=session" {
+			t.Fatalf("result=%#v", result)
+		}
+	})
+	t.Run("chromium", func(t *testing.T) {
+		// Given
+		path, db := databaseFixture(t, `CREATE TABLE cookies(host_key TEXT,name TEXT,encrypted_value BLOB,expires_utc INTEGER)`)
+		if _, err := db.Exec(`INSERT INTO cookies VALUES('.cursor.com','WorkosCursorSessionToken',x'763230',0)`); err != nil {
+			t.Fatal(err)
+		}
+		// When
+		result := Read(context.Background(), Store{Path: path, Engine: Chromium}, cursorQuery, now)
+		// Then
+		if result.Status != "encrypted" || result.Cookie != "" {
+			t.Fatalf("result=%#v", result)
+		}
+	})
+}
+
 func Test_Firefox_profiles_prefers_installs_then_default_then_alphabetical(t *testing.T) {
 	// Given
 	root := t.TempDir()
