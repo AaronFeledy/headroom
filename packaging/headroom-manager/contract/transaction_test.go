@@ -972,6 +972,13 @@ func startFixturePath(t *testing.T, executable string) *exec.Cmd {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
+	// A fixture stands in for a process that has been running; wait until it
+	// no longer reports the test binary as its executable.
+	if _, err := captureStartedProcessToken(command.Process.Pid, executable); err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		t.Fatal(err)
+	}
 	// Windows cannot remove a running executable, so reap fixtures before t.TempDir cleanup runs.
 	// Most tests stop and reap their own fixture first, and Kill then fails (ErrProcessDone on
 	// Unix, EINVAL on Windows). A fixture that is still running fails t.TempDir cleanup instead.
