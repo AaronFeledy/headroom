@@ -111,3 +111,87 @@ func TestLinuxServiceRegistrationReplacesUnreadableReusedPID(t *testing.T) {
 		t.Fatalf("reused PID with a different creation identity refused: %v", err)
 	}
 }
+
+// A child can briefly report its parent's executable after os.StartProcess
+// returns. These cases stand in for that kernel window.
+func stubStartedExecutable(t *testing.T, reports func(call int) string) *int {
+	t.Helper()
+	calls := 0
+	original, timeout := readProcessExecutable, execVisibleTimeout
+	readProcessExecutable = func(int) (string, error) {
+		calls++
+		return reports(calls), nil
+	}
+	execVisibleTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { readProcessExecutable, execVisibleTimeout = original, timeout })
+	return &calls
+}
+
+func TestStartedProcessTokenWaitsOutTheParentImage(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := filepath.Join(t.TempDir(), "headroom-cli")
+	calls := stubStartedExecutable(t, func(call int) string {
+		if call < 4 {
+			return self
+		}
+		return expected
+	})
+
+	token, err := captureStartedProcessToken(os.Getpid(), expected)
+
+	want, startErr := linuxStartToken(os.Getpid())
+	if err != nil || startErr != nil || token != want {
+		t.Fatalf("token = %q, %v; want %q (%v)", token, err, want, startErr)
+	}
+	if *calls != 4 {
+		t.Fatalf("executable reads = %d, want 4", *calls)
+	}
+}
+
+func TestStartedProcessTokenRejectsAnyOtherExecutableAtOnce(t *testing.T) {
+	expected := filepath.Join(t.TempDir(), "headroom-cli")
+	calls := stubStartedExecutable(t, func(int) string { return "/usr/bin/other" })
+
+	_, err := captureStartedProcessToken(os.Getpid(), expected)
+
+	if !errors.Is(err, errProcessExecutableMismatch) || *calls != 1 {
+		t.Fatalf("err = %v after %d reads, want an immediate mismatch", err, *calls)
+	}
+}
+
+func TestStartedProcessTokenGivesUpOnAParentImageThatNeverChanges(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := filepath.Join(t.TempDir(), "headroom-cli")
+	stubStartedExecutable(t, func(int) string { return self })
+	started := time.Now()
+
+	_, err = captureStartedProcessToken(os.Getpid(), expected)
+
+	if !errors.Is(err, errProcessExecutableMismatch) {
+		t.Fatalf("err = %v, want mismatch", err)
+	}
+	if elapsed := time.Since(started); elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("gave up after %s, want the bounded wait", elapsed)
+	}
+}
+
+func TestRecordedProcessTokenNeverWaitsOnTheParentImage(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := filepath.Join(t.TempDir(), "headroom-cli")
+	calls := stubStartedExecutable(t, func(int) string { return self })
+
+	_, err = captureProcessToken(os.Getpid(), expected)
+
+	if !errors.Is(err, errProcessExecutableMismatch) || *calls != 1 {
+		t.Fatalf("err = %v after %d reads, want an immediate mismatch", err, *calls)
+	}
+}

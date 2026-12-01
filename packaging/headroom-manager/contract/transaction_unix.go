@@ -17,15 +17,50 @@ type unixWatch struct {
 	token, executable string
 }
 
+// readProcessExecutable is the kernel's record of a process's executable.
+var readProcessExecutable = func(pid int) (string, error) {
+	return os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+}
+
+// execVisibleTimeout bounds how long a just-started child may still report
+// this process's own executable.
+var execVisibleTimeout = 2 * time.Second
+
 func captureProcessToken(pid int, expected string) (string, error) {
-	actual, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	actual, err := readProcessExecutable(pid)
 	if err != nil {
 		return "", err
 	}
 	if !samePath(actual, expected) {
-		return "", errProcessExecutableMismatch
+		return "", executableMismatch(pid, actual, expected)
 	}
 	return linuxStartToken(pid)
+}
+
+// captureStartedProcessToken identifies a child this process just started.
+// Some kernels still report the parent's executable for the child briefly
+// after os.StartProcess returns. Only that state is waited out, for a bounded
+// time; the exact expected executable is still the only accepted identity.
+func captureStartedProcessToken(pid int, expected string) (string, error) {
+	self, selfErr := os.Executable()
+	deadline := time.Now().Add(execVisibleTimeout)
+	for {
+		actual, err := readProcessExecutable(pid)
+		if err != nil {
+			return "", err
+		}
+		if samePath(actual, expected) {
+			return linuxStartToken(pid)
+		}
+		if selfErr != nil || !samePath(actual, self) || !time.Now().Before(deadline) {
+			return "", executableMismatch(pid, actual, expected)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func executableMismatch(pid int, actual, expected string) error {
+	return fmt.Errorf("%w: /proc/%d/exe is %q, want %q", errProcessExecutableMismatch, pid, actual, expected)
 }
 
 // linuxStartToken remains available while an exiting process drops its

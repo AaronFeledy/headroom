@@ -72,6 +72,11 @@ func sameWindowsProcessExecutable(actual, expected string) bool {
 		expectedInfo.Mode().IsRegular() && os.SameFile(actualInfo, expectedInfo)
 }
 
+// captureStartedProcessToken identifies a child this process just started.
+func captureStartedProcessToken(pid int, expected string) (string, error) {
+	return captureProcessToken(pid, expected)
+}
+
 func captureProcessToken(pid int, expected string) (string, error) {
 	h, actual, token, err := openWindowsProcess(pid, processSynchronize|processQueryLimitedInformation)
 	if err != nil {
