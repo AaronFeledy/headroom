@@ -4,11 +4,11 @@
 // Arguments are fixed by the caller and never come from configuration or a
 // client. Stdin is the null device and no terminal is attached. A run is
 // bounded by its timeout, and a timeout or cancellation kills the whole process
-// tree: a process group on Unix, a job object on Windows, where the child also
-// starts without a console window. Stdout is capped at 1 MiB and stderr at
-// 64 KiB. Stderr can contain account details, so callers match known phrases
-// and never log or return it. A child never receives the server's own bearer
-// token.
+// tree: a process group on Unix, a job object on Windows, where the child
+// stays suspended until it has joined the job and starts without a console
+// window. Stdout is capped at 1 MiB and stderr at 64 KiB. Stderr can contain
+// account details, so callers match known phrases and never log or return it.
+// A child never receives the server's own bearer token.
 package clirun
 
 import (
@@ -77,7 +77,12 @@ func Run(parent context.Context, command Command) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrStart, err)
 	}
-	tree.started(cmd)
+	if err := tree.started(cmd); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		tree.close()
+		return Result{}, fmt.Errorf("%w: %w", ErrStart, err)
+	}
 	waitErr := cmd.Wait()
 	tree.close()
 	result := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(), ExitCode: cmd.ProcessState.ExitCode()}

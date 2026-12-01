@@ -19,7 +19,10 @@ func newProcessTree(cmd *exec.Cmd) *processTree {
 	return &processTree{}
 }
 
-func (t *processTree) started(cmd *exec.Cmd) { t.pgid = cmd.Process.Pid }
+func (t *processTree) started(cmd *exec.Cmd) error {
+	t.pgid = cmd.Process.Pid
+	return nil
+}
 
 // close stops descendants left behind after the child itself exited.
 func (t *processTree) close() {

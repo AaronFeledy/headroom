@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,33 @@ func TestMain(m *testing.M) {
 
 func helper(mode string, timeout time.Duration) clirun.Command {
 	return clirun.Command{Path: os.Args[0], Env: append(os.Environ(), helperMode+"="+mode), Timeout: timeout}
+}
+
+func Test_Run_timeout_kills_the_process_tree(t *testing.T) {
+	// Given a child that starts a grandchild at once and both sleep a minute.
+	started := time.Now()
+
+	// When
+	result, err := clirun.Run(context.Background(), helper("tree", time.Second))
+
+	// Then
+	if !errors.Is(err, clirun.ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout", err)
+	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("run took %s", elapsed)
+	}
+	pid, convErr := strconv.Atoi(string(result.Stdout))
+	if convErr != nil {
+		t.Fatalf("grandchild pid %q: %v", result.Stdout, convErr)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for processRunning(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d still running", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func Test_Run_reports_nonzero_exit_as_a_result(t *testing.T) {
