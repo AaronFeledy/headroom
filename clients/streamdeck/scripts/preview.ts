@@ -20,6 +20,8 @@ const views = [
   view("Cursor", "plan", 70, 30 * 86400),
   view("Grok", "credits", 80, 30 * 86400),
   view("OpenCodeGo", "monthly", 45, 30 * 86400),
+  view("MuseCode", "session", 15, 18000),
+  view("Antigravity", "weekly_claude_gpt", 35, 7 * 86400),
   view("Claude", "session", 50, 18000),
   view("Codex", "weekly", 90, 7 * 86400, .9),
   view("Cursor", "api", 0, 30 * 86400),

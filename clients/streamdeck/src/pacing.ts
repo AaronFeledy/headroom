@@ -33,9 +33,10 @@ export function windowSeconds(provider: string, bucket: Bucket): number {
   const reset = timestamp(bucket.resets_at), start = timestamp(bucket.starts_at);
   const reported = Math.trunc((reset - start) / 1000);
   if (reported > 0 && reported <= 366 * DAY) return reported;
-  const known = ["claude", "codex", "cursor", "grok", "opencodego"].includes(name);
+  const known = ["claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity"].includes(name);
   if (known && (id === "weekly" || id.startsWith("weekly_"))) return 7 * DAY;
-  if (["claude", "codex", "opencodego"].includes(name) && id === "session") return /weekly/i.test(bucket.label) ? 7 * DAY : 5 * 3600;
+  if (name === "antigravity" && id.startsWith("session_")) return 5 * 3600;
+  if (["claude", "codex", "opencodego", "musecode", "antigravity"].includes(name) && id === "session") return /weekly/i.test(bucket.label) ? 7 * DAY : 5 * 3600;
   if (name === "cursor" && ["session", "plan", "auto", "api", "on_demand"].includes(id)) return 30 * DAY;
   if (name === "grok" && ["session", "credits", "plan", "on_demand"].includes(id) && Number.isFinite(reset)) return calendarMonthSeconds(reset);
   if (name === "opencodego" && id === "monthly" && Number.isFinite(reset)) return calendarMonthSeconds(reset);

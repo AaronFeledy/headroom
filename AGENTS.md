@@ -3,9 +3,11 @@
 ## Project overview
 
 Headroom is a shared Qt Quick tray app for Windows, macOS, and Linux plus a Go usage API
-server. It monitors Claude, ChatGPT, Cursor, Grok, and OpenCode Go usage. The
-compatible API and configuration name for ChatGPT remains `Codex`; OpenCode Go
-is `OpenCodeGo` in the API and `opencodego` in configuration.
+server. It monitors Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, and
+(opt-in) Antigravity usage. The compatible API and configuration name for
+ChatGPT remains `Codex`; OpenCode Go is `OpenCodeGo` in the API and `opencodego`
+in configuration, Muse Code is `MuseCode` and `musecode`, and Antigravity is
+`Antigravity` and `antigravity`.
 
 The canonical repository is `https://github.com/AaronFeledy/headroom`, with the
 default checkout name `headroom`. The former repository URL redirects there.
@@ -201,6 +203,48 @@ SSH forward, usage details, or resets; do not add them without an explicit task.
 Full rules, source names, sign-in guidance, and the upstream contract test are
 in `server/internal/providers/opencodego/doc.go`.
 
+Muse Code and Antigravity read usage only by running the user's own CLI through
+`server/internal/clirun`: fixed arguments, no terminal, capped output, no
+`USAGE_AUTH_TOKEN` in the child's environment, and the process tree killed on
+timeout. Never open, decode, refresh, or send either
+product's token, call their HTTP APIs, or log or return CLI stderr. Both poll
+five to thirty minutes apart and report every failure as `FailureOther`, so a
+failed run is never retried within seconds; a failure after the process started
+sets `FetchFailure.Responded`, so a manual refresh cannot start another run
+inside the spacing. Neither has a browser-credential
+push, credential route, SSH forward, usage details, or resets; do not add them
+without an explicit task. Tests never execute a real `muse` or `agy`; they
+inject a `clirun.Runner`. Full rules are in each package's `doc.go`.
+
+Muse Code is enabled by default and runs `muse usage --json` (30-second bound)
+because Meta's Model API Terms section 3.2 limit the subscription credential to
+the coding harness. The auth file is `providers.musecode.credentials_path`,
+`$MUSE_AUTH_PATH`, `$XDG_CONFIG_HOME/muse/auth.json`, then
+`~/.config/muse/auth.json`, and only its schema version, mechanism, storage, and
+email are decoded. The CLI runs only for an `oauth` sign-in; a missing file is
+signed out and `api_key` is signed in with a no-allowance error, both without a
+process. The child drops `META_API_KEY` and sets `MUSE_NO_AUTO_UPDATE=1`,
+`MUSE_LOGIN=0`, `MUSE_LAUNCHER_INSTALL=0`, and `NO_COLOR=1`. Meters are `session`
+(`5-Hour`) and `weekly`, never scaled, with the tier as subtitle; an idle
+five-hour window is omitted, not zero.
+
+Antigravity is disabled by default and stays opt-in
+(`providers.antigravity.enabled`): Google's Antigravity Terms section 6(a) ban
+its OAuth tokens in third-party software, and Google's guidance on other
+applications wrapping `agy -p` has varied. Keep the terms note beside the enable
+instructions in `server/README.md`. Each poll runs
+`agy -p /usage --output-format json --log-file <null device>` with
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound) and ignores
+`credentials_path`. On Unix, failing `open` and `xdg-open` shims lead `PATH` and
+`BROWSER` so a failed sign-in cannot open a browser; Windows has none. Gemini
+maps to `session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and
+other groups to `session_<slug>`/`weekly_<slug>`; disabled buckets are omitted.
+
+Provider rows keep the fixed order in the poller's `providerRank` (`Claude`,
+`Codex`, `Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, `Antigravity`), then extra
+Claude accounts, because Home Assistant sensors address rows by index. Append a
+new provider; never sort it between existing ones.
+
 Keep these compatibility contracts unless the task explicitly changes them: Go
 modules/imports, `usage-server` binary, legacy service names/paths, API provider
 key `Codex`, and snake_case API fields. Every spelling a released
@@ -219,7 +263,8 @@ stays on the previous path. Use the canonical Headroom repository URL for public
 acquisition and user-facing links
 while accepting the former repository's exact release URLs where updater
 compatibility requires it.
-Headroom displays `Codex` as ChatGPT and `OpenCodeGo` as OpenCode Go. On first
+Headroom displays `Codex` as ChatGPT, `OpenCodeGo` as OpenCode Go, and `MuseCode`
+as Muse Code. On first
 normal Windows launch it may import
 `%APPDATA%\ClaudeUsageWidget\settings.json`; the retained WinForms project is not
 the default packaged UI.
@@ -257,7 +302,8 @@ from it. Cursor keeps `needs_reauth` true while signed out or expired so older
 desktops still forward browser sign-ins. Providers exit
 through `usage.FromBuckets` / `WithBuckets`, which normalize order, remove
 duplicates, and cap at 12. Shared IDs include `session`, `plan`, `auto`, `api`,
-`credits`, `weekly`, `weekly_<slug>`, `monthly`, `extra`, and `on_demand`. Cursor Grok Bot
+`credits`, `session_<slug>`, `weekly`, `weekly_<slug>`, `monthly`, `extra`, and
+`on_demand`. Cursor Grok Bot
 is `weekly_grok_bot`. Credit meters appear only when enabled or nonzero.
 The poller keeps `resets_at` stable for a window. A successful reading whose
 reset lands within a minute of the previous reading's for the same provider row,

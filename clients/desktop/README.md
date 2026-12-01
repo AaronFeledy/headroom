@@ -329,8 +329,8 @@ before it, or the lower half to insert after it. A line marks the insertion poin
 Rows read top to bottom, and the full order is saved across restarts and polls.
 Right-click a provider icon or title to move a provider directly to the top.
 Orders are local to each client, and the default order is Claude, ChatGPT,
-Cursor, Grok, then OpenCode Go. The provider shown in the tray has a subtle glow
-on its card.
+Cursor, Grok, OpenCode Go, Muse Code, then Antigravity. The provider shown in
+the tray has a subtle glow on its card.
 
 By default the first visible provider supplies the tray meter. A provider without usable
 data then produces an unknown tray meter instead of silently switching providers.
@@ -539,7 +539,8 @@ compact views with Qt's software renderer. Desktop tray integration still
 requires a real desktop session.
 
 Provider assets and their sources are documented in
-[the shared icon directory](../shared/provider-icons/README.md).
+[the shared icon directory](../shared/provider-icons/README.md). Muse Code has
+no bundled icon, so its card shows none.
 
 ## Pacing
 
@@ -564,7 +565,8 @@ away. Dates in another year include the year; times follow the system's 12- or
 
 The API can expose a validated `starts_at` with `resets_at`; a reported period
 takes precedence over a duration estimate. Without it, the legacy pacing
-conventions estimate five hours for Claude/ChatGPT/OpenCode Go sessions, seven
+conventions estimate five hours for Claude/ChatGPT/OpenCode Go/Muse Code/Antigravity
+sessions (including Antigravity's `session_<slug>` meters), seven
 days for weekly buckets (including model-specific and Grok Bot buckets), 30 days
 for legacy Cursor billing pools, and the previous calendar month for legacy Grok
 credit buckets and OpenCode Go's monthly meter. Grok's primary weekly allowance
@@ -689,7 +691,9 @@ The server's `Codex` provider is displayed as **ChatGPT** throughout Headroom.
 Its API identifier and saved ordering key remain `Codex`, preserving existing
 connections, pacing calculations, and provider preferences. The server's
 `OpenCodeGo` provider is displayed as **OpenCode Go**; its API identifier and
-saved ordering key remain `OpenCodeGo`.
+saved ordering key remain `OpenCodeGo`. `MuseCode` is displayed as
+**Muse Code** in the same way. Antigravity keeps its name and appears only after
+it is [enabled on the server](../../server/README.md#muse-code-and-antigravity).
 
 ## Period divisions and parity
 

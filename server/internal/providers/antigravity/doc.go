@@ -1,0 +1,48 @@
+// Package antigravity reads Google Antigravity plan usage by running the
+// user's own agy CLI.
+//
+// # Why the CLI, and why opt-in
+//
+// Google's Antigravity Terms (section 6(a)) ban using its OAuth tokens in
+// third-party software, so Headroom never opens, decodes, refreshes, or sends
+// them and never calls Google's private APIs. Each poll runs
+// `agy -p /usage --output-format json --log-file <null device>` with these
+// fixed arguments only. The same section permits headless CLI use, but Google's
+// FAQ has called wrapping `agy -p` in third-party apps unsupported under
+// consumer plans, so the provider is disabled by default and runs only after
+// providers.antigravity.enabled is set. credentials_path is ignored.
+//
+// # Running the CLI
+//
+// The binary is ~/.local/bin/agy, /opt/homebrew/bin/agy, /usr/local/bin/agy,
+// then PATH; on Windows %LOCALAPPDATA%\agy\bin\agy.exe, then PATH. A missing
+// binary is signed_out and starts no process. The child inherits the server's
+// environment plus AGY_CLI_DISABLE_AUTO_UPDATE=true (only the literal true
+// works) and NO_COLOR=1. On Unix a private per-run directory with open and
+// xdg-open shims that exit 1 is put first on PATH and named by BROWSER, then
+// removed, so a failed silent sign-in cannot open a browser on every poll.
+// Windows has no shim. clirun bounds the run to 90 seconds (a cold start can
+// pass a minute), kills the process tree on timeout, attaches no terminal, and
+// caps the output; the poll policy raises the poller's fetch bound to match.
+//
+// # Mapping
+//
+// The envelope's status must be SUCCESS and command.name usage. "authentication
+// required" in the reported error or stderr is signed_out; every other failure
+// is FailureOther with a fixed message, and no CLI text is logged or returned.
+// command.data.groups[].buckets[] with window "5h" map to the session family
+// and "weekly" to the weekly family; other windows are ignored. The bucket id
+// without its -5h or -weekly suffix names the meter: gemini is bare session or
+// weekly, 3p is session_claude_gpt or weekly_claude_gpt, and anything else is
+// session_<slug> or weekly_<slug> with [^a-z0-9]+ replaced by _. The label is
+// "Gemini", "Claude and GPT", or another group's reported name, plus " 5-Hour"
+// or " Weekly". Utilization is
+// (1 - remaining_fraction) * 100, clamped; reset_time is RFC3339. A disabled
+// bucket or one without remaining_fraction is omitted, so free accounts show
+// only their weekly meters.
+//
+// Every poll uses the five-to-thirty-minute policy, and no failure takes the
+// transient retry path. A failed run whose process started still holds that
+// spacing, so a manual refresh cannot start another at once. The credential
+// epoch is the resolved binary path.
+package antigravity

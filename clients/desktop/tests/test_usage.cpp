@@ -179,15 +179,48 @@ private slots:
         QCOMPARE(parsed["auth"].toMap()["accepts_browser_credentials"].toBool(), false);
         QVERIFY(parsed["rate_limit_reset_credits"].isNull());
     }
-    void defaultOrderPlacesOpenCodeGoAfterGrok() {
+    void defaultOrderPlacesNewProvidersAfterGrok() {
         auto data = QJsonDocument::fromJson(TestUsage::snapshot()).array();
-        data.prepend(QJsonObject{{"provider_name", "OpenCodeGo"}, {"is_success", true},
-            {"error", QJsonValue::Null}, {"needs_reauth", false}, {"buckets", QJsonArray{}}});
+        for (const auto name : {"MuseCode", "OpenCodeGo", "Antigravity"})
+            data.prepend(QJsonObject{{"provider_name", name}, {"is_success", true},
+                {"error", QJsonValue::Null}, {"needs_reauth", false}, {"buckets", QJsonArray{}}});
         QVariantList providers;
         QVERIFY(Usage::parse(QJsonDocument(data).toJson(), providers));
-        QStringList names;
-        for (const auto &provider : providers) names << provider.toMap()["provider_name"].toString();
-        QCOMPARE(names, (QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo"}));
+        QStringList names, displayed;
+        for (const auto &provider : providers) {
+            names << provider.toMap()["provider_name"].toString();
+            displayed << provider.toMap()["display_name"].toString();
+        }
+        QCOMPARE(names, (QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
+        QCOMPARE(displayed.mid(4), (QStringList{"OpenCode Go", "Muse Code", "Antigravity"}));
+        QCOMPARE(Usage::displayName("musecode"), QString("Muse Code"));
+    }
+    void cliProviderPeriods_data() {
+        QTest::addColumn<QString>("provider");
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("label");
+        QTest::addColumn<qint64>("seconds");
+        QTest::addColumn<QString>("window");
+        QTest::newRow("musecode session") << "MuseCode" << "session" << "5-Hour" << 5LL * 3600 << "5-hour window";
+        QTest::newRow("musecode weekly") << "MuseCode" << "weekly" << "Weekly" << 7LL * 86400 << "7-day window";
+        QTest::newRow("antigravity gemini session") << "Antigravity" << "session" << "Gemini 5-Hour" << 5LL * 3600 << "5-hour window";
+        QTest::newRow("antigravity claude gpt session") << "Antigravity" << "session_claude_gpt" << "Claude and GPT 5-Hour" << 5LL * 3600 << "5-hour window";
+        QTest::newRow("antigravity other session") << "Antigravity" << "session_gemini_argon_wtu" << "Argon 5-Hour" << 5LL * 3600 << "5-hour window";
+        QTest::newRow("antigravity gemini weekly") << "Antigravity" << "weekly" << "Gemini Weekly" << 7LL * 86400 << "7-day window";
+        QTest::newRow("antigravity claude gpt weekly") << "Antigravity" << "weekly_claude_gpt" << "Claude and GPT Weekly" << 7LL * 86400 << "7-day window";
+        QTest::newRow("musecode unknown suffix") << "MuseCode" << "session_other" << "Other" << 0LL << "";
+    }
+    void cliProviderPeriods() {
+        QFETCH(QString, provider); QFETCH(QString, id); QFETCH(QString, label);
+        QFETCH(qint64, seconds); QFETCH(QString, window);
+        const auto reset = QDateTime::fromString("2026-12-01T00:00:00Z", Qt::ISODate);
+        const QVariantMap bucket{{"id", id}, {"label", label}, {"utilization", 50},
+            {"resets_at", reset.toString(Qt::ISODate)}, {"starts_at", QVariant()}};
+        const auto period = Usage::period(provider, bucket);
+        QCOMPARE(period["seconds"].toLongLong(), seconds);
+        QCOMPARE(period["label"].toString(), window);
+        if (seconds > 0)
+            QCOMPARE(Usage::pacing(provider, bucket, reset.addSecs(-seconds / 2))["expected"].toDouble(), 50.0);
     }
     void openCodeGoPeriods() {
         const auto reset = QDateTime::fromString("2026-12-01T00:00:00Z", Qt::ISODate);
@@ -333,7 +366,7 @@ private slots:
         if (pin) controller.setPrimary("Claude (Work)");
         else controller.moveProvider("Claude (Work)", "Claude", false);
         SettingsService moved(path, false);
-        QCOMPARE(moved.value().order, (QStringList{"Claude:work", "Claude", "Claude:absent", "Codex", "Cursor", "Grok", "OpenCodeGo"}));
+        QCOMPARE(moved.value().order, (QStringList{"Claude:work", "Claude", "Claude:absent", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
         QCOMPARE(moved.value().primary, "Claude:work");
         QCOMPARE(controller.primary(), "Claude (Work)");
         QFile saved(path); QVERIFY(saved.open(QIODevice::ReadOnly));

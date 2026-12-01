@@ -52,6 +52,19 @@ test("OpenCode Go session, weekly and monthly windows follow the assumed duratio
     resets_at: new Date(now + 15.5 * DAY * 1000).toISOString() };
   assert.equal(pacing("OpenCodeGo", monthly, now).expected, 50);
 });
+test("Muse Code and Antigravity session and weekly families follow the assumed durations", () => {
+  for (const [provider, id, seconds] of [
+    ["MuseCode", "session", 5 * 3600], ["MuseCode", "weekly", 7 * DAY],
+    ["Antigravity", "session", 5 * 3600], ["Antigravity", "session_claude_gpt", 5 * 3600],
+    ["Antigravity", "session_gemini_argon_wtu", 5 * 3600],
+    ["Antigravity", "weekly", 7 * DAY], ["Antigravity", "weekly_claude_gpt", 7 * DAY],
+  ] as const) {
+    const b = bucket(30, seconds, id);
+    assert.equal(windowSeconds(provider, b), seconds, provider + " " + id);
+    assert.equal(pacing(provider, b, now).expected, 50, provider + " " + id);
+  }
+  assert.equal(windowSeconds("MuseCode", bucket(30, 18000, "session_other")), 0);
+});
 test("missing, expired, impossible and status-only windows never invent pace", () => {
   for (const b of [
     { ...bucket(30), resets_at: null }, { ...bucket(30), resets_at: new Date(now).toISOString() },

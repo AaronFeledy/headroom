@@ -2,8 +2,10 @@
 
 Two Stream Deck actions for Windows and macOS:
 
-- **Usage Meter** shows Claude, ChatGPT, Cursor, Grok, or OpenCode Go usage as a
-  ring around the provider logo, with a white pace marker and warning colors.
+- **Usage Meter** shows Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, or
+  Antigravity usage as a ring around the provider logo, with a white pace marker
+  and warning colors. Muse Code has no bundled logo, so its key shows the ring
+  alone.
   Press the key to open Headroom for exact percentages and reset times.
 - **Open Headroom** opens the desktop app without displaying a meter.
 
@@ -38,9 +40,11 @@ Avoid versioned internal executables, which updates replace.
 **First available** selects the provider's first usage meter. Choosing a
 specific meter never falls back to another meter if it disappears. Available
 meters vary by provider and plan; **Monthly** selects OpenCode Go's
-calendar-month meter. **Custom meter** accepts IDs such as `weekly_sonnet` or
-`weekly_grok_bot` returned by Headroom. The UI displays ChatGPT and OpenCode Go;
-their API identifiers remain `Codex` and `OpenCodeGo`.
+calendar-month meter. **Custom meter** accepts IDs such as `weekly_sonnet`,
+`weekly_grok_bot`, or Antigravity's `session_claude_gpt` and `weekly_claude_gpt`
+returned by Headroom. The UI displays ChatGPT, OpenCode Go, and Muse Code; their
+API identifiers remain `Codex`, `OpenCodeGo`, and `MuseCode`. Antigravity appears
+only after it is [enabled on the server](../../server/README.md#muse-code-and-antigravity).
 
 ## Connection and privacy
 
@@ -97,7 +101,9 @@ an alert. Recovery below Critical stops the alert. Both animations stop when
 the key is hidden, its settings change, or data becomes unavailable.
 
 Pacing follows the desktop's provider-reported windows and its session, weekly,
-Cursor billing, Grok calendar-month, and OpenCode Go monthly estimates. Unknown,
+Cursor billing, Grok calendar-month, and OpenCode Go monthly estimates. Muse Code
+and Antigravity use the five-hour session and seven-day weekly estimates,
+including Antigravity's `session_<slug>` and `weekly_<slug>` meters. Unknown,
 expired, or invalid windows do not get a tick. Status-only on-demand buckets do
 not become 0% meters.
 

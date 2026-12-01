@@ -58,7 +58,10 @@ type FetchFailure struct {
 	RateLimitFallback bool
 	Operation         FetchOperation
 	HTTPStatus        int
-	err               error
+	// Responded marks an attempt the source answered without an HTTP status,
+	// such as a local CLI that ran and exited or timed out.
+	Responded bool
+	err       error
 }
 
 func (f *FetchFailure) Error() string { return "usage request failed" }

@@ -59,3 +59,33 @@ func TestPacingUsesOpenCodeGoWindows(t *testing.T) {
 		})
 	}
 }
+
+func TestPacingUsesCLIProviderWindows(t *testing.T) {
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	session := func(id string) Bucket {
+		return Bucket{ID: id, Label: "5-Hour", Utilization: 50, ResetsAt: timePointer(now.Add(2*time.Hour + 30*time.Minute))}
+	}
+	weekly := func(id string) Bucket {
+		return Bucket{ID: id, Label: "Weekly", Utilization: 50, ResetsAt: timePointer(now.Add(84 * time.Hour))}
+	}
+	for _, test := range []struct {
+		provider string
+		bucket   Bucket
+		want     time.Duration
+	}{
+		{"MuseCode", session("session"), 5 * time.Hour},
+		{"MuseCode", weekly("weekly"), 7 * 24 * time.Hour},
+		{"Antigravity", session("session"), 5 * time.Hour},
+		{"Antigravity", session("session_claude_gpt"), 5 * time.Hour},
+		{"Antigravity", session("session_gemini_argon_wtu"), 5 * time.Hour},
+		{"Antigravity", weekly("weekly"), 7 * 24 * time.Hour},
+		{"Antigravity", weekly("weekly_claude_gpt"), 7 * 24 * time.Hour},
+	} {
+		t.Run(test.provider+"/"+test.bucket.ID, func(t *testing.T) {
+			got := pacing(test.provider, test.bucket, now)
+			if !got.available || got.duration != test.want || math.Abs(got.expected-50) > 1e-9 {
+				t.Fatalf("pacing = %+v, want midpoint of %s window", got, test.want)
+			}
+		})
+	}
+}

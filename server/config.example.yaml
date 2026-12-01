@@ -12,3 +12,6 @@ providers:
     #     config_dir: ~/.claude-work
     #     # Deprecated 3.5 spelling accepted instead: credentials_path: ~/.claude-work/.credentials.json
     #     enabled: true
+  # Antigravity is opt-in. Read "Muse Code and Antigravity" in server/README.md first.
+  # antigravity:
+  #   enabled: true

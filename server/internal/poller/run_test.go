@@ -3,6 +3,7 @@ package poller
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,5 +90,89 @@ func Test_Poller_Register_rejects_malformed_provider_registration(t *testing.T) 
 	}
 	if err := poller.Register(&sequenceProvider{name: "claude"}, true); !errors.Is(err, ErrInvalidProvider) {
 		t.Fatalf("duplicate provider err = %v, want ErrInvalidProvider", err)
+	}
+}
+
+type deadlineProvider struct {
+	name      string
+	policy    usage.PollPolicy
+	remaining chan time.Duration
+}
+
+func (p *deadlineProvider) Name() string { return p.name }
+
+func (p *deadlineProvider) PollPolicy() usage.PollPolicy { return p.policy }
+
+func (p *deadlineProvider) Fetch(ctx context.Context) (usage.UsageData, error) {
+	deadline, _ := ctx.Deadline()
+	p.remaining <- time.Until(deadline)
+	return usage.UsageData{ProviderName: p.name}, nil
+}
+
+func Test_Poller_scheduled_fetch_honors_a_longer_policy_timeout_only(t *testing.T) {
+	// Given a slow local-process provider and an ordinary one.
+	slow := &deadlineProvider{name: "Antigravity", remaining: make(chan time.Duration, 1),
+		policy: usage.PollPolicy{MinSpacing: 5 * time.Minute, FetchTimeout: 90 * time.Second}}
+	plain := &deadlineProvider{name: "Other", remaining: make(chan time.Duration, 1)}
+	p, _ := spacingPoller(t, slow, plain)
+
+	// When
+	if _, err := p.RequestRefresh(); err != nil {
+		t.Fatal(err)
+	}
+	slowRemaining, plainRemaining := <-slow.remaining, <-plain.remaining
+	p.workers.Wait()
+
+	// Then
+	if slowRemaining <= 60*time.Second || slowRemaining > 90*time.Second {
+		t.Fatalf("slow provider fetch bound = %s, want about 90s", slowRemaining)
+	}
+	if plainRemaining <= 0 || plainRemaining > 30*time.Second {
+		t.Fatalf("plain provider fetch bound = %s, want at most 30s", plainRemaining)
+	}
+}
+
+type respondedFailureProvider struct {
+	calls     atomic.Int32
+	responded bool
+}
+
+func (p *respondedFailureProvider) Name() string { return "MuseCode" }
+
+func (p *respondedFailureProvider) PollPolicy() usage.PollPolicy {
+	return usage.PollPolicy{MinSpacing: 5 * time.Minute, MaxSpacing: 30 * time.Minute}
+}
+
+func (p *respondedFailureProvider) Fetch(context.Context) (usage.UsageData, error) {
+	p.calls.Add(1)
+	message := "CLI failed"
+	return usage.UsageData{ProviderName: "MuseCode", Error: &message,
+		FetchFailure: &usage.FetchFailure{Kind: usage.FailureOther, Responded: p.responded}}, nil
+}
+
+func Test_Poller_refresh_respects_spacing_after_a_responded_failure(t *testing.T) {
+	for _, tt := range []struct {
+		responded bool
+		wantCalls int32
+	}{{responded: true, wantCalls: 1}, {responded: false, wantCalls: 2}} {
+		// Given a provider whose first attempt failed.
+		provider := &respondedFailureProvider{responded: tt.responded}
+		p, clock := spacingPoller(t, provider)
+		if _, err := p.RequestRefresh(); err != nil {
+			t.Fatal(err)
+		}
+		p.workers.Wait()
+
+		// When a manual refresh arrives after the admission window but inside MinSpacing.
+		clock.next(time.Minute)
+		if _, err := p.RequestRefresh(); err != nil {
+			t.Fatal(err)
+		}
+		p.workers.Wait()
+
+		// Then
+		if got := provider.calls.Load(); got != tt.wantCalls {
+			t.Fatalf("responded=%v calls = %d, want %d", tt.responded, got, tt.wantCalls)
+		}
 	}
 }

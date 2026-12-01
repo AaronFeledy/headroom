@@ -138,7 +138,7 @@ qt_add_qml_module(headroom URI Headroom VERSION 1.0 QML_FILES
 qt_add_resources(headroom provider-icons PREFIX "/provider-icons" BASE "../shared/provider-icons" FILES
     ../shared/provider-icons/claude.svg ../shared/provider-icons/codex.svg
     ../shared/provider-icons/cursor.svg ../shared/provider-icons/grok.svg
-    ../shared/provider-icons/opencodego.svg)
+    ../shared/provider-icons/opencodego.svg ../shared/provider-icons/antigravity.svg)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -229,7 +229,7 @@ if(BUILD_TESTING)
     qt_add_resources(headroom-tray-tests provider-icons PREFIX "/provider-icons" BASE "../shared/provider-icons" FILES
         ../shared/provider-icons/claude.svg ../shared/provider-icons/codex.svg
         ../shared/provider-icons/cursor.svg ../shared/provider-icons/grok.svg
-        ../shared/provider-icons/opencodego.svg)
+        ../shared/provider-icons/opencodego.svg ../shared/provider-icons/antigravity.svg)
     qt_add_executable(headroom-tests tests/test_usage.cpp)
     set_target_properties(headroom-tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(headroom-tests PRIVATE headroom-core Qt6::Test)
@@ -263,7 +263,7 @@ if(BUILD_TESTING)
     qt_add_resources(headroom-ui-tests provider-icons PREFIX "/provider-icons" BASE "../shared/provider-icons" FILES
         ../shared/provider-icons/claude.svg ../shared/provider-icons/codex.svg
         ../shared/provider-icons/cursor.svg ../shared/provider-icons/grok.svg
-        ../shared/provider-icons/opencodego.svg)
+        ../shared/provider-icons/opencodego.svg ../shared/provider-icons/antigravity.svg)
     add_test(NAME headroom-ui-tests COMMAND headroom-ui-tests
         -o -,txt -o "${CMAKE_CURRENT_BINARY_DIR}/headroom-ui-tests.xml,junitxml")
     set_tests_properties(headroom-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
@@ -274,7 +274,7 @@ if(BUILD_TESTING)
     qt_add_resources(headroom-platformmotion-tests provider-icons PREFIX "/provider-icons" BASE "../shared/provider-icons" FILES
         ../shared/provider-icons/claude.svg ../shared/provider-icons/codex.svg
         ../shared/provider-icons/cursor.svg ../shared/provider-icons/grok.svg
-        ../shared/provider-icons/opencodego.svg)
+        ../shared/provider-icons/opencodego.svg ../shared/provider-icons/antigravity.svg)
     add_test(NAME headroom-platformmotion-tests COMMAND headroom-platformmotion-tests)
     set_tests_properties(headroom-platformmotion-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     # Pure banked-reset policy: facts in, capabilities out. No controller,

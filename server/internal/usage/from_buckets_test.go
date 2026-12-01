@@ -56,6 +56,31 @@ func Test_NormalizeBuckets_orders_dedupes_and_caps(t *testing.T) {
 	}
 }
 
+func Test_NormalizeBuckets_places_session_family_before_weekly(t *testing.T) {
+	// Given
+	in := []usage.Bucket{
+		{ID: "weekly_claude_gpt"},
+		{ID: usage.BucketWeekly},
+		{ID: "session_claude_gpt"},
+		{ID: "other"},
+		{ID: usage.BucketSession},
+		{ID: "session_"},
+	}
+
+	// When
+	got := usage.NormalizeBuckets(in)
+
+	// Then
+	wantIDs := []string{usage.BucketSession, "session_claude_gpt", usage.BucketWeekly, "weekly_claude_gpt", "other", "session_"}
+	gotIDs := make([]string, len(got))
+	for i, bucket := range got {
+		gotIDs[i] = bucket.ID
+	}
+	if !reflect.DeepEqual(gotIDs, wantIDs) {
+		t.Fatalf("ids = %v, want %v", gotIDs, wantIDs)
+	}
+}
+
 func Test_NormalizeBuckets_caps_at_MaxBuckets(t *testing.T) {
 	// Given
 	in := make([]usage.Bucket, usage.MaxBuckets+3)

@@ -119,7 +119,7 @@ func (p *Poller) RequestRefresh() (RefreshResult, error) {
 
 // The caller reserves fetchMu before spawning: no async worker queues behind it.
 func (p *Poller) launch(s *providerState) {
-	ctx, cancel := context.WithTimeout(p.serviceCtx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(p.serviceCtx, max(30*time.Second, s.policy.FetchTimeout))
 	p.workers.Add(1)
 	go func() {
 		defer p.workers.Done()

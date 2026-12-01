@@ -119,10 +119,13 @@ func Test_Poller_plain_provider_gets_type_equal_name_and_nil_account(t *testing.
 	}
 }
 
-func Test_Poller_sortEntries_places_account_rows_after_defaults(t *testing.T) {
+func Test_Poller_sortEntries_keeps_fixed_provider_rank_then_account_rows(t *testing.T) {
 	// Given
 	poller := New(Options{})
 	for _, p := range []usage.Provider{
+		&sequenceProvider{name: "Antigravity", responses: []providerResult{{}}},
+		&sequenceProvider{name: "Aardvark", responses: []providerResult{{}}},
+		&sequenceProvider{name: "MuseCode", responses: []providerResult{{}}},
 		&sequenceProvider{name: "Grok", responses: []providerResult{{}}},
 		&sequenceProvider{name: "Claude", responses: []providerResult{{}}},
 		&accountProvider{name: "Claude (Work)", providerType: "Claude", account: &usage.Account{ID: "work", Label: "Work"}, responses: []providerResult{{}}},
@@ -158,7 +161,7 @@ func Test_Poller_sortEntries_places_account_rows_after_defaults(t *testing.T) {
 	}
 
 	// Then
-	want := []string{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "Claude (Work)"}
+	want := []string{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Aardvark", "Claude (Work)"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("order = %v, want %v", names, want)
 	}
