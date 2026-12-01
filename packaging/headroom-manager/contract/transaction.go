@@ -1669,7 +1669,7 @@ func launchManagedService(request ApplyRequest, state InstallState, onLaunch fun
 	if err != nil {
 		return err
 	}
-	token, err := captureProcessToken(process.Pid, executable)
+	token, err := captureStartedProcessToken(process.Pid, executable)
 	if err != nil {
 		_ = process.Kill()
 		_, _ = process.Wait()

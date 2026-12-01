@@ -81,7 +81,7 @@ func launchAndAwaitReady(request ApplyRequest, state InstallState, onLaunch func
 	if err != nil {
 		return err
 	}
-	token, tokenErr := captureProcessToken(process.Pid, executable)
+	token, tokenErr := captureStartedProcessToken(process.Pid, executable)
 	if tokenErr != nil {
 		_ = process.Kill()
 		_, _ = process.Wait()
