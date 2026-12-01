@@ -45,6 +45,9 @@ private slots:
         QVERIFY(SshTransport::allowsRequest("POST", "/api/v1/usage/refresh"));
         QVERIFY(!SshTransport::allowsBody("POST", "/api/v1/usage/refresh"));
         QVERIFY(SshTransport::allowsRequest("PUT", "/api/v1/providers/grok/credentials"));
+        QVERIFY(SshTransport::allowsRequest("PUT", "/api/v1/providers/muse/credentials"));
+        QVERIFY(SshTransport::allowsBody("PUT", "/api/v1/providers/muse/credentials"));
+        QVERIFY(!SshTransport::allowsRequest("PUT", "/api/v1/providers/musecode/credentials"));
         QVERIFY(!SshTransport::allowsRequest("DELETE", "/api/v1/providers/codex/reset"));
         QVERIFY(!SshTransport::allowsRequest("DELETE", "/api/v1/usage"));
         QVERIFY(!SshTransport::allowsRequest("PUT", "/api/v1/providers/claude/reset/automatic/extra"));

@@ -26,6 +26,7 @@ QString canonical(const QString &provider)
 {
     if (provider.compare(QStringLiteral("Cursor"), Qt::CaseInsensitive) == 0) return QStringLiteral("Cursor");
     if (provider.compare(QStringLiteral("Grok"), Qt::CaseInsensitive) == 0) return QStringLiteral("Grok");
+    if (provider.compare(QStringLiteral("Muse"), Qt::CaseInsensitive) == 0) return QStringLiteral("Muse");
     return {};
 }
 
@@ -34,6 +35,15 @@ bool hasControl(const QString &value)
     return std::any_of(value.cbegin(), value.cend(), [](QChar character) {
         return character.unicode() < 0x20 || character.unicode() == 0x7f;
     });
+}
+
+bool acceptsBrowserSignIn(const QVariantMap &provider)
+{
+    const auto auth = provider.value(QStringLiteral("auth")).toMap();
+    const QString state = auth.value(QStringLiteral("state")).toString();
+    return auth.value(QStringLiteral("accepts_browser_credentials")).metaType().id() == QMetaType::Bool
+        && auth.value(QStringLiteral("accepts_browser_credentials")).toBool()
+        && (state == QStringLiteral("signed_out") || state == QStringLiteral("expired"));
 }
 
 bool recoveryResolved(const QString &provider, const QVariantMap &usage)
@@ -160,28 +170,27 @@ void CredentialService::consider(const QVariantList &providers)
     if (!m_options.enabled || !m_shareBrowserSignIns || m_baseUrl.isEmpty()) return;
     bool cursorCondition = false;
     bool grokCondition = false;
+    bool museCondition = false;
     for (const auto &value : providers) {
         const auto provider = value.toMap();
         const QString name = provider.value(QStringLiteral("provider_name")).toString();
         m_hasAuth[name] = provider.contains(QStringLiteral("auth"));
         if (name == QStringLiteral("Cursor")) {
-            if (m_hasAuth.value(name)) {
-                const auto auth = provider.value(QStringLiteral("auth")).toMap();
-                const QString state = auth.value(QStringLiteral("state")).toString();
-                cursorCondition = auth.value(QStringLiteral("accepts_browser_credentials")).metaType().id() == QMetaType::Bool
-                    && auth.value(QStringLiteral("accepts_browser_credentials")).toBool()
-                    && (state == QStringLiteral("signed_out") || state == QStringLiteral("expired"));
-            } else cursorCondition = provider.value(QStringLiteral("needs_reauth")).toBool()
+            if (m_hasAuth.value(name)) cursorCondition = acceptsBrowserSignIn(provider);
+            else cursorCondition = provider.value(QStringLiteral("needs_reauth")).toBool()
                 || provider.value(QStringLiteral("error")).toString() == cursorPrompt;
         } else if (name == QStringLiteral("Grok") && provider.value(QStringLiteral("is_success")).toBool()) {
             grokCondition = true;
             for (const auto &bucket : provider.value(QStringLiteral("buckets")).toList())
                 if (bucket.toMap().value(QStringLiteral("id")).toString().compare(QStringLiteral("weekly"), Qt::CaseInsensitive) == 0)
                     grokCondition = false;
+        } else if (name == QStringLiteral("Muse")) {
+            museCondition = acceptsBrowserSignIn(provider);
         }
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    for (const auto &entry : {qMakePair(QStringLiteral("Cursor"), cursorCondition), qMakePair(QStringLiteral("Grok"), grokCondition)}) {
+    for (const auto &entry : {qMakePair(QStringLiteral("Cursor"), cursorCondition), qMakePair(QStringLiteral("Grok"), grokCondition),
+                              qMakePair(QStringLiteral("Muse"), museCondition)}) {
         auto &attempt = m_attempts[entry.first];
         if (!entry.second) {
             attempt = {};
@@ -364,7 +373,7 @@ void CredentialService::submit(const QString &provider, QByteArray cookie, const
     if (m_mode != QStringLiteral("ssh") && !m_token.isEmpty()) request.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
     ServerTransport::secureRequest(request, m_certificate, m_mode == QStringLiteral("remote"));
     QJsonObject payload{{QStringLiteral("cookie"), QString::fromUtf8(cookie)}};
-    if (provider == QStringLiteral("Cursor") && m_hasAuth.value(provider) && !source.isEmpty()) payload[QStringLiteral("source_name")] = source;
+    if ((provider == QStringLiteral("Cursor") || provider == QStringLiteral("Muse")) && m_hasAuth.value(provider) && !source.isEmpty()) payload[QStringLiteral("source_name")] = source;
     const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
     cookie.fill('\0');
     m_activeProvider = provider;

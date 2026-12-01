@@ -45,6 +45,7 @@ internal static class WindowsHarnessRunner
         await snapshotTests.Test_ReaderDiscoversFirefoxProfilesLazily();
         await snapshotTests.Test_HelperProtocolAcceptsOnlyKnownProviderAndBoundsOutput();
         await snapshotTests.Test_HelperJsonShapeSourceAndNulls();
+        await snapshotTests.Test_MuseReadsOnlyHatchSessionForMuseHosts();
         await snapshotTests.Test_InstalledBrowsersOrderAndSourcePriority();
         await snapshotTests.Test_ChromiumStatusesAndProfileAggregation();
         await snapshotTests.Test_LockedAndStatusPrecedence();

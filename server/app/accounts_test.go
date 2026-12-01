@@ -17,7 +17,8 @@ func Test_buildPoller_registers_all_default_providers(t *testing.T) {
 	cfg := config.Defaults()
 
 	// When
-	_, _, _, _, _, names, err := buildPoller(cfg, discardLogger(), nil)
+	built, err := buildPoller(cfg, discardLogger(), nil)
+	names := built.names
 
 	// Then
 	if err != nil {
@@ -36,7 +37,8 @@ func Test_buildPoller_registers_antigravity_only_when_enabled(t *testing.T) {
 	cfg.Providers = map[string]config.ProviderConfig{"antigravity": {Enabled: true}}
 
 	// When
-	_, _, _, _, _, names, err := buildPoller(cfg, discardLogger(), nil)
+	built, err := buildPoller(cfg, discardLogger(), nil)
+	names := built.names
 
 	// Then
 	if err != nil {
@@ -57,7 +59,8 @@ func Test_buildPoller_account_sign_in_command_uses_supplied_environment(t *testi
 				Enabled: true, CredentialsPath: filepath.Join(t.TempDir(), "missing.json"),
 				Accounts: []config.AccountConfig{{ID: "work", Label: "Work", ConfigDir: dir, Enabled: true}},
 			}}
-			p, _, _, _, _, _, err := buildPoller(cfg, discardLogger(), []string{"HEADROOM_INSTALL_ROOT=" + root})
+			built, err := buildPoller(cfg, discardLogger(), []string{"HEADROOM_INSTALL_ROOT=" + root})
+			p := built.poller
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +110,8 @@ func Test_buildPoller_registers_claude_accounts(t *testing.T) {
 	}
 
 	// When
-	_, _, claudeClient, _, _, names, err := buildPoller(cfg, discardLogger(), nil)
+	built, err := buildPoller(cfg, discardLogger(), nil)
+	claudeClient, names := built.claude, built.names
 	if err != nil {
 		t.Fatalf("buildPoller: %v", err)
 	}
@@ -139,7 +143,8 @@ func Test_buildPoller_extra_account_when_default_disabled(t *testing.T) {
 	}
 
 	// When
-	_, _, claudeClient, _, _, names, err := buildPoller(cfg, discardLogger(), nil)
+	built, err := buildPoller(cfg, discardLogger(), nil)
+	claudeClient, names := built.claude, built.names
 	if err != nil {
 		t.Fatal(err)
 	}

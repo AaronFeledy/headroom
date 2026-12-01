@@ -9,4 +9,6 @@ QVariantMap compose(const QVariantMap &provider, const QString &mode, const QStr
 QString command(const QVariantMap &provider);
 // Strict https sign-in URL a provider advertises, or empty.
 QString signInUrl(const QVariantMap &provider);
+// Website a provider's browser sign-in belongs to, such as cursor.com.
+QString site(const QVariantMap &provider);
 }

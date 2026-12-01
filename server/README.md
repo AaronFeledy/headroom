@@ -80,6 +80,7 @@ preserving its HTTP configuration. See the [SSH setup guide](../docs/ssh.md).
 - `PUT /api/v1/providers/cursor/credentials` - memory-only Cursor credential push with exactly one of `cookie` or `access_token`. Cookies may include `source_name` (trimmed, 1–40 characters, no controls); access tokens may not.
 - `GET /api/v1/tls/proof?nonce=<64 hex>` - unauthenticated TLS identity proof; available only over HTTPS when a bearer token is configured.
 - `PUT /api/v1/providers/grok/credentials` - memory-only Grok browser credential push with exactly one JSON field: `cookie`.
+- `PUT /api/v1/providers/muse/credentials` - memory-only [Muse](#muse) browser sign-in push: `cookie` holds the `hatch_sess` value, bare or as `hatch_sess=<value>` (at most 4096 bytes), with an optional `source_name` as for Cursor. Returns `404` unless Muse is enabled.
 - `POST /api/v1/providers/codex/reset` - explicitly confirmed banked reset for ChatGPT. Requires JSON fields `request_id` (UUID), `confirmed` (`true`), and the 64-character lowercase `account_fingerprint` from the latest successful usage response. New requests require fresh weekly usage of at least 90% and an available banked reset. Browser-origin requests are rejected.
 - `POST /api/v1/providers/claude/reset` - explicitly confirmed banked reset for Claude. Uses the same three JSON fields and browser-origin rejection as the Codex route, plus an optional `kind`. A kind identifies exactly which banked reset to redeem; without it, the request is refused with `409` when more than one kind has resets available. New requests require fresh successful Claude usage, a positive available count, `usable_now: true`, and a matching account fingerprint.
 
@@ -322,12 +323,12 @@ eligibility check, consume call, and delayed refresh as a manual reset. The
 authorization is gone whatever happens next, so nothing is ever retried.
 
 Each usage entry includes additive `provider_type` (`Claude`, `Codex`, `Cursor`,
-`Grok`, `OpenCodeGo`, `MuseCode`, or `Antigravity`) and `account` (`null`, or `{"id", "label"}` for an extra
+`Grok`, `OpenCodeGo`, `MuseCode`, `Antigravity`, or `Muse`) and `account` (`null`, or `{"id", "label"}` for an extra
 Claude account). Each usage entry also includes an always-present `auth` object: `state`
 (`signed_in`, `signed_out`, or `expired`), nullable `{kind, name}` `source`,
 nullable `sign_in_command` and `sign_in_url`, `accepts_browser_credentials`, and
-an array `checked` (up to 12 `{kind, name, status}` entries). Only Cursor accepts
-browser credentials. Cursor and Claude populate `checked`; source kinds include
+an array `checked` (up to 12 `{kind, name, status}` entries). Only Cursor and Muse
+accept browser credentials. Cursor, Claude, and Muse populate `checked`; source kinds include
 `cli`, `app`, `browser`, `desktop`, and `keychain`. Claude lists examined sources
 in discovery order through the selected source, with status `signed_in`,
 `signed_out`, `locked`, `unreadable`, or `expired`. A signed-in credential can
@@ -549,9 +550,9 @@ Environment variables:
 - `USAGE_TLS`, `USAGE_TLS_CERT_FILE`, `USAGE_TLS_KEY_FILE` - TLS settings.
 - `USAGE_POLL_INTERVAL` - Go duration.
 - `USAGE_SSH_ACCESS` - boolean enabling the Linux/WSL SSH socket.
-- `USAGE_PROVIDER_<NAME>_ENABLED` - boolean provider toggle, for example `USAGE_PROVIDER_CODEX_ENABLED=true`. Antigravity is off until `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`.
+- `USAGE_PROVIDER_<NAME>_ENABLED` - boolean provider toggle, for example `USAGE_PROVIDER_CODEX_ENABLED=true`. Antigravity is off until `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`, and Muse until `USAGE_PROVIDER_MUSE_ENABLED=true`.
 - `USAGE_PROVIDER_<NAME>_CREDENTIALS_PATH` - provider credential path, for example `USAGE_PROVIDER_GROK_CREDENTIALS_PATH=/var/lib/usage-server/grok-auth.json` or `USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=/var/lib/usage-server/opencode-go.json`.
-- `USAGE_PROVIDER_CURSOR_BROWSER_CREDENTIALS` - boolean; defaults to true.
+- `USAGE_PROVIDER_CURSOR_BROWSER_CREDENTIALS`, `USAGE_PROVIDER_MUSE_BROWSER_CREDENTIALS` - boolean; each defaults to true.
 
 YAML keys:
 
@@ -592,9 +593,12 @@ providers:
     credentials_path: ""          # optional Muse Code auth file
   antigravity:
     enabled: false                # opt-in; see "Muse Code and Antigravity"
+  muse:
+    enabled: false                # opt-in; see "Muse"
+    browser_credentials: true
 ```
 
-Every provider except Antigravity is enabled by default and discovers credentials
+Every provider except Antigravity and Muse is enabled by default and discovers credentials
 automatically when no path is set. Claude checks, in order: Claude Code's macOS Keychain item
 (macOS only), `~/.claude/.credentials.json`, the same file in the WSL home (native
 Windows only), then OpenCode's `auth.json`. An explicit Claude `credentials_path`
@@ -604,11 +608,14 @@ discovery. Disable unwanted providers with `enabled: false` or
 `USAGE_PROVIDER_<NAME>_ENABLED=false`. The API name `Codex` is intentionally
 retained while Headroom displays it as ChatGPT. Muse Code and Antigravity run
 your own CLIs instead of reading credentials; Antigravity is
-[opt-in](#muse-code-and-antigravity).
+[opt-in](#muse-code-and-antigravity). [Muse](#muse) (muse.ai) is also opt-in and
+uses a browser sign-in.
 
 `GET /api/v1/usage` lists provider rows in a fixed order: `Claude`, `Codex`,
-`Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, then `Antigravity` when enabled,
-followed by extra Claude account rows.
+`Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, then `Antigravity` and `Muse` when
+enabled, followed by extra Claude account rows. A disabled provider has no row,
+so `Muse` is index 6 with the default providers and index 7 once Antigravity is
+enabled too.
 
 Clients show only providers that have an account. An enabled provider without
 one keeps polling locally so a new sign-in is noticed, and still appears in the
@@ -810,7 +817,7 @@ default. Meta's Model API Terms (section 3.2) limit the Muse Code subscription
 credential to the coding harness, so Headroom runs `muse usage --json` instead
 of calling an API. That command arrived in Muse Code CLI 1.4.13 and runs no
 model turn. Muse Code is Meta's `muse` coding CLI; muse.ai is a different
-product and is not read.
+product with its own opt-in provider, [Muse](#muse).
 
 - The auth file is `providers.musecode.credentials_path`, then `$MUSE_AUTH_PATH`,
   then `$XDG_CONFIG_HOME/muse/auth.json`, then `~/.config/muse/auth.json`, also
@@ -875,6 +882,73 @@ or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`.
 Exact rules are in the provider package references for
 [Muse Code](internal/providers/musecode/doc.go) and
 [Antigravity](internal/providers/antigravity/doc.go).
+
+### Muse
+
+**Muse** (`Muse` in the API, `muse` in configuration) reads weekly usage for
+[muse.ai](https://muse.ai), Meta's consumer personal agent. It is a different
+product from Muse Code and is disabled by default. Enable it with:
+
+```yaml
+providers:
+  muse:
+    enabled: true
+```
+
+or `USAGE_PROVIDER_MUSE_ENABLED=true`.
+
+> **Read this before enabling Muse.** muse.ai's [Terms](https://muse.ai/terms)
+> (effective 2026-11-17) forbid reverse engineering and bulk scraping. Its
+> [robots.txt](https://muse.ai/robots.txt) says "Collection of data on Muse
+> through automated means is prohibited unless you have express written
+> permission from Muse" and disallows `/`. muse.ai has no usage API, so
+> Headroom makes the request the web app's Settings dialog makes, with your own
+> browser sign-in, for your own account only. That request depends on how
+> muse.ai's pages are built and can stop working after any muse.ai deploy. Read
+> both pages as they stand today. If you enable this provider, you accept that
+> risk.
+
+- The only credential is muse.ai's `hatch_sess` cookie. No other muse.ai cookie
+  is read or sent. The value goes only to `https://muse.ai` and is never logged,
+  returned, or written to disk.
+- Sign-in sources, in order: Firefox profiles on the server's computer,
+  including Windows Firefox profiles when the server runs in WSL (named
+  `Firefox (Windows)`), then a sign-in a desktop shared through
+  `PUT /api/v1/providers/muse/credentials`. A shared sign-in is kept in memory
+  only and is lost when the server restarts.
+- Chrome, Edge, Brave, and Chromium profiles are detected but their cookies are
+  never decrypted; `checked` reports them as `encrypted`.
+- `providers.muse.browser_credentials` (or
+  `USAGE_PROVIDER_MUSE_BROWSER_CREDENTIALS`) defaults to true. Set it to false
+  to skip browsers on the server and rely on a desktop's shared sign-in.
+  `credentials_path` is ignored.
+- A Windows desktop with **Share browser sign-ins with the server** enabled
+  shares the sign-in from its own browsers over a bundled local server, verified
+  HTTPS, or SSH; the route is on the SSH receiver's fixed list.
+- Each reading first needs the ID of the page's `fetchSubscriptionAction` server
+  action, which changes with each muse.ai release. Headroom loads
+  `https://muse.ai/` with the cookie, then finds the ID in the page's public
+  JavaScript chunks, fetched without any cookie. It then posts that action to
+  `https://muse.ai/` with only the `hatch_sess` cookie. Requests carry a desktop
+  browser `User-Agent` and never follow redirects.
+- The ID is remembered in memory. When muse.ai stops accepting it, Headroom
+  looks it up once more and retries once. If that fails, the row reports
+  "muse.ai changed; Headroom could not find its usage request."
+- Scheduled readings start 5 to 30 minutes apart, and a failed reading that
+  muse.ai answered holds that spacing. A lookup downloads at most 24 MiB, and each request is
+  bounded to 20 seconds.
+- A sign-in muse.ai refuses is skipped and the next source is tried in the same
+  reading. With none left, the row is `expired` if a sign-in existed, otherwise
+  `signed_out`.
+- Meters are `weekly` (a percentage; the reset time is your account's own, not a
+  fixed weekday) and, only when the account has a top-up balance, a status-only
+  `extra` meter labeled "Additional tokens". The plan tier is the subtitle.
+- There is no sign-in command. `sign_in_url` is `https://muse.ai`: sign in there
+  in Firefox on the server's computer, or in a browser on a Windows desktop that
+  shares sign-ins.
+- Muse has no usage details or resets.
+
+Exact rules are in the [provider package reference](internal/providers/muse/doc.go).
 
 ## HTTPS identity and verification
 
@@ -1039,4 +1113,4 @@ docker run --rm -p 7823:7823 --user "$(id -u):$(id -g)" \
 On macOS, `claude auth login` keeps that sign-in in the Keychain instead of a
 file, so use the read-only mount.
 
-Add read-only credential mounts as needed. Every provider except Antigravity is enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path. Muse Code and Antigravity run a CLI on the server's computer, and the image contains neither `muse` nor `agy`, so they report no usage there.
+Add read-only credential mounts as needed. Every provider except Antigravity and Muse is enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path. Muse Code and Antigravity run a CLI on the server's computer, and the image contains neither `muse` nor `agy`, so they report no usage there.

@@ -308,7 +308,7 @@ Rectangle {
                     Accessible.description: card.trayMeter ? "Current tray meter" : ""
                     Rectangle {
                         width: 35; height: 35; radius: 10; color: Qt.alpha(card.accent, 0.10); border.color: Qt.alpha(card.accent, 0.17)
-                        Image { objectName: "providerIcon_" + card.name; anchors.centerIn: parent; width: 26; height: 26; source: "qrc:/provider-icons/" + card.providerType.toLowerCase() + ".svg"; sourceSize.width: 52; sourceSize.height: 52; visible: ["Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "Antigravity"].indexOf(card.providerType) >= 0 }
+                        Image { objectName: "providerIcon_" + card.name; anchors.centerIn: parent; width: 26; height: 26; source: "qrc:/provider-icons/" + card.providerType.toLowerCase() + ".svg"; sourceSize.width: 52; sourceSize.height: 52; visible: ["Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "Antigravity", "Muse"].indexOf(card.providerType) >= 0 }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 1
@@ -462,7 +462,7 @@ Rectangle {
                 Layout.fillWidth: true; Layout.preferredHeight: childrenRect.height; spacing: 8
                 visible: card.hasAuthCopy && (!!card.loginCopy.command || !!card.loginCopy.url)
                 ActionButton { objectName: "providerCopyCommand_" + card.name; visible: !!card.loginCopy.command; text: "Copy command"; Accessible.name: "Copy command"; onClicked: backend.copyText(card.loginCopy.command) }
-                ActionButton { objectName: "providerOpenLogin_" + card.name; visible: !!card.loginCopy.url; text: "Open cursor.com"; Accessible.name: "Open cursor.com"; onClicked: Qt.openUrlExternally(card.loginCopy.url) }
+                ActionButton { objectName: "providerOpenLogin_" + card.name; visible: !!card.loginCopy.url; text: "Open " + card.loginCopy.site; Accessible.name: text; onClicked: Qt.openUrlExternally(card.loginCopy.url) }
             }
             ActionButton {
                 objectName: "providerHide_" + card.name

@@ -80,6 +80,7 @@ func TestPacingUsesCLIProviderWindows(t *testing.T) {
 		{"Antigravity", session("session_gemini_argon_wtu"), 5 * time.Hour},
 		{"Antigravity", weekly("weekly"), 7 * 24 * time.Hour},
 		{"Antigravity", weekly("weekly_claude_gpt"), 7 * 24 * time.Hour},
+		{"Muse", weekly("weekly"), 7 * 24 * time.Hour},
 	} {
 		t.Run(test.provider+"/"+test.bucket.ID, func(t *testing.T) {
 			got := pacing(test.provider, test.bucket, now)

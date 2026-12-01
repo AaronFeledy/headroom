@@ -102,26 +102,20 @@ func runContext(ctx context.Context, args []string, env []string, logger *slog.L
 		}
 		defer sshListener.Close()
 	}
-	providerPoller, codexClient, claudeClient, cursorClient, grokProvider, names, err := buildPoller(cfg, logger, env)
+	built, err := buildPoller(cfg, logger, env)
 	if err != nil {
 		return err
 	}
-	resetCore := api.NewResetCore(api.ResetCoreOptions{Codex: codexClient, Claude: claudeClient, Poller: providerPoller, ProviderNames: names})
+	providerPoller := built.poller
+	resetCore := api.NewResetCore(api.ResetCoreOptions{Codex: built.codex, Claude: built.claude, Poller: providerPoller, ProviderNames: built.names})
 	automation := buildResetAutomation(ctx, cfg, logger, resetCore, providerPoller)
-	handler := api.NewHandler(api.Options{
-		Cache:         providerPoller,
-		Cursor:        cursorClient,
-		Grok:          grokProvider,
-		Codex:         codexClient,
-		Claude:        claudeClient,
-		Poller:        providerPoller,
-		Logger:        logger,
-		AuthToken:     cfg.AuthToken,
-		Version:       desktopOptions.version,
-		ProviderNames: names,
-		Reset:         resetCore,
-		Automation:    automation,
-	})
+	handler := api.NewHandler(built.apiOptions(api.Options{
+		Logger:     logger,
+		AuthToken:  cfg.AuthToken,
+		Version:    desktopOptions.version,
+		Reset:      resetCore,
+		Automation: automation,
+	}))
 	listener, err := desktopOptions.listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
@@ -130,7 +124,7 @@ func runContext(ctx context.Context, args []string, env []string, logger *slog.L
 	if err != nil {
 		return errors.Join(err, listener.Close())
 	}
-	handler = api.NewHandler(api.Options{Cache: providerPoller, Cursor: cursorClient, Grok: grokProvider, Codex: codexClient, Claude: claudeClient, Poller: providerPoller, Logger: logger, AuthToken: cfg.AuthToken, Version: desktopOptions.version, ProviderNames: names, TLSCertificateSHA256: fingerprint, Reset: resetCore, Automation: automation})
+	handler = api.NewHandler(built.apiOptions(api.Options{Logger: logger, AuthToken: cfg.AuthToken, Version: desktopOptions.version, TLSCertificateSHA256: fingerprint, Reset: resetCore, Automation: automation}))
 	defer listener.Close()
 	if err := acknowledgeReady(ctx, desktopOptions.ready, Ready{ConfigPath: cfg.ConfigPath}); err != nil {
 		return err
@@ -151,26 +145,20 @@ func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	defer prepared.listener.Close()
 	cfg.AuthToken = prepared.request.Token
-	providerPoller, codexClient, claudeClient, cursorClient, grokProvider, names, err := buildPoller(cfg, logger, env)
+	built, err := buildPoller(cfg, logger, env)
 	if err != nil {
 		return err
 	}
-	resetCore := api.NewResetCore(api.ResetCoreOptions{Codex: codexClient, Claude: claudeClient, Poller: providerPoller, ProviderNames: names})
+	providerPoller := built.poller
+	resetCore := api.NewResetCore(api.ResetCoreOptions{Codex: built.codex, Claude: built.claude, Poller: providerPoller, ProviderNames: built.names})
 	automation := buildResetAutomation(ctx, cfg, logger, resetCore, providerPoller)
-	handler := api.NewHandler(api.Options{
-		Cache:         providerPoller,
-		Cursor:        cursorClient,
-		Grok:          grokProvider,
-		Codex:         codexClient,
-		Claude:        claudeClient,
-		Poller:        providerPoller,
-		Logger:        logger,
-		AuthToken:     cfg.AuthToken,
-		Version:       options.version,
-		ProviderNames: names,
-		Reset:         resetCore,
-		Automation:    automation,
-	})
+	handler := api.NewHandler(built.apiOptions(api.Options{
+		Logger:     logger,
+		AuthToken:  cfg.AuthToken,
+		Version:    options.version,
+		Reset:      resetCore,
+		Automation: automation,
+	}))
 	if err := prepared.publishIdentity(cfg.ConfigPath); err != nil {
 		return err
 	}

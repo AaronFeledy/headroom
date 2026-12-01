@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/browsercookie"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
 
@@ -26,7 +27,7 @@ func (c *Client) Fetch(ctx context.Context) (usage.UsageData, error) {
 	}
 	if activeIndex >= 0 {
 		for index := 0; index < activeIndex; index++ {
-			if stamp(candidates[index].path) != previousStamps[candidates[index].path] || stamp(candidates[index].path+"-wal") != previousStamps[candidates[index].path+"-wal"] {
+			if browsercookie.StampOf(candidates[index].path) != previousStamps[candidates[index].path] || browsercookie.StampOf(candidates[index].path+"-wal") != previousStamps[candidates[index].path+"-wal"] {
 				order = append(order, index)
 			}
 		}
@@ -45,7 +46,7 @@ func (c *Client) Fetch(ctx context.Context) (usage.UsageData, error) {
 	}
 	for _, candidate := range candidates {
 		if candidate.path != "" {
-			c.stamps[candidate.path] = stamp(candidate.path)
+			c.stamps[candidate.path] = browsercookie.StampOf(candidate.path)
 		}
 	}
 	for _, index := range order {

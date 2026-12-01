@@ -236,8 +236,8 @@ Popup {
                             ActionButton {
                                 objectName: "providerSettingOpen_" + modelData.provider_name
                                 visible: modelData.status === "not_found" && modelData.url.length > 0
-                                text: "Open cursor.com"; quiet: true; implicitHeight: 26; font.pixelSize: 11
-                                Accessible.name: "Open cursor.com"
+                                text: "Open " + modelData.site; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                Accessible.name: text
                                 onClicked: Qt.openUrlExternally(modelData.url)
                             }
                         }

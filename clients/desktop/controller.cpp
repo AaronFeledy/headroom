@@ -183,7 +183,8 @@ QVariantMap Controller::loginCopy(const QVariantMap &provider) const {
 }
 QVariantMap Controller::browserChecked() const {
     return {{QStringLiteral("Cursor"), m_credentials.checked(QStringLiteral("Cursor"))},
-            {QStringLiteral("Grok"), m_credentials.checked(QStringLiteral("Grok"))}};
+            {QStringLiteral("Grok"), m_credentials.checked(QStringLiteral("Grok"))},
+            {QStringLiteral("Muse"), m_credentials.checked(QStringLiteral("Muse"))}};
 }
 
 bool Controller::remoteVerificationPending() const {
@@ -402,7 +403,7 @@ void Controller::recordProviderDiagnostics(const QVariantList &providers) {
         const auto provider = value.toMap();
         const QString name = provider["provider_name"].toString();
         const QString type = Usage::providerType(provider);
-        if (!QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}.contains(type)) continue;
+        if (!QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}.contains(type)) continue;
         const auto status = provider["fetch_status"].toMap();
         const QString fetched = safeTime(status["fetched_at"]);
         if (fetched.isEmpty() || m_diagnosticAttempts.value(name) == fetched) continue;
@@ -602,7 +603,7 @@ QVariantList Controller::providerStatus() const {
         }
         result.append(QVariantMap{{"provider_name", name}, {"display_name", Usage::displayName(name)},
             {"row_key", key}, {"status", status}, {"status_text", text},
-            {"command", LoginCopy::command(row)}, {"url", LoginCopy::signInUrl(row)}});
+            {"command", LoginCopy::command(row)}, {"url", LoginCopy::signInUrl(row)}, {"site", LoginCopy::site(row)}});
     }
     return result;
 }

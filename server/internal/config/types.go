@@ -83,6 +83,7 @@ func Defaults() Config {
 			"opencodego":  {Enabled: true},
 			"musecode":    {Enabled: true},
 			"antigravity": {Enabled: false},
+			"muse":        {Enabled: false, BrowserCredentials: true},
 		},
 	}
 }

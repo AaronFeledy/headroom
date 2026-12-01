@@ -1570,6 +1570,37 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!window->isVisible());
     }
+    void museSignInCardShowsIconAndOpensMuse() {
+        QTemporaryDir dir;
+        const QJsonObject provider{{"provider_name", "Muse"}, {"subtitle", QJsonValue::Null}, {"is_success", false},
+            {"needs_reauth", false}, {"error", "Sign in at muse.ai."}, {"buckets", QJsonArray{}},
+            {"auth", QJsonObject{{"state", "signed_out"}, {"source", QJsonValue::Null}, {"sign_in_command", QJsonValue::Null},
+                {"sign_in_url", "https://muse.ai"}, {"accepts_browser_credentials", true}, {"checked", QJsonArray{}}}}};
+        ControllerFixture controller(dir.filePath("settings.json"), QJsonDocument(QJsonArray{provider}).toJson());
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, false);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(900, 700);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 1);
+        auto card = findItem(window->contentItem(), "providerCard_Muse"); QVERIFY(card);
+        auto icon = findItem(card, "providerIcon_Muse"); QVERIFY(icon);
+        QVERIFY(icon->isVisible());
+        QCOMPARE(icon->property("source").toUrl(), QUrl("qrc:/provider-icons/muse.svg"));
+        QTRY_COMPARE(findItem(card, "providerErrorTitle_Muse")->property("text").toString(), QStringLiteral("Not signed in"));
+        QVERIFY(!findItem(card, "providerErrorLink_Muse"));
+        QVERIFY(!findItem(card, "providerCopyCommand_Muse")->isVisible());
+        auto open = findItem(card, "providerOpenLogin_Muse"); QVERIFY(open); QVERIFY(open->isVisible());
+        QCOMPARE(open->property("text").toString(), QStringLiteral("Open muse.ai"));
+        UrlCapture capture;
+        QDesktopServices::setUrlHandler("https", &capture, "capture");
+        QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+        QDesktopServices::unsetUrlHandler("https");
+        QCOMPARE(capture.urls, QList<QUrl>{QUrl("https://muse.ai")});
+    }
     void cursorLoginMessageOpensOnlyTheFixedLoginPage() {
         QTemporaryDir dir;
         auto provider = QJsonDocument::fromJson(TestUsage::snapshot()).array()[2].toObject();
@@ -1643,6 +1674,7 @@ private slots:
         command->forceActiveFocus(); QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("cursor-agent login"));
         auto open = findItem(card, "providerOpenLogin_Cursor"); QVERIFY(open); QVERIFY(open->isVisible());
+        QCOMPARE(open->property("text").toString(), QStringLiteral("Open cursor.com"));
         QDesktopServices::setUrlHandler("https", &capture, "capture");
         open->forceActiveFocus(); QTest::keyClick(window, Qt::Key_Space);
         QDesktopServices::unsetUrlHandler("https"); QCOMPARE(capture.urls.last(), QUrl("https://cursor.com/login"));

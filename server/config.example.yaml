@@ -15,3 +15,6 @@ providers:
   # Antigravity is opt-in. Read "Muse Code and Antigravity" in server/README.md first.
   # antigravity:
   #   enabled: true
+  # Muse (muse.ai) is opt-in. Read the muse.ai terms note in server/README.md first.
+  # muse:
+  #   enabled: true

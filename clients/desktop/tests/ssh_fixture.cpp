@@ -33,10 +33,13 @@ int main(int argc, char **argv)
         if (host == QStringLiteral("legacy")) { status = 400; body = QByteArrayLiteral("{\"error\":\"invalid request\"}"); }
         else { status = 202; body = QByteArrayLiteral("{\"status\":\"accepted\",\"retry_after_seconds\":15}"); }
     } else if (path.endsWith(QStringLiteral("health"))) body = QByteArrayLiteral("{\"status\":\"ok\",\"version\":\"test\"}");
-    else if (path.contains(QStringLiteral("/providers/cursor/credentials"))) {
+    else if (path == QStringLiteral("/api/v1/providers/cursor/credentials") || path == QStringLiteral("/api/v1/providers/muse/credentials")) {
+        const bool muse = path.contains(QStringLiteral("/muse/"));
         const QByteArray submitted = QByteArray::fromBase64(request.value("body").toString().toLatin1());
-        if (!submitted.contains("synthetic-cursor")) return 6;
-        body = QByteArrayLiteral("{\"provider\":\"Cursor\",\"refetched\":true,\"usage\":{\"provider_name\":\"Cursor\",\"error\":null,\"is_success\":true,\"needs_reauth\":false,\"buckets\":[{\"id\":\"weekly\",\"label\":\"Weekly\",\"utilization\":2,\"resets_at\":null,\"status_text\":null}]}}");
+        if (!submitted.contains(muse ? "hatch_sess=synthetic-muse" : "synthetic-cursor")) return 6;
+        const QByteArray provider = muse ? QByteArrayLiteral("Muse") : QByteArrayLiteral("Cursor");
+        body = QByteArrayLiteral("{\"provider\":\"") + provider + QByteArrayLiteral("\",\"refetched\":true,\"usage\":{\"provider_name\":\"") + provider
+            + QByteArrayLiteral("\",\"error\":null,\"is_success\":true,\"needs_reauth\":false,\"buckets\":[{\"id\":\"weekly\",\"label\":\"Weekly\",\"utilization\":2,\"resets_at\":null,\"status_text\":null}]}}");
     }
     const QByteArray response = QByteArrayLiteral("{\"schema\":1,\"status\":") + QByteArray::number(status)
         + QByteArrayLiteral(",\"body\":\"") + body.toBase64() + QByteArrayLiteral("\"}\n");

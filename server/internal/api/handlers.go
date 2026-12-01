@@ -34,6 +34,7 @@ type handler struct {
 	cache          Cache
 	cursor         CursorCredentials
 	grok           GrokCredentials
+	muse           MuseCredentials
 	codex          ProviderResetter
 	claude         ProviderResetter
 	poller         ProviderPoller
@@ -72,6 +73,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/api/v1/providers/grok/credentials" {
 		h.route(w, r, http.MethodPut, h.grokCredentials)
+		return
+	}
+	if path == "/api/v1/providers/muse/credentials" {
+		h.route(w, r, http.MethodPut, h.museCredentials)
 		return
 	}
 	if path == "/api/v1/providers/codex/reset" || path == "/api/v1/providers/claude/reset" {

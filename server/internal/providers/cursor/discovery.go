@@ -29,6 +29,7 @@ type credential struct {
 	path    string
 	cookie  string
 	status  string
+	engine  browsercookie.Engine
 }
 
 func defaultDiscovery() Discovery {
@@ -125,62 +126,20 @@ func (d Discovery) readCredential(ctx context.Context, candidate credential) cre
 	return candidate
 }
 
+// browserQuery reads Cursor's web sign-in cookies.
+var browserQuery = browsercookie.Query{
+	Hosts:   []string{"cursor.com", "cursor.sh"},
+	Domains: []string{"cursor.com", "cursor.sh"},
+	Names:   []string{"WorkosCursorSessionToken", "__Secure-next-auth.session-token", "next-auth.session-token"},
+}
+
 func (d Discovery) browserFiles() []credential {
 	if !d.BrowserCredentials {
 		return nil
 	}
-	e := d.Environment
-	config := e.Env("XDG_CONFIG_HOME")
-	if config == "" {
-		config = filepath.Join(e.Home, ".config")
-	}
-	var firefox []string
-	var chromeRoots []string
-	switch e.GOOS {
-	case "windows":
-		roaming, local := e.Env("APPDATA"), e.Env("LOCALAPPDATA")
-		if roaming == "" {
-			roaming = filepath.Join(e.Home, "AppData", "Roaming")
-		}
-		if local == "" {
-			local = filepath.Join(e.Home, "AppData", "Local")
-		}
-		firefox = []string{filepath.Join(roaming, "Mozilla", "Firefox")}
-		chromeRoots = windowsChromeRoots(local)
-	case "darwin":
-		base := filepath.Join(e.Home, "Library", "Application Support")
-		firefox = []string{filepath.Join(base, "Firefox")}
-		chromeRoots = []string{filepath.Join(base, "Google", "Chrome"), filepath.Join(base, "Microsoft Edge"), filepath.Join(base, "BraveSoftware", "Brave-Browser"), filepath.Join(base, "Chromium")}
-	default:
-		firefox = []string{filepath.Join(e.Home, ".mozilla", "firefox"), filepath.Join(config, "mozilla", "firefox"), filepath.Join(e.Home, "snap", "firefox", "common", ".mozilla", "firefox"), filepath.Join(e.Home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox")}
-		chromeRoots = []string{filepath.Join(config, "google-chrome"), filepath.Join(config, "microsoft-edge"), filepath.Join(config, "BraveSoftware", "Brave-Browser"), filepath.Join(config, "chromium")}
-	}
-	result := browserCandidates(firefox, chromeRoots, "")
-	for _, home := range e.WindowsProfiles() {
-		result = append(result, browserCandidates([]string{filepath.Join(home, "AppData", "Roaming", "Mozilla", "Firefox")}, windowsChromeRoots(filepath.Join(home, "AppData", "Local")), " (Windows)")...)
-	}
-	return result
-}
-
-func windowsChromeRoots(local string) []string {
-	return []string{filepath.Join(local, "Google", "Chrome", "User Data"), filepath.Join(local, "Microsoft", "Edge", "User Data"), filepath.Join(local, "BraveSoftware", "Brave-Browser", "User Data"), filepath.Join(local, "Chromium", "User Data")}
-}
-
-func browserCandidates(firefox, chrome []string, suffix string) []credential {
 	var result []credential
-	for _, root := range firefox {
-		for _, profile := range browsercookie.FirefoxProfiles(root) {
-			result = append(result, credential{source: usage.AuthSource{Kind: "browser", Name: "Firefox" + suffix}, path: filepath.Join(profile, "cookies.sqlite")})
-		}
-	}
-	for index, root := range chrome {
-		for _, profile := range browsercookie.ChromiumProfiles(root) {
-			path := filepath.Join(profile, "Network", "Cookies")
-			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-				path = filepath.Join(profile, "Cookies")
-			}
-			result = append(result, credential{source: usage.AuthSource{Kind: "browser", Name: []string{"Chrome", "Edge", "Brave", "Chromium"}[index] + suffix}, path: path})
-		}
+	for _, store := range browsercookie.Stores(d.Environment) {
+		result = append(result, credential{source: usage.AuthSource{Kind: "browser", Name: store.Name}, path: store.Path, engine: store.Engine})
 	}
 	return result
 }

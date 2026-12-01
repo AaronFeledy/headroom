@@ -208,6 +208,33 @@ private slots:
         service.consider({grokWithoutWeekly()}); QTRY_COMPARE(recovered.size(), 1);
         QVERIFY(server.requests.first().contains("sso=synthetic-grok"));
     }
+    void musePushesOnlyWhenSignedOutOrExpired_data() {
+        QTest::addColumn<QString>("state");
+        QTest::newRow("signed-out") << QStringLiteral("signed_out");
+        QTest::newRow("expired") << QStringLiteral("expired");
+    }
+    void musePushesOnlyWhenSignedOutOrExpired() {
+        QFETCH(QString, state);
+        qputenv("HEADROOM_CREDENTIAL_FIXTURE_MODE", "sources");
+        CredentialHttpFixture server; QVERIFY(server.listen(QHostAddress::LocalHost)); server.body = CredentialHttpFixture::response("Muse");
+        CredentialService service(options()); QSignalSpy recovered(&service, &CredentialService::providerRecovered);
+        service.configure("remote", server.url(), "fixture-token", TlsFixture::certificate());
+        QVariantMap muse{{"provider_name", "Muse"}, {"is_success", false}, {"needs_reauth", false},
+            {"error", "Not signed in"}, {"buckets", QVariantList{}},
+            {"auth", QVariantMap{{"state", "signed_in"}, {"accepts_browser_credentials", true}}}};
+        service.consider({muse}); QTest::qWait(60); QVERIFY(!QFileInfo::exists(m_record));
+        muse["auth"] = QVariantMap{{"state", state}};
+        service.consider({muse}); QTest::qWait(60); QVERIFY(!QFileInfo::exists(m_record));
+        muse["auth"] = QVariantMap{{"state", state}, {"accepts_browser_credentials", true}};
+        service.consider({muse}); QTRY_COMPARE(recovered.size(), 1);
+        QCOMPARE(server.requests.size(), 1);
+        QVERIFY(server.requests.first().startsWith("PUT /api/v1/providers/muse/credentials "));
+        const auto payload = QJsonDocument::fromJson(server.requests.first().mid(server.requests.first().indexOf("\r\n\r\n") + 4)).object();
+        QCOMPARE(payload["cookie"].toString(), QStringLiteral("hatch_sess=synthetic-muse"));
+        QCOMPARE(payload["source_name"].toString(), QStringLiteral("Firefox"));
+        QCOMPARE(recovered.first().first().toMap()["provider_name"].toString(), QStringLiteral("Muse"));
+        QCOMPARE(service.checked("Muse").size(), 2);
+    }
     void refusesRedirectsWithoutForwardingToDestination() {
         CredentialHttpFixture origin, destination;
         QVERIFY(origin.listen(QHostAddress::LocalHost)); QVERIFY(destination.listen(QHostAddress::LocalHost));
@@ -291,6 +318,11 @@ private slots:
         service.consider({cursorFailure()});
         QTRY_COMPARE(recovered.size(), 1);
         QCOMPARE(recovered.first().first().toMap()["provider_name"].toString(), QStringLiteral("Cursor"));
+        service.consider({QVariantMap{{"provider_name", "Muse"}, {"is_success", false}, {"needs_reauth", false},
+            {"error", "Not signed in"}, {"buckets", QVariantList{}},
+            {"auth", QVariantMap{{"state", "signed_out"}, {"accepts_browser_credentials", true}}}}});
+        QTRY_COMPARE(recovered.size(), 2);
+        QCOMPARE(recovered.last().first().toMap()["provider_name"].toString(), QStringLiteral("Muse"));
     }
 };
 QTEST_GUILESS_MAIN(CredentialServiceTest)

@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -74,6 +75,15 @@ func Run(parent context.Context, command Command) (Result, error) {
 	cmd.Stderr = stderr
 	cmd.WaitDelay = waitDelay
 	tree := newProcessTree(cmd)
+	// os/exec calls Cancel only when the context ends before the child exits,
+	// so a child that already answered is never reported as timed out, even if
+	// a descendant holds its output pipe past the deadline.
+	var stopped atomic.Bool
+	stopTree := cmd.Cancel
+	cmd.Cancel = func() error {
+		stopped.Store(true)
+		return stopTree()
+	}
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrStart, err)
 	}
@@ -86,10 +96,10 @@ func Run(parent context.Context, command Command) (Result, error) {
 	waitErr := cmd.Wait()
 	tree.close()
 	result := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(), ExitCode: cmd.ProcessState.ExitCode()}
-	if err := parent.Err(); err != nil {
-		return result, fmt.Errorf("clirun: %w", err)
-	}
-	if ctx.Err() != nil {
+	if stopped.Load() {
+		if err := parent.Err(); err != nil {
+			return result, fmt.Errorf("clirun: %w", err)
+		}
 		return result, ErrTimeout
 	}
 	if stdout.overflow {

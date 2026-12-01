@@ -139,6 +139,26 @@ internal sealed class BrowserCookieSnapshotTests
         return Task.CompletedTask;
     }
 
+    public Task Test_MuseReadsOnlyHatchSessionForMuseHosts()
+    {
+        using var fixture = BrowserFixture.Create();
+        fixture.AddChromiumProfile("Default",
+            new ChromiumCookie("notmuse.ai", "hatch_sess", fixture.EncryptAes("lookalike"), fixture.FutureChromium),
+            new ChromiumCookie("auth.muse.ai", "hatch_sess", fixture.EncryptAes("subdomain"), fixture.FutureChromium),
+            new ChromiumCookie("muse.ai", "other_session", fixture.EncryptAes("unrelated"), fixture.FutureChromium),
+            new ChromiumCookie("muse.ai", "hatch_sess", fixture.EncryptAes("stale"), fixture.PastChromium));
+        fixture.AddFirefoxProfile("default",
+            new FirefoxCookie(".muse.ai", "hatch_sess", "synthetic-muse", fixture.FutureUnix),
+            new FirefoxCookie(".muse.ai", "analytics", "unrelated", fixture.FutureUnix));
+        var output = new StringWriter();
+        AssertEqual(0, CredentialHelperProtocol.Run([" MUSE "], fixture.Reader(), output));
+        AssertEqual("{\"provider\":\"muse\",\"cookie\":\"hatch_sess=synthetic-muse\",\"source\":\"Firefox\",\"checked\":[{\"name\":\"Chrome\",\"status\":\"expired\"},{\"name\":\"Firefox\",\"status\":\"signed_in\"}]}", output.ToString());
+        AssertEqual<string?>(null, fixture.Reader().ReadCursorCookies().Cookie);
+        AssertEqual<string?>(null, fixture.Reader().ReadGrokCookies().Cookie);
+        fixture.AssertNoSnapshots();
+        return Task.CompletedTask;
+    }
+
     public Task Test_InstalledBrowsersOrderAndSourcePriority()
     {
         using var fixture = BrowserFixture.Create();
@@ -283,6 +303,7 @@ internal sealed class ProtocolCookieReader(string value) : IBrowserCookieReader
     public string? ReadGrokCookieHeader() => value;
     public BrowserCookieReadResult ReadCursorCookies() => new(value, "Chrome", [new("Chrome", "signed_in")]);
     public BrowserCookieReadResult ReadGrokCookies() => ReadCursorCookies();
+    public BrowserCookieReadResult ReadMuseCookies() => ReadCursorCookies();
 }
 
 internal sealed record ChromiumCookie(string Host, string Name, byte[] Value, long Expiry);

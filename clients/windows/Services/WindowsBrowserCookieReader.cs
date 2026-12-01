@@ -13,6 +13,7 @@ public interface IBrowserCookieReader : IProviderCookieReader
 {
     BrowserCookieReadResult ReadCursorCookies();
     BrowserCookieReadResult ReadGrokCookies();
+    BrowserCookieReadResult ReadMuseCookies();
 }
 
 public sealed class WindowsBrowserCookieReaderOptions
@@ -134,6 +135,11 @@ public class WindowsBrowserCookieReader : IBrowserCookieReader
         "(host_key = 'grok.com' OR host_key LIKE '%.grok.com') AND name = 'sso'",
         "(host = 'grok.com' OR host LIKE '%.grok.com') AND name = 'sso'");
 
+    private static readonly BrowserCookieQuery MuseCookies = new(
+        "Muse",
+        "host_key IN ('muse.ai', '.muse.ai') AND name = 'hatch_sess'",
+        "host IN ('muse.ai', '.muse.ai') AND name = 'hatch_sess'");
+
     private readonly DebugService? _debugService;
     private readonly WindowsBrowserCookieReaderOptions _options;
 
@@ -152,6 +158,7 @@ public class WindowsBrowserCookieReader : IBrowserCookieReader
     public virtual string? ReadGrokCookieHeader() => ReadGrokCookies().Cookie;
     public BrowserCookieReadResult ReadCursorCookies() => ReadCookies(CursorCookies);
     public BrowserCookieReadResult ReadGrokCookies() => ReadCookies(GrokCookies);
+    public BrowserCookieReadResult ReadMuseCookies() => ReadCookies(MuseCookies);
 
     private BrowserCookieReadResult ReadCookies(BrowserCookieQuery query)
     {

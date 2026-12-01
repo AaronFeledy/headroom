@@ -21,6 +21,11 @@ type CursorCredentials interface {
 	SetAccessToken(string) error
 }
 
+// MuseCredentials takes a muse.ai hatch_sess value pushed by a desktop.
+type MuseCredentials interface {
+	SetDesktopCookie(value, sourceName string)
+}
+
 type GrokCredentials interface {
 	SetCookieHeader(string)
 }
@@ -51,6 +56,7 @@ type Options struct {
 	Cache                Cache
 	Cursor               CursorCredentials
 	Grok                 GrokCredentials
+	Muse                 MuseCredentials
 	Codex                ProviderResetter
 	Claude               ProviderResetter
 	Poller               ProviderPoller

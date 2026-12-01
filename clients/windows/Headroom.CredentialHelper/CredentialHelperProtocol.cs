@@ -8,7 +8,7 @@ public static class CredentialHelperProtocol
     public const int MaximumOutputBytes = 64 * 1024;
 
     public static bool IsKnownInvocation(IReadOnlyList<string> arguments) =>
-        arguments.Count == 1 && arguments[0].Trim().ToLowerInvariant() is "cursor" or "grok";
+        arguments.Count == 1 && arguments[0].Trim().ToLowerInvariant() is "cursor" or "grok" or "muse";
 
     public static int Run(IReadOnlyList<string> arguments, IBrowserCookieReader reader, TextWriter output)
     {
@@ -18,6 +18,7 @@ public static class CredentialHelperProtocol
         {
             "cursor" => reader.ReadCursorCookies(),
             "grok" => reader.ReadGrokCookies(),
+            "muse" => reader.ReadMuseCookies(),
             _ => throw new InvalidOperationException()
         };
         var json = JsonSerializer.Serialize(new { provider, cookie = result.Cookie, source = result.Cookie == null ? null : result.Source,

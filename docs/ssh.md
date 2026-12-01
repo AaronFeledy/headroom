@@ -84,8 +84,8 @@ connection, including HTTPS to a native Windows backend.
 
 ## Credential recovery and server identity
 
-On Windows, Headroom's existing browser helper can recover supported Cursor and
-Grok credentials and send them through SSH. Linux still uses server-side
+On Windows, Headroom's existing browser helper can recover supported Cursor,
+Grok, and Muse credentials and send them through SSH. Linux still uses server-side
 credential files or the documented [WSL credential sync](../server/deploy/wsl/README.md);
 SSH does not add a Linux browser-cookie reader.
 
@@ -97,7 +97,7 @@ already supplying your usage data. It does not write a credential exchange file
 or pass cookies in command arguments.
 
 The receiver accepts only a fixed list of requests: usage and health reads,
-the usage refresh, Cursor/Grok credential updates, the confirmed manual reset
+the usage refresh, Cursor/Grok/Muse credential updates, the confirmed manual reset
 routes, and the automatic-reset routes
 `PUT`/`DELETE /api/v1/providers/{claude|codex}/reset/automatic`, so the desktop
 can arm or cancel an authorization over the selected SSH transport.

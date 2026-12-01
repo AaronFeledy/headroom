@@ -11,7 +11,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const QStringList arguments = app.arguments();
-    if (arguments.size() != 2 || (arguments[1] != QStringLiteral("cursor") && arguments[1] != QStringLiteral("grok"))) return 2;
+    if (arguments.size() != 2 || !QStringList{QStringLiteral("cursor"), QStringLiteral("grok"), QStringLiteral("muse")}.contains(arguments[1])) return 2;
     const QString mode = qEnvironmentVariable("HEADROOM_CREDENTIAL_FIXTURE_MODE", QStringLiteral("valid"));
     const QString recordPath = qEnvironmentVariable("HEADROOM_CREDENTIAL_FIXTURE_RECORD");
     const QString snapshotRoot = qEnvironmentVariable("HEADROOM_CREDENTIAL_SNAPSHOT_ROOT");
@@ -37,9 +37,9 @@ int main(int argc, char **argv)
         QTextStream(stdout) << "not-json";
         return 0;
     }
-    const QString cookie = arguments[1] == QStringLiteral("cursor")
-        ? QStringLiteral("WorkosCursorSessionToken=synthetic-cursor")
-        : QStringLiteral("sso=synthetic-grok");
+    const QString cookie = arguments[1] == QStringLiteral("cursor") ? QStringLiteral("WorkosCursorSessionToken=synthetic-cursor")
+        : arguments[1] == QStringLiteral("grok") ? QStringLiteral("sso=synthetic-grok")
+        : QStringLiteral("hatch_sess=synthetic-muse");
     QJsonObject output{{QStringLiteral("provider"), arguments[1]}, {QStringLiteral("cookie"), cookie}};
     if (mode == QStringLiteral("sources")) {
         output[QStringLiteral("source")] = QStringLiteral("Firefox");

@@ -22,7 +22,9 @@ claude_usage_widget_auth: Bearer replace-with-a-long-random-token
 The server endpoint is `GET /api/v1/usage`. It returns one array entry per
 enabled provider, in a fixed order. With the default providers enabled, the
 order is `Claude`, `Codex`, `Cursor`, `Grok`, `OpenCodeGo`, then `MuseCode`.
-Antigravity is off by default; when enabled, `Antigravity` is index 6. Extra
+Antigravity and Muse (muse.ai) are off by default, and a disabled provider has
+no entry. When enabled, `Antigravity` is index 6. `Muse` always follows it:
+index 7 with Antigravity enabled, index 6 without it. Extra
 Claude account rows such as `Claude (Work)` are appended after these, so adding
 an account does not shift existing indexes. `Codex` is the compatible API name
 for the provider Headroom displays as ChatGPT, `OpenCodeGo` is the API name for
@@ -30,9 +32,11 @@ OpenCode Go, and `MuseCode` is the API name for Muse Code. Indexes 0 through 4
 are unchanged.
 
 Upgrading from a server without Muse Code moves every extra Claude account row
-down one place, or two with Antigravity enabled. Update those sensors' indexes,
+down one place, or two with Antigravity enabled. Enabling Muse moves them down
+one more, and enabling or disabling Antigravity afterwards moves `Muse` between
+index 6 and index 7. Update those sensors' indexes,
 or switch them to the per-provider endpoint described below, which never
-depends on position.
+depends on position. Use that endpoint for Muse.
 Rows still exist for every enabled provider, so indexes stay unchanged even
 when a provider is not signed in. The additive `account_presence` field is
 `present` when Headroom found an account for that row and `absent` when it did
@@ -209,7 +213,32 @@ sensor:
       - is_success
 ```
 
-If you enable only some providers, adjust the array indexes to match the returned `/api/v1/usage` order. To avoid index dependence, which is recommended for extra Claude accounts, create one REST sensor per provider endpoint, `/api/v1/usage/<name>`, such as `/api/v1/usage/Claude`, `/api/v1/usage/MuseCode`, or `/api/v1/usage/Claude%20(Work)`; the JSON paths then start at `value_json.current.utilization` instead of `value_json[0].current.utilization`.
+If you enable only some providers, adjust the array indexes to match the returned `/api/v1/usage` order. To avoid index dependence, which is recommended for extra Claude accounts, create one REST sensor per provider endpoint, `/api/v1/usage/<name>`, such as `/api/v1/usage/Claude`, `/api/v1/usage/MuseCode`, `/api/v1/usage/Muse`, or `/api/v1/usage/Claude%20(Work)`; the JSON paths then start at `value_json.current.utilization` instead of `value_json[0].current.utilization`.
+
+Muse is [opt-in on the server](../server/README.md#muse); read its terms note
+before enabling it. Once enabled, read it by name so its position never matters.
+Its only percentage meter is `weekly`:
+
+```yaml
+sensor:
+  - platform: rest
+    name: "Muse Usage Weekly"
+    unique_id: claude_usage_widget_muse_weekly
+    resource: "http://usage-server.local:7823/api/v1/usage/Muse"
+    scan_interval: 60
+    headers:
+      Authorization: !secret claude_usage_widget_auth
+    value_template: "{{ value_json.weekly.utilization | round(1) }}"
+    unit_of_measurement: "%"
+    json_attributes:
+      - provider_name
+      - subtitle
+      - weekly
+      - buckets
+      - error
+      - needs_reauth
+      - is_success
+```
 
 ## Returned Fields
 
@@ -274,7 +303,7 @@ can read it; the API never arms or redeems it from a sensor request, other
 provider rows and extra Claude accounts report `null`, and an ended window is
 never reported as armed.
 
-`buckets` is always present, is `[]` on error, and lists every usage window a provider reports (typically `session` and `weekly`; model-scoped rows like `weekly_fable`; Cursor `auto` / `api`; OpenCode Go `monthly`; Antigravity's per-model-group `session_<slug>` / `weekly_<slug>`, such as `session_claude_gpt`; and credit meters like `extra` / `on_demand` when the account has them enabled or has non-zero spend). Optional `status_text` overrides the reset line (e.g. credit totals). `current` and `weekly` remain frozen compatibility fields so existing sensors keep working unchanged; Cursor preserves its legacy aggregate values there while exposing separate `auto` and `api` entries in `buckets`.
+`buckets` is always present, is `[]` on error, and lists every usage window a provider reports (typically `session` and `weekly`; model-scoped rows like `weekly_fable`; Cursor `auto` / `api`; OpenCode Go `monthly`; Antigravity's per-model-group `session_<slug>` / `weekly_<slug>`, such as `session_claude_gpt`; credit meters like `extra` / `on_demand` when the account has them enabled or has non-zero spend; and Muse's `weekly` plus a status-only `extra` when the account has a top-up balance). Optional `status_text` overrides the reset line (e.g. credit totals). `current` and `weekly` remain frozen compatibility fields so existing sensors keep working unchanged; Cursor preserves its legacy aggregate values there while exposing separate `auto` and `api` entries in `buckets`.
 
 
 Usage buckets also expose optional `starts_at` and `detail_text` fields (explicit

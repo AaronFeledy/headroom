@@ -272,7 +272,7 @@ func providerKey(name string) string {
 // providerRank fixes the row order. Home Assistant sensors address rows by
 // index, so a new provider is appended here and never sorted between others.
 var providerRank = map[string]int{
-	"claude": 0, "codex": 1, "cursor": 2, "grok": 3, "opencodego": 4, "musecode": 5, "antigravity": 6,
+	"claude": 0, "codex": 1, "cursor": 2, "grok": 3, "opencodego": 4, "musecode": 5, "antigravity": 6, "muse": 7,
 }
 
 func sortEntries(entries []Entry) {

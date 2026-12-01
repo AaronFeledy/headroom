@@ -258,6 +258,7 @@ bool SshTransport::allowsRequest(const QByteArray &method, const QString &path)
     if (method == "GET") return path == QStringLiteral("/api/v1/usage") || path == QStringLiteral("/api/v1/health");
     if (method == "PUT") return path == QStringLiteral("/api/v1/providers/cursor/credentials")
         || path == QStringLiteral("/api/v1/providers/grok/credentials")
+        || path == QStringLiteral("/api/v1/providers/muse/credentials")
         || path == QStringLiteral("/api/v1/providers/codex/reset/automatic")
         || path == QStringLiteral("/api/v1/providers/claude/reset/automatic");
     // DO NOT test the reset endpoint or any code that could trigger a valuable banked reset.
