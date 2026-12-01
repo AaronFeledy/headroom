@@ -4,6 +4,7 @@
 #include "statemachine_assertions.h"
 
 #include <QFile>
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -37,6 +38,11 @@ private:
     QJsonObject request(const QString &path) const {
         return {{"schema", 1}, {"product", "Headroom"}, {"command", "restart-server"}, {"config_path", path}};
     }
+    static QString diagnosis(const ManagedServer &server, const QSignalSpy &failures) {
+        QStringList parts{QStringLiteral("state=") + server.state()};
+        for (const auto &failure : failures) parts << failure.at(1).toString() + QStringLiteral(": ") + failure.at(0).toString();
+        return parts.join(QStringLiteral("; "));
+    }
     ManagedServerOptions options() const {
         QTcpServer reservation;
         if (!reservation.listen(QHostAddress::LocalHost)) qFatal("Cannot reserve fixture port");
@@ -44,7 +50,9 @@ private:
         value.localUrl = QUrl(QString("http://127.0.0.1:%1/").arg(reservation.serverPort()));
         value.executablePath = QStringLiteral(FIXTURE_PATH);
         value.restartLimit = 0;
-        value.sessionHandshakeTimeoutMs = 1000;
+        // Slow CI hosts can take over a second to start the fixture's TLS
+        // identity; only the timeout scenario needs a short handshake.
+        value.sessionHandshakeTimeoutMs = 5000;
         return value;
     }
 private slots:
@@ -149,8 +157,9 @@ private slots:
             configured.restartTimeoutMs = 500;
         }
         ManagedServer server(configured); QSignalSpy ready(&server, &ManagedServer::available);
+        QSignalSpy startFailed(&server, &ManagedServer::unavailable);
         server.configure("local", {}); server.ensureAvailable();
-        QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 15000);
+        QTRY_VERIFY2_WITH_TIMEOUT(ready.size() == 1, qPrintable(diagnosis(server, startFailed)), 15000);
         const auto originalPid = server.ownedProcessId(); QVERIFY(originalPid > 0);
         QString target = scenario == "other" ? dir.filePath("other.yaml") : path;
         if (scenario == "canonical") {
@@ -189,7 +198,7 @@ private slots:
                 QCOMPARE(failed.first().at(1).toString(), QString("timeout"));
             }
         } else {
-            QVERIFY(response.value("ok").toBool());
+            QVERIFY2(response.value("ok").toBool(), QJsonDocument(response).toJson(QJsonDocument::Compact).constData());
             QCOMPARE(response.value("result").toString(), QString("restarted"));
             QCOMPARE(response.value("config_path").toString(), path);
             QVERIFY(server.ownedProcessId() > 0); QVERIFY(server.ownedProcessId() != originalPid);
