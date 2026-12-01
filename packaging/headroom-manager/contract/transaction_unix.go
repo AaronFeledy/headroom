@@ -23,7 +23,7 @@ func captureProcessToken(pid int, expected string) (string, error) {
 		return "", err
 	}
 	if !samePath(actual, expected) {
-		return "", errProcessExecutableMismatch
+		return "", fmt.Errorf("%w: /proc/%d/exe is %q, want %q", errProcessExecutableMismatch, pid, actual, expected)
 	}
 	return linuxStartToken(pid)
 }
