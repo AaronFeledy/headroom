@@ -123,6 +123,7 @@ func Test_Poller_sortEntries_keeps_fixed_provider_rank_then_account_rows(t *test
 	// Given
 	poller := New(Options{})
 	for _, p := range []usage.Provider{
+		&sequenceProvider{name: "Muse", responses: []providerResult{{}}},
 		&sequenceProvider{name: "Antigravity", responses: []providerResult{{}}},
 		&sequenceProvider{name: "Aardvark", responses: []providerResult{{}}},
 		&sequenceProvider{name: "MuseCode", responses: []providerResult{{}}},
@@ -161,7 +162,7 @@ func Test_Poller_sortEntries_keeps_fixed_provider_rank_then_account_rows(t *test
 	}
 
 	// Then
-	want := []string{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Aardvark", "Claude (Work)"}
+	want := []string{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse", "Aardvark", "Claude (Work)"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("order = %v, want %v", names, want)
 	}

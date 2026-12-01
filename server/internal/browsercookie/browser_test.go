@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+var cursorQuery = Query{
+	Hosts:   []string{"cursor.com", "cursor.sh"},
+	Domains: []string{"cursor.com", "cursor.sh"},
+	Names:   []string{"WorkosCursorSessionToken", "__Secure-next-auth.session-token", "next-auth.session-token"},
+}
+
 func databaseFixture(t *testing.T, schema string) (string, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cookies.sqlite")
@@ -47,7 +53,7 @@ func Test_Firefox_snapshot_reads_WAL_and_filters_orders_cookies(t *testing.T) {
 		}
 	}
 	// When
-	result := Read(context.Background(), path, true, now)
+	result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, now)
 	// Then
 	if result.Status != "signed_in" || result.Cookie != "next-auth.session-token=second; WorkosCursorSessionToken=preferred" {
 		t.Fatalf("result=%#v", result)
@@ -81,7 +87,11 @@ func Test_Browser_checked_statuses_from_SQLite_rows(t *testing.T) {
 				}
 			}
 			// When
-			result := Read(context.Background(), path, tt.firefox, time.Unix(1000, 0))
+			engine := Chromium
+			if tt.firefox {
+				engine = Firefox
+			}
+			result := Read(context.Background(), Store{Path: path, Engine: engine}, cursorQuery, time.Unix(1000, 0))
 			// Then
 			if result.Status != tt.want || result.Cookie != "" {
 				t.Fatal(result)
@@ -140,7 +150,7 @@ func Test_Snapshot_skips_oversized_database(t *testing.T) {
 		t.Fatal(err)
 	}
 	// When
-	result := Read(context.Background(), path, true, time.Unix(1000, 0))
+	result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, time.Unix(1000, 0))
 	// Then
 	if result.Status != "unreadable" {
 		t.Fatal(result)
@@ -162,7 +172,7 @@ func Test_Browser_locked_status_for_permission_blocked_fixture(t *testing.T) {
 		}
 	})
 	// When
-	result := Read(context.Background(), path, true, time.Unix(1000, 0))
+	result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, time.Unix(1000, 0))
 	// Then
 	if result.Status != "locked" {
 		t.Fatal(result)

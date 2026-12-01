@@ -23,6 +23,10 @@ QString LoginCopy::signInUrl(const QVariantMap &provider) {
         && url.userInfo().isEmpty() ? candidate : QString();
 }
 
+QString LoginCopy::site(const QVariantMap &provider) {
+    return Usage::providerType(provider) == QStringLiteral("Muse") ? QStringLiteral("muse.ai") : QStringLiteral("cursor.com");
+}
+
 QVariantMap LoginCopy::compose(const QVariantMap &provider, const QString &mode, const QString &sharing,
                              const QVariantList &helperChecked) {
     if (!provider.contains(QStringLiteral("auth"))) return {};
@@ -30,7 +34,8 @@ QVariantMap LoginCopy::compose(const QVariantMap &provider, const QString &mode,
     const QString state = text(auth.value(QStringLiteral("state")));
     QVariantMap result{{QStringLiteral("title"), QStringLiteral("Usage is unavailable")},
         {QStringLiteral("lines"), QStringList{provider.value(QStringLiteral("error")).toString()}},
-        {QStringLiteral("command"), QString()}, {QStringLiteral("url"), QString()}};
+        {QStringLiteral("command"), QString()}, {QStringLiteral("url"), QString()}, {QStringLiteral("site"), LoginCopy::site(provider)}};
+    const QString site = result.value(QStringLiteral("site")).toString();
     if (state != QStringLiteral("expired") && state != QStringLiteral("signed_out")) return result;
     const bool local = mode == QStringLiteral("local");
     const QString location = local ? QStringLiteral("on this computer") : QStringLiteral("on the server");
@@ -46,7 +51,7 @@ QVariantMap LoginCopy::compose(const QVariantMap &provider, const QString &mode,
     }
     else if (kind == QStringLiteral("cli")) lines.append(QStringLiteral("Your %1 login %2 expired.").arg(name, location));
     else if (kind == QStringLiteral("app")) lines.append(QStringLiteral("Your %1 app sign-in %2 expired.").arg(name, location));
-    else if (kind == QStringLiteral("browser")) lines.append(QStringLiteral("Your %1 sign-in to cursor.com %2 expired.").arg(name, location));
+    else if (kind == QStringLiteral("browser")) lines.append(QStringLiteral("Your %1 sign-in to %2 %3 expired.").arg(name, site, location));
     else if (kind == QStringLiteral("desktop")) lines.append(QStringLiteral("The %1 sign-in shared by Headroom expired.").arg(name));
     else if (kind == QStringLiteral("api")) lines.append(QStringLiteral("The credential sent to the server expired."));
     else lines.append(QStringLiteral("Your %1 sign-in %2 expired.").arg(Usage::displayName(provider.value(QStringLiteral("provider_name")).toString()), location));
@@ -64,13 +69,13 @@ QVariantMap LoginCopy::compose(const QVariantMap &provider, const QString &mode,
     if (!signInUrl.isEmpty() && validUrl) {
         bool openHere = false;
         if (sharing == QStringLiteral("available")) {
-            lines.append(local ? QStringLiteral("Or sign in to cursor.com in your browser.")
-                : QStringLiteral("Or sign in to cursor.com in a browser on this computer. Headroom shares it with the server."));
+            lines.append((local ? QStringLiteral("Or sign in to %1 in your browser.")
+                : QStringLiteral("Or sign in to %1 in a browser on this computer. Headroom shares it with the server.")).arg(site));
             openHere = true;
-        } else if (local) { lines.append(QStringLiteral("Or sign in to cursor.com in Firefox.")); openHere = true; }
+        } else if (local) { lines.append(QStringLiteral("Or sign in to %1 in Firefox.").arg(site)); openHere = true; }
         else if (sharing == QStringLiteral("insecure")) lines.append(QStringLiteral("Browser sign-ins on this computer can't be shared over an unencrypted connection. Update the server to turn on HTTPS, or connect with SSH."));
         else if (sharing == QStringLiteral("disabled")) lines.append(QStringLiteral("Sharing browser sign-ins is turned off in Settings."));
-        else if (browserOnServer) lines.append(QStringLiteral("Or sign in to cursor.com in Firefox on the server."));
+        else if (browserOnServer) lines.append(QStringLiteral("Or sign in to %1 in Firefox on the server.").arg(site));
         if (openHere) result[QStringLiteral("url")] = signInUrl;
     }
     int notes = 0;

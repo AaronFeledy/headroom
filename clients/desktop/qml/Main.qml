@@ -272,7 +272,7 @@ ApplicationWindow {
                                 loops: AnimatedImage.Infinite; finishBehavior: AnimatedImage.FinishAtInitialFrame
                             }
                             Text { text: window.state.status === "ready" ? "No providers enabled" : window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing your local server" : "Connecting to your server") : "Connect your usage server"; color: Theme.foreground; font.pixelSize: 24; font.weight: Font.Medium; Layout.alignment: Qt.AlignHCenter }
-                            Text { text: window.state.status === "ready" ? "Enable providers on your backend to see their usage here." : window.state.status === "connecting" || window.state.status === "offline" ? window.state.message : "Bring Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, and Antigravity into view."; color: Theme.muted; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            Text { text: window.state.status === "ready" ? "Enable providers on your backend to see their usage here." : window.state.status === "connecting" || window.state.status === "offline" ? window.state.message : "Bring Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, Antigravity, and Muse into view."; color: Theme.muted; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                             ActionButton { text: window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing…" : "Connecting…") : window.state.status === "offline" ? "Connection settings →" : "Connect your backend →"; accent: true; Layout.alignment: Qt.AlignHCenter; onClicked: settings.open() }
                         }
                     }
@@ -341,8 +341,8 @@ ApplicationWindow {
                                         ActionButton {
                                             objectName: "emptyProviderOpen_" + modelData.provider_name
                                             visible: modelData.url.length > 0
-                                            text: "Open cursor.com"; quiet: true; implicitHeight: 26; font.pixelSize: 11
-                                            Accessible.name: "Open cursor.com"
+                                            text: "Open " + modelData.site; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                            Accessible.name: text
                                             onClicked: Qt.openUrlExternally(modelData.url)
                                         }
                                     }

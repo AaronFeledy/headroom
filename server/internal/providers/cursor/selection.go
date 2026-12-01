@@ -14,19 +14,6 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
 
-type fileStamp struct {
-	size     int64
-	modified time.Time
-}
-
-func stamp(path string) fileStamp {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fileStamp{}
-	}
-	return fileStamp{info.Size(), info.ModTime()}
-}
-
 func (c *Client) candidates(ctx context.Context) []credential {
 	files := c.discovery.files(c.authPath)
 	var result []credential
@@ -43,10 +30,10 @@ func (c *Client) candidates(ctx context.Context) []credential {
 	browserFiles := c.discovery.browserFiles()
 	changed := c.discovery.Now().Sub(c.browserScanned) >= 5*time.Minute || c.browserScanned.IsZero()
 	for _, candidate := range browserFiles {
-		if c.stamps[candidate.path] != stamp(candidate.path) {
+		if c.stamps[candidate.path] != browsercookie.StampOf(candidate.path) {
 			changed = true
 		}
-		if c.stamps[candidate.path+"-wal"] != stamp(candidate.path+"-wal") {
+		if c.stamps[candidate.path+"-wal"] != browsercookie.StampOf(candidate.path+"-wal") {
 			changed = true
 		}
 	}
@@ -58,15 +45,15 @@ func (c *Client) candidates(ctx context.Context) []credential {
 				c.browsers = append(c.browsers, candidate)
 				continue
 			}
-			read := browsercookie.Read(ctx, candidate.path, strings.HasPrefix(candidate.source.Name, "Firefox"), c.discovery.Now())
+			read := browsercookie.Read(ctx, browsercookie.Store{Name: candidate.source.Name, Path: candidate.path, Engine: candidate.engine}, browserQuery, c.discovery.Now())
 			candidate.cookie, candidate.status = read.Cookie, read.Status
 			switch read.Status {
 			case "unreadable", "locked", "encrypted":
 				candidate.failure = &usage.FetchFailure{Kind: usage.FailureOther}
 			}
 			c.browsers = append(c.browsers, candidate)
-			c.stamps[candidate.path] = stamp(candidate.path)
-			c.stamps[candidate.path+"-wal"] = stamp(candidate.path + "-wal")
+			c.stamps[candidate.path] = browsercookie.StampOf(candidate.path)
+			c.stamps[candidate.path+"-wal"] = browsercookie.StampOf(candidate.path + "-wal")
 		}
 		c.browserScanned = c.discovery.Now()
 	}

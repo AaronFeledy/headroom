@@ -221,11 +221,14 @@ the same proof. A failed certificate verification blocks the connection. Changin
 the address's host or port clears the pin. Settings shows the encryption status.
 
 On Windows, **Share browser sign-ins with the server** is enabled by default.
+It covers Cursor, Grok, and, when the server has it enabled, Muse (muse.ai): for
+Muse the helper reads only the `hatch_sess` cookie, and only while the server
+reports Muse signed out or expired, at most once every five minutes.
 Turning it off prevents the helper from reading browser sign-ins. Sharing still
 requires HTTPS (system-trusted or token-verified) or SSH; plain HTTP is refused.
 New servers supply source-aware sign-in cards: they name the expired CLI, app,
 browser, or shared sign-in, show where to sign in, and offer **Copy command** or
-**Open cursor.com** when appropriate. Up to two readability notes explain an
+**Open cursor.com** or **Open muse.ai** when appropriate. Up to two readability notes explain an
 encrypted app sign-in, an encrypted, locked, expired, or unreadable browser source,
 or a locked, unreadable, or expired macOS Keychain sign-in. Older servers retain
 the existing error message and Cursor sign-in link.
@@ -329,8 +332,8 @@ before it, or the lower half to insert after it. A line marks the insertion poin
 Rows read top to bottom, and the full order is saved across restarts and polls.
 Right-click a provider icon or title to move a provider directly to the top.
 Orders are local to each client, and the default order is Claude, ChatGPT,
-Cursor, Grok, OpenCode Go, Muse Code, then Antigravity. The provider shown in
-the tray has a subtle glow on its card.
+Cursor, Grok, OpenCode Go, Muse Code, Antigravity, then Muse. The provider shown
+in the tray has a subtle glow on its card.
 
 By default the first visible provider supplies the tray meter. A provider without usable
 data then produces an unknown tray meter instead of silently switching providers.
@@ -567,7 +570,7 @@ The API can expose a validated `starts_at` with `resets_at`; a reported period
 takes precedence over a duration estimate. Without it, the legacy pacing
 conventions estimate five hours for Claude/ChatGPT/OpenCode Go/Muse Code/Antigravity
 sessions (including Antigravity's `session_<slug>` meters), seven
-days for weekly buckets (including model-specific and Grok Bot buckets), 30 days
+days for weekly buckets (including model-specific, Grok Bot, and Muse buckets), 30 days
 for legacy Cursor billing pools, and the previous calendar month for legacy Grok
 credit buckets and OpenCode Go's monthly meter. Grok's primary weekly allowance
 uses the weekly window, not a monetary ledger's billing period. Estimates are
@@ -694,6 +697,9 @@ connections, pacing calculations, and provider preferences. The server's
 saved ordering key remain `OpenCodeGo`. `MuseCode` is displayed as
 **Muse Code** in the same way. Antigravity keeps its name and appears only after
 it is [enabled on the server](../../server/README.md#muse-code-and-antigravity).
+Muse (muse.ai, a different product from Muse Code) also keeps its name and
+appears only after it is [enabled on the server](../../server/README.md#muse);
+read the terms note there first.
 
 ## Period divisions and parity
 

@@ -29,10 +29,25 @@ try
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "CREATE TABLE moz_cookies(host TEXT,name TEXT,value TEXT,expiry INTEGER,lastAccessed INTEGER);" +
-            "INSERT INTO moz_cookies VALUES('auth.grok.com','sso','synthetic-package-cookie',4102444800,1);";
+            "INSERT INTO moz_cookies VALUES('auth.grok.com','sso','synthetic-package-cookie',4102444800,1);" +
+            "INSERT INTO moz_cookies VALUES('.muse.ai','hatch_sess','synthetic-muse-cookie',4102444800,1);" +
+            "INSERT INTO moz_cookies VALUES('.muse.ai','other_cookie','synthetic-unrelated',4102444800,1);";
         command.ExecuteNonQuery();
     }
-    var start = new ProcessStartInfo(args[0], "grok")
+    await RunHelper("grok", "sso=synthetic-package-cookie");
+    await RunHelper("muse", "hatch_sess=synthetic-muse-cookie");
+    if (Directory.EnumerateFileSystemEntries(snapshots).Any()) throw new Exception("helper left a browser snapshot behind");
+    return 0;
+}
+finally
+{
+    try { Directory.Delete(profile, true); } catch { }
+    try { Directory.Delete(snapshots, true); } catch { }
+}
+
+async Task RunHelper(string provider, string expectedCookie)
+{
+    var start = new ProcessStartInfo(args[0], provider)
     {
         UseShellExecute = false,
         RedirectStandardOutput = true,
@@ -48,20 +63,13 @@ try
     catch (OperationCanceledException) { helper.Kill(true); await helper.WaitForExitAsync(); throw new Exception("helper timed out"); }
     var output = await outputTask;
     var error = await errorTask;
-    if (helper.ExitCode != 0 || error.Length != 0) throw new Exception($"helper failed with {helper.ExitCode}");
+    if (helper.ExitCode != 0 || error.Length != 0) throw new Exception($"{provider} helper failed with {helper.ExitCode}");
     using var document = JsonDocument.Parse(output);
-    if (document.RootElement.GetProperty("provider").GetString() != "grok" ||
-        document.RootElement.GetProperty("cookie").GetString() != "sso=synthetic-package-cookie" ||
+    if (document.RootElement.GetProperty("provider").GetString() != provider ||
+        document.RootElement.GetProperty("cookie").GetString() != expectedCookie ||
         document.RootElement.GetProperty("source").GetString() != "Firefox" ||
         string.Join(',', document.RootElement.EnumerateObject().Select(property => property.Name)) != "provider,cookie,source,checked" ||
         document.RootElement.GetProperty("checked").EnumerateArray().Last().GetProperty("name").GetString() != "Firefox" ||
         document.RootElement.GetProperty("checked").EnumerateArray().Last().GetProperty("status").GetString() != "signed_in")
-        throw new Exception("helper did not read the generated SQLite fixture");
-    if (Directory.EnumerateFileSystemEntries(snapshots).Any()) throw new Exception("helper left a browser snapshot behind");
-    return 0;
-}
-finally
-{
-    try { Directory.Delete(profile, true); } catch { }
-    try { Directory.Delete(snapshots, true); } catch { }
+        throw new Exception($"{provider} helper did not read the generated SQLite fixture");
 }

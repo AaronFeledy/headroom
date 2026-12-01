@@ -91,10 +91,11 @@ func Test_resetAutomationProvider_only_default_rows_carry_state(t *testing.T) {
 		{ProviderName: "OpenCodeGo"},
 		{ProviderName: "MuseCode"},
 		{ProviderName: "Antigravity"},
+		{ProviderName: "Muse"},
 	}
 
 	// When and Then
-	want := []string{"claude", "", "codex", "", "", "", "", ""}
+	want := []string{"claude", "", "codex", "", "", "", "", "", ""}
 	for index, row := range rows {
 		if got := resetAutomationProvider(row); got != want[index] {
 			t.Fatalf("%s provider = %q, want %q", row.ProviderName, got, want[index])

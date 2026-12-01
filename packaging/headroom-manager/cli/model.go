@@ -92,7 +92,7 @@ func pacing(provider string, bucket Bucket, now time.Time) pace {
 	id, name := strings.ToLower(bucket.ID), strings.ToLower(provider)
 	var duration time.Duration
 
-	knownProvider := contains([]string{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity"}, name)
+	knownProvider := contains([]string{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"}, name)
 	switch {
 	case knownProvider && (id == "weekly" || strings.HasPrefix(id, "weekly_")):
 		duration = 7 * 24 * time.Hour

@@ -63,6 +63,17 @@ test("Muse Code and Antigravity keys use their API identifiers, display names an
   assert.equal(keyView(ready, { provider: "Antigravity" }, now).label, "Gemini Weekly");
   assert.equal(keyView(ready, { provider: "Antigravity", bucket: "weekly_claude_gpt" }, now).value, "11%");
 });
+test("Muse keys stay separate from Muse Code and show the weekly meter", () => {
+  const muse = { ...provider, provider_name: "Muse", provider_type: "Muse", buckets: [
+    { ...provider.buckets[1], id: "weekly", label: "Weekly", utilization: 28 }] };
+  const museCode = { ...provider, provider_name: "MuseCode", provider_type: "MuseCode", buckets: [
+    { ...provider.buckets[1], id: "weekly", label: "Weekly", utilization: 5 }] };
+  const ready: Snapshot = { status: "ready", providers: [museCode, muse] };
+  assert.equal(settings({ provider: "Muse" }).provider, "Muse");
+  assert.equal(keyView(ready, { provider: "Muse" }, now).provider, "Muse");
+  assert.equal(keyView(ready, { provider: "Muse" }, now).value, "28%");
+  assert.equal(keyView(ready, { provider: "MuseCode" }, now).value, "5%");
+});
 test("unavailable, signed-out and retrying states never show cached usage", () => {
   for (const status of ["offline", "missing", "invalid"] as const) {
     assert.equal(keyView({ ...snapshot, status }, { provider: "Codex" }).used, undefined);

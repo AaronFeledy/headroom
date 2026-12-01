@@ -156,6 +156,22 @@ private slots:
                 (QStringList{expected, QString("Run %1 on this computer.").arg(command)}));
         }
     }
+    void museBrowserSignInCopy() {
+        auto row = provider("signed_out", "browser", "Firefox"); row["provider_name"] = "Muse"; row["error"] = "Sign in at muse.ai.";
+        auto auth = row["auth"].toMap(); auth["source"] = QVariant(); auth["sign_in_url"] = "https://muse.ai"; row["auth"] = auth;
+        auto copy = LoginCopy::compose(row, "local", "available");
+        QCOMPARE(copy["lines"].toStringList(), (QStringList{"Headroom couldn't find a Muse sign-in.",
+            "Or sign in to muse.ai in your browser.", "Sign in at muse.ai."}));
+        QCOMPARE(copy["url"].toString(), QStringLiteral("https://muse.ai"));
+        QCOMPARE(copy["site"].toString(), QStringLiteral("muse.ai"));
+        QVERIFY(copy["command"].toString().isEmpty());
+        copy = LoginCopy::compose(row, "ssh", "available");
+        QCOMPARE(copy["lines"].toStringList()[1], QStringLiteral("Or sign in to muse.ai in a browser on this computer. Headroom shares it with the server."));
+        row = provider("expired", "browser", "Firefox"); row["provider_name"] = "Muse";
+        QCOMPARE(LoginCopy::compose(row, "remote", "available")["lines"].toStringList().first(),
+            QStringLiteral("Your Firefox sign-in to muse.ai on the server expired."));
+        QCOMPARE(LoginCopy::compose(provider("expired", "browser", "Firefox"), "remote", "available")["site"].toString(), QStringLiteral("cursor.com"));
+    }
     void proofVerification() {
         const QByteArray nonce(64, 'a'), token("synthetic-token");
         const auto certificate = TlsFixture::certificate();

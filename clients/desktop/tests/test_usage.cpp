@@ -181,7 +181,7 @@ private slots:
     }
     void defaultOrderPlacesNewProvidersAfterGrok() {
         auto data = QJsonDocument::fromJson(TestUsage::snapshot()).array();
-        for (const auto name : {"MuseCode", "OpenCodeGo", "Antigravity"})
+        for (const auto name : {"MuseCode", "Muse", "OpenCodeGo", "Antigravity"})
             data.prepend(QJsonObject{{"provider_name", name}, {"is_success", true},
                 {"error", QJsonValue::Null}, {"needs_reauth", false}, {"buckets", QJsonArray{}}});
         QVariantList providers;
@@ -191,8 +191,8 @@ private slots:
             names << provider.toMap()["provider_name"].toString();
             displayed << provider.toMap()["display_name"].toString();
         }
-        QCOMPARE(names, (QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
-        QCOMPARE(displayed.mid(4), (QStringList{"OpenCode Go", "Muse Code", "Antigravity"}));
+        QCOMPARE(names, (QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
+        QCOMPARE(displayed.mid(4), (QStringList{"OpenCode Go", "Muse Code", "Antigravity", "Muse"}));
         QCOMPARE(Usage::displayName("musecode"), QString("Muse Code"));
     }
     void cliProviderPeriods_data() {
@@ -208,6 +208,8 @@ private slots:
         QTest::newRow("antigravity other session") << "Antigravity" << "session_gemini_argon_wtu" << "Argon 5-Hour" << 5LL * 3600 << "5-hour window";
         QTest::newRow("antigravity gemini weekly") << "Antigravity" << "weekly" << "Gemini Weekly" << 7LL * 86400 << "7-day window";
         QTest::newRow("antigravity claude gpt weekly") << "Antigravity" << "weekly_claude_gpt" << "Claude and GPT Weekly" << 7LL * 86400 << "7-day window";
+        QTest::newRow("muse weekly") << "Muse" << "weekly" << "Weekly" << 7LL * 86400 << "7-day window";
+        QTest::newRow("muse status-only extra") << "Muse" << "extra" << "Additional tokens" << 0LL << "";
         QTest::newRow("musecode unknown suffix") << "MuseCode" << "session_other" << "Other" << 0LL << "";
     }
     void cliProviderPeriods() {
@@ -366,7 +368,7 @@ private slots:
         if (pin) controller.setPrimary("Claude (Work)");
         else controller.moveProvider("Claude (Work)", "Claude", false);
         SettingsService moved(path, false);
-        QCOMPARE(moved.value().order, (QStringList{"Claude:work", "Claude", "Claude:absent", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
+        QCOMPARE(moved.value().order, (QStringList{"Claude:work", "Claude", "Claude:absent", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
         QCOMPARE(moved.value().primary, "Claude:work");
         QCOMPARE(controller.primary(), "Claude (Work)");
         QFile saved(path); QVERIFY(saved.open(QIODevice::ReadOnly));

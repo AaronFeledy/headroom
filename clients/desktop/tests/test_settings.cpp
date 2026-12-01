@@ -44,34 +44,37 @@ private slots:
             QVERIFY(service.saveOrder({name, "Claude", "Codex"}, name).isEmpty());
             SettingsService reopened(service.path(), false);
             QCOMPARE(reopened.value().primary, name);
-            QCOMPARE(reopened.value().order, (QStringList{name, "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
+            QCOMPARE(reopened.value().order, (QStringList{name, "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
         }
     }
     void extraProviderOrderIsBoundedAndSanitized() {
         const QStringList values{"Claude (Work)", "claude (work)", "cLaUdE", "Bad\nName", "Codex", "Bad\x7fName"};
         QCOMPARE(SettingsService::normalizeOrder(values, "Grok"),
-            (QStringList{"Claude (Work)", "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
+            (QStringList{"Claude (Work)", "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
         QStringList many;
         for (int i = 0; i < 34; ++i) many.append(QString("Account %1").arg(i));
         const auto normalized = SettingsService::normalizeOrder(many, "Claude");
-        QCOMPARE(normalized.size(), 39);
+        QCOMPARE(normalized.size(), 40);
         QCOMPARE(normalized[31], "Account 31");
-        QCOMPARE(normalized.mid(32), (QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
+        QCOMPARE(normalized.mid(32), (QStringList{"Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
         QCOMPARE(SettingsService::normalizeProvider(QString(81, 'x')), "Claude");
     }
     void savedOrdersGainNewProvidersLast() {
         // Existing orders from before a provider was added keep their choices
         // and gain the new known providers at the end instead of dropping them.
         QCOMPARE(SettingsService::normalizeOrder({"Grok", "Claude", "Codex", "Cursor"}, "Claude"),
-            (QStringList{"Grok", "Claude", "Codex", "Cursor", "OpenCodeGo", "MuseCode", "Antigravity"}));
+            (QStringList{"Grok", "Claude", "Codex", "Cursor", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
         QCOMPARE(SettingsService::normalizeOrder({"OpenCodeGo", "Grok", "Claude", "Codex", "Cursor"}, "Claude"),
-            (QStringList{"OpenCodeGo", "Grok", "Claude", "Codex", "Cursor", "MuseCode", "Antigravity"}));
+            (QStringList{"OpenCodeGo", "Grok", "Claude", "Codex", "Cursor", "MuseCode", "Antigravity", "Muse"}));
         QCOMPARE(SettingsService::normalizeOrder({"antigravity", "Claude", "MUSECODE"}, "Claude"),
-            (QStringList{"Antigravity", "Claude", "MuseCode", "Codex", "Cursor", "Grok", "OpenCodeGo"}));
+            (QStringList{"Antigravity", "Claude", "MuseCode", "Codex", "Cursor", "Grok", "OpenCodeGo", "Muse"}));
         QCOMPARE(SettingsService::normalizeProvider("opencodego"), QString("OpenCodeGo"));
         QCOMPARE(SettingsService::normalizeProvider("OPENCODEGO"), QString("OpenCodeGo"));
         QCOMPARE(SettingsService::normalizeProvider("musecode"), QString("MuseCode"));
         QCOMPARE(SettingsService::normalizeProvider("ANTIGRAVITY"), QString("Antigravity"));
+        QCOMPARE(SettingsService::normalizeProvider("MUSE"), QString("Muse"));
+        QCOMPARE(SettingsService::normalizeOrder({"Muse", "MuseCode"}, "Claude"),
+            (QStringList{"Muse", "MuseCode", "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "Antigravity"}));
     }
     void certificateAndBrowserSharingPersistence() {
         QTemporaryDir dir; SettingsService service(dir.filePath("settings.json"), false);
@@ -321,7 +324,7 @@ private slots:
         QCOMPARE(service.value().token, QString("fixture-token"));
         QCOMPARE(service.value().interval, 120);
         QCOMPARE(service.value().notifications, false);
-        QCOMPARE(service.value().order, QStringList({"Codex", "Cursor", "Claude", "Grok", "OpenCodeGo", "MuseCode", "Antigravity"}));
+        QCOMPARE(service.value().order, QStringList({"Codex", "Cursor", "Claude", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse"}));
         QCOMPARE(service.value().startup, true);
         QCOMPARE(service.value().startupMigrationPending, true);
         QCOMPARE(readFile(legacy), original);

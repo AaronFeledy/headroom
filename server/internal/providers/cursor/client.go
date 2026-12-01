@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/browsercookie"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
 
@@ -55,7 +56,7 @@ type Client struct {
 	rejected       [][32]byte
 	browsers       []credential
 	browserScanned time.Time
-	stamps         map[string]fileStamp
+	stamps         map[string]browsercookie.Stamp
 }
 
 type secretStore struct {
@@ -94,7 +95,7 @@ func NewClient(opts Options) *Client {
 		}
 	}
 	return &Client{
-		discovery: discovery, logger: logger, stamps: map[string]fileStamp{},
+		discovery: discovery, logger: logger, stamps: map[string]browsercookie.Stamp{},
 		baseURL:    baseURL,
 		rpcBaseURL: rpcBaseURL,
 		authPath:   opts.AuthPath,

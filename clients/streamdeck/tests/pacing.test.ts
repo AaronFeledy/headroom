@@ -65,6 +65,12 @@ test("Muse Code and Antigravity session and weekly families follow the assumed d
   }
   assert.equal(windowSeconds("MuseCode", bucket(30, 18000, "session_other")), 0);
 });
+test("Muse weekly follows the assumed seven-day window", () => {
+  const weekly = bucket(30, 7 * DAY, "weekly");
+  assert.equal(windowSeconds("Muse", weekly), 7 * DAY);
+  assert.equal(pacing("Muse", weekly, now).expected, 50);
+  assert.equal(windowSeconds("Muse", bucket(30, 18000, "extra")), 0);
+});
 test("missing, expired, impossible and status-only windows never invent pace", () => {
   for (const b of [
     { ...bucket(30), resets_at: null }, { ...bucket(30), resets_at: new Date(now).toISOString() },

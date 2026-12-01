@@ -8,7 +8,7 @@ and rollback implementation; differences below are intentional unless stated.
 
 | Area | Headroom behavior |
 | --- | --- |
-| Provider data | Preserves all API buckets, labels, subtitles, status text, reset times, provider errors, and authentication guidance; `Codex` is displayed as ChatGPT, `OpenCodeGo` as OpenCode Go, and `MuseCode` as Muse Code; Antigravity appears once enabled on the server, and Muse Code has no bundled icon |
+| Provider data | Preserves all API buckets, labels, subtitles, status text, reset times, provider errors, and authentication guidance; `Codex` is displayed as ChatGPT, `OpenCodeGo` as OpenCode Go, and `MuseCode` as Muse Code; Antigravity and Muse (muse.ai) each appear once enabled on the server, and Muse Code has no bundled icon |
 | Provider order | Saves the complete order; drag and drop or move a provider to the top; the first provider controls the tray meter |
 | Pacing | Uses five-hour (including Antigravity's `session_<slug>` meters), weekly, Cursor 30-day, and Grok and OpenCode Go calendar-month estimates when reset data permits; dashboard, tray, attention count, and notifications share one warning state |
 | Warning transitions | Applies pace pressure, capacity guards, hysteresis, and session-local baselines; alerts only on upward Warning or Critical transitions |
@@ -21,8 +21,8 @@ and rollback implementation; differences below are intentional unless stated.
 | Updates | Official packages make one delayed check, automatically download and verify newer native packages, and apply them transactionally on restart; exact-version repair is available for a trusted incomplete auxiliary component |
 
 Both platforms default to Local mode; saved remote settings override it. Windows
-can use the packaged current-user helper to forward supported Cursor and Grok
-browser cookies to its verified bundled server session, configured HTTPS, or SSH
+can use the packaged current-user helper to forward supported Cursor, Grok, and
+Muse browser cookies to its verified bundled server session, configured HTTPS, or SSH
 receiver. The [SSH setup guide](ssh.md) covers the same-account requirement and
 server opt-in.
 Unlike the retained Windows implementation, Headroom does not send browser

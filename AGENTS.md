@@ -4,10 +4,11 @@
 
 Headroom is a shared Qt Quick tray app for Windows, macOS, and Linux plus a Go usage API
 server. It monitors Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, and
-(opt-in) Antigravity usage. The compatible API and configuration name for
-ChatGPT remains `Codex`; OpenCode Go is `OpenCodeGo` in the API and `opencodego`
-in configuration, Muse Code is `MuseCode` and `musecode`, and Antigravity is
-`Antigravity` and `antigravity`.
+(opt-in) Antigravity and Muse usage. The compatible API and configuration name
+for ChatGPT remains `Codex`; OpenCode Go is `OpenCodeGo` in the API and
+`opencodego` in configuration, Muse Code is `MuseCode` and `musecode`,
+Antigravity is `Antigravity` and `antigravity`, and Muse (muse.ai, a different
+product from Muse Code) is `Muse` and `muse`.
 
 The canonical repository is `https://github.com/AaronFeledy/headroom`, with the
 default checkout name `headroom`. The former repository URL redirects there.
@@ -178,6 +179,9 @@ decryption, and every other platform, including WSL reading Windows profiles,
 report the app as `encrypted`; discovery continues and the value never goes
 upstream.
 WSL servers also check the Windows side. Discovery does not depend on a loopback bind.
+Cursor and Muse share the browser profile list and cookie reader in
+`server/internal/browsercookie`; a change there must leave Cursor's candidate
+names and order unchanged.
 
 OpenCode Go reads the OpenCode CLI's credential store read-only and rereads it
 every poll without a cache; never write, refresh, or rotate it, including console
@@ -240,9 +244,37 @@ instructions in `server/README.md`. Each poll runs
 maps to `session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and
 other groups to `session_<slug>`/`weekly_<slug>`; disabled buckets are omitted.
 
+Muse is disabled by default and stays opt-in (`providers.muse.enabled`):
+muse.ai's Terms (effective 2026-11-17) forbid reverse engineering and bulk
+scraping, and its `robots.txt` prohibits automated collection without written
+permission. Keep the terms note beside the enable instructions in
+`server/README.md`. muse.ai has no usage API: discovery fetches `https://muse.ai/`
+with the cookie, finds the `fetchSubscriptionAction` server-action ID in the
+page's script chunks (fetched without any cookie; never use
+`fetchSubscriptionPlansAction`), and each reading POSTs that action. Read and
+send only the `hatch_sess` cookie for host `muse.ai` or `.muse.ai`, only to
+muse.ai, and never follow a redirect; never log, return, or persist it. Sources
+are, in order, Firefox profiles on the server machine, including Windows
+profiles from WSL (only with `browser_credentials`, default true; Chromium
+profiles are detected, never decrypted), then a value a desktop pushed through
+`PUT /api/v1/providers/muse/credentials` (memory only, SSH-allowlisted, sent by
+the Windows credential helper's `muse` request under the Cursor sharing rules).
+The action ID lives in memory only after a reply parses; a 400, 404, or 409
+permits one rediscovery and one retry, then the reading reports that muse.ai
+changed. Polls are five to thirty minutes apart and discovery is bounded
+(4 MiB per page or chunk, 24 MiB total, 20 seconds per request). Meters are
+`weekly` (percent, never scaled, with the account's own reset time) and a
+status-only `extra` (`Additional tokens`) only for a positive top-up balance,
+with the tier as subtitle. There is no sign-in command; `sign_in_url` is
+`https://muse.ai`. It has no usage details or resets; do not add them without an
+explicit task. Tests never contact muse.ai or read real browser profiles: they
+inject a transport and use synthetic cookie databases in temp directories, and
+never print cookie values. Full rules are in
+`server/internal/providers/muse/doc.go`.
+
 Provider rows keep the fixed order in the poller's `providerRank` (`Claude`,
-`Codex`, `Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, `Antigravity`), then extra
-Claude accounts, because Home Assistant sensors address rows by index. Append a
+`Codex`, `Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, `Antigravity`, `Muse`), then
+extra Claude accounts, because Home Assistant sensors address rows by index. Append a
 new provider; never sort it between existing ones.
 
 Keep these compatibility contracts unless the task explicitly changes them: Go
@@ -297,8 +329,8 @@ The API contract is frozen in `server/internal/usage`: optional strings and
 reset timestamps are explicit `null`; `is_success` is derived from
 `error == null`; `buckets` is always present and empty on error; `auth` is
 always present with `state`, `source`, `sign_in_command`, `sign_in_url`,
-`accepts_browser_credentials`, and `checked`, and desktop sign-in copy is composed
-from it. Cursor keeps `needs_reauth` true while signed out or expired so older
+`accepts_browser_credentials` (true only for Cursor and Muse), and `checked`, and
+desktop sign-in copy is composed from it. Cursor keeps `needs_reauth` true while signed out or expired so older
 desktops still forward browser sign-ins. Providers exit
 through `usage.FromBuckets` / `WithBuckets`, which normalize order, remove
 duplicates, and cap at 12. Shared IDs include `session`, `plan`, `auto`, `api`,
@@ -320,7 +352,7 @@ providers stay free of presence special cases. The add-only memory is
 `provider-presence/seen.json` beside `reset-automation/`; it stores only row
 keys and first-seen times, never blocks startup or a poll, and stays read-only
 under a newer schema. Absent rows remain in the API: Home Assistant indexes and
-the desktop's Cursor browser-sign-in push depend on them, and absent providers
+the desktop's Cursor and Muse browser-sign-in pushes depend on them, and absent providers
 never make `/api/v1/health` degraded. Clients treat a missing or unknown value as
 present. The desktop and CLI text dashboard hide absent rows; the desktop also
 excludes them from the tray, attention count, and filter, and keeps every row

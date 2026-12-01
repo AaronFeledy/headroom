@@ -28,6 +28,18 @@ func validFrame(method, path string, body []byte) []byte {
 	return []byte(`{"schema":1,"method":"` + method + `","path":"` + path + `","body":"` + base64.StdEncoding.EncodeToString(body) + `"}` + "\n")
 }
 
+func TestDecodeRequestAllowsMuseCredentialPutOnly(t *testing.T) {
+	request, err := decodeRequest(validFrame(http.MethodPut, "/api/v1/providers/muse/credentials", []byte(`{"cookie":"secret"}`)))
+	if err != nil || request.Path != "/api/v1/providers/muse/credentials" {
+		t.Fatalf("decodeRequest = %#v, %v", request, err)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		if _, err := decodeRequest(validFrame(method, "/api/v1/providers/muse/credentials", nil)); !errors.Is(err, errInvalidProtocol) {
+			t.Fatalf("%s decodeRequest error = %v", method, err)
+		}
+	}
+}
+
 func TestDecodeRequestAcceptsOnlyExactProtocol(t *testing.T) {
 	request, err := decodeRequest(validFrame(http.MethodPut, "/api/v1/providers/grok/credentials", []byte(`{"cookie":"secret"}`)))
 	if err != nil || string(request.Body) != `{"cookie":"secret"}` {

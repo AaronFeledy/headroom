@@ -387,7 +387,7 @@ bool Usage::parse(const QByteArray &json, QVariantList &providers) {
         p["display_name"] = displayName(name);
         result.append(p.toVariantMap());
     }
-    const QStringList order {"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity"};
+    const QStringList order {"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"};
     std::stable_sort(result.begin(), result.end(), [&](const QVariant &a, const QVariant &b) {
         auto rank = [&](const QVariant &v) {
             const auto row = v.toMap();
@@ -434,7 +434,7 @@ QString Usage::resetTimeLabel(const QString &timestamp, const QDateTime &now, co
 
 QVariantMap Usage::period(const QString &provider, const QVariantMap &bucket) {
     const QString name = provider.toLower(), id = bucket["id"].toString().toLower();
-    const bool knownProvider = QStringList{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity"}.contains(name);
+    const bool knownProvider = QStringList{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"}.contains(name);
     qint64 duration = 0, step = 0;
     QString window, unit;
     if (knownProvider && (id == "weekly" || id.startsWith("weekly_"))) {

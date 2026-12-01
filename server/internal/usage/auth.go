@@ -23,7 +23,7 @@ type Auth struct {
 }
 
 func NewAuth(provider, state string, source *AuthSource) Auth {
-	a := Auth{State: state, Source: source, Checked: []AuthChecked{}, AcceptsBrowserCredentials: provider == "Cursor"}
+	a := Auth{State: state, Source: source, Checked: []AuthChecked{}, AcceptsBrowserCredentials: provider == "Cursor" || provider == "Muse"}
 	if state == "signed_in" {
 		return a
 	}
@@ -35,6 +35,10 @@ func NewAuth(provider, state string, source *AuthSource) Auth {
 	}
 	if provider == "Cursor" && (source == nil || source.Kind != "cli") {
 		url := "https://cursor.com/login"
+		a.SignInURL = &url
+	}
+	if provider == "Muse" {
+		url := "https://muse.ai"
 		a.SignInURL = &url
 	}
 	return a

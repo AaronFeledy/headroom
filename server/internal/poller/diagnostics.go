@@ -48,7 +48,7 @@ func (s *providerState) logAttempt(ctx context.Context, entry Entry, failure *us
 	}
 	provider := "Other"
 	switch s.providerType {
-	case "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity":
+	case "Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "MuseCode", "Antigravity", "Muse":
 		provider = s.providerType
 	}
 	outcome := "ok"

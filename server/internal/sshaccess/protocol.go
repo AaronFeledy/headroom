@@ -161,7 +161,7 @@ func allowedRequest(request requestFrame) bool {
 	switch request.Method + " " + request.Path {
 	case "GET /api/v1/health", "GET /api/v1/usage", "POST /api/v1/usage/refresh":
 		return len(request.Body) == 0
-	case "PUT /api/v1/providers/cursor/credentials", "PUT /api/v1/providers/grok/credentials":
+	case "PUT /api/v1/providers/cursor/credentials", "PUT /api/v1/providers/grok/credentials", "PUT /api/v1/providers/muse/credentials":
 		return true
 	// This route can spend a very valuable banked reset. Do not test the reset
 	// button, endpoint, or code that may trigger it. Its skipped test is intentional.

@@ -42,6 +42,9 @@ func Test_Load_returns_defaults_when_config_file_missing(t *testing.T) {
 	if antigravity, ok := cfg.Providers["antigravity"]; !ok || antigravity.Enabled {
 		t.Fatalf("antigravity provider = %+v (present %v), want present and disabled", antigravity, ok)
 	}
+	if muse, ok := cfg.Providers["muse"]; !ok || muse.Enabled || !muse.BrowserCredentials {
+		t.Fatalf("muse provider = %+v (present %v), want present, disabled, and reading browser sign-ins", muse, ok)
+	}
 	if cfg.Providers["claude"].CredentialsPath != "" {
 		t.Fatalf("claude CredentialsPath = %q, want empty for discovery", cfg.Providers["claude"].CredentialsPath)
 	}

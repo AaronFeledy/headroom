@@ -2,8 +2,8 @@
 
 Two Stream Deck actions for Windows and macOS:
 
-- **Usage Meter** shows Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, or
-  Antigravity usage as a ring around the provider logo, with a white pace marker
+- **Usage Meter** shows Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code,
+  Antigravity, or Muse usage as a ring around the provider logo, with a white pace marker
   and warning colors. Muse Code has no bundled logo, so its key shows the ring
   alone.
   Press the key to open Headroom for exact percentages and reset times.
@@ -45,6 +45,9 @@ calendar-month meter. **Custom meter** accepts IDs such as `weekly_sonnet`,
 returned by Headroom. The UI displays ChatGPT, OpenCode Go, and Muse Code; their
 API identifiers remain `Codex`, `OpenCodeGo`, and `MuseCode`. Antigravity appears
 only after it is [enabled on the server](../../server/README.md#muse-code-and-antigravity).
+Muse (muse.ai, a different product from Muse Code) is also
+[opt-in on the server](../../server/README.md#muse); its meters are `weekly` and,
+with a top-up balance, a status-only `extra`.
 
 ## Connection and privacy
 
@@ -103,7 +106,8 @@ the key is hidden, its settings change, or data becomes unavailable.
 Pacing follows the desktop's provider-reported windows and its session, weekly,
 Cursor billing, Grok calendar-month, and OpenCode Go monthly estimates. Muse Code
 and Antigravity use the five-hour session and seven-day weekly estimates,
-including Antigravity's `session_<slug>` and `weekly_<slug>` meters. Unknown,
+including Antigravity's `session_<slug>` and `weekly_<slug>` meters. Muse's
+`weekly` meter uses the seven-day estimate. Unknown,
 expired, or invalid windows do not get a tick. Status-only on-demand buckets do
 not become 0% meters.
 

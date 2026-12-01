@@ -100,6 +100,18 @@ private slots:
         unbranded.provider = "Unbranded";
         QVERIFY(TrayVisual::icon(antigravity).pixmap(64, 64).toImage() != TrayVisual::icon(unbranded).pixmap(64, 64).toImage());
     }
+    void museUsesWeeklyPacingAndIcon() {
+        auto weekly = meter("weekly", 42, 7 * 86400 / 2);
+        const auto model = TrayVisual::build(ready(), {provider("Muse", {weekly})}, "Muse", {}, assess, now);
+        QCOMPARE(model.providerType, QString("muse"));
+        QCOMPARE(model.expected, 50);
+        QVERIFY(model.tooltip.startsWith("Muse · Weekly · 42% used"));
+        QVERIFY(!QIcon(":/provider-icons/muse.svg").isNull());
+        auto unbranded = model;
+        unbranded.providerType = "unbranded";
+        unbranded.provider = "Unbranded";
+        QVERIFY(TrayVisual::icon(model).pixmap(64, 64).toImage() != TrayVisual::icon(unbranded).pixmap(64, 64).toImage());
+    }
     void usesSharedLevelsForBothIndicators() {
         const auto model = TrayVisual::build(ready(), {provider("Codex", {meter("session", 12), meter("weekly", 8, 86400)})}, "Codex", {}, assess, now);
         QCOMPARE(model.kind, TrayVisual::Kind::Usage);
