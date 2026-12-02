@@ -23,7 +23,7 @@ const helperMode = "CLIRUN_TEST_HELPER"
 // real provider CLI.
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperMode) {
-	case "":
+	case "", "session":
 		os.Exit(m.Run())
 	case "env":
 		fmt.Print(strings.Join(os.Environ(), "\n"))
