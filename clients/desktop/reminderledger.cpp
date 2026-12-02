@@ -18,12 +18,15 @@ constexpr int MaxRecords = 512;
 const QString ReadError = QStringLiteral("Reminder history could not be read and will be replaced.");
 const QString NewerError = QStringLiteral("Reminder history was written by a newer Headroom version and is not saved this session.");
 const QString SaveError = QStringLiteral("Reminder history could not be saved. Reminders may repeat after a restart.");
-
-bool knownRecord(const QString &type, const QString &meter) {
-    if (type == "expiry") return meter.isEmpty();
-    if (type == "unused") return meter == "weekly";
-    return type == "session" && meter == "session";
 }
+
+bool ReminderLedger::knownRecord(const QString &type, const QString &meter) {
+    if (type == "expiry") return meter.isEmpty();
+    if (type != "unused" && type != "session") return false;
+    const QString base = type == "unused" ? QStringLiteral("weekly") : QStringLiteral("session");
+    static const QRegularExpression slugPattern(QStringLiteral("\\A[a-z0-9_]+\\z"));
+    return meter == base || (meter.size() <= 128 && meter.startsWith(base + '_')
+        && slugPattern.match(meter.mid(base.size() + 1)).hasMatch());
 }
 
 ReminderLedger::ReminderLedger(QString path) : m_path(std::move(path)) {

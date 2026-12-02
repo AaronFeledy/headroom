@@ -11,6 +11,7 @@ public:
     };
 
     explicit ReminderLedger(QString path = {});
+    static bool knownRecord(const QString &type, const QString &meter);
     QString error() const { return m_error; }
     const QList<Record> &records() const { return m_records; }
     int locate(const Record &key) const;

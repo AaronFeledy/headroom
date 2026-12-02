@@ -1,6 +1,9 @@
 #include "reminderledger.h"
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 #include "statemachine_assertions.h"
@@ -31,6 +34,34 @@ private slots:
         ledger.flush();
         QVERIFY(ledger.error().isEmpty());
         QCOMPARE(ReminderLedger(path).records().size(), 1);
+    }
+    void reloadAcceptsOnlyWellFormedMetersForEachRecordType() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile file(dir.filePath("reminders.json"));
+        const QString longestWeekly = QString("weekly_") + QString(121, 'x');
+        const auto record = [](const QString &type, const QString &meter) {
+            return QJsonObject{{"scope", QString(32, 'a')}, {"type", type}, {"meter", meter},
+                {"boundary", 1800000000000LL}, {"phases", 1}};
+        };
+        const QJsonArray records{
+            record("session", "session_Bad!"), record("session", "session_"),
+            record("session", "weekly_x"), record("unused", "session_x"),
+            record("unused", longestWeekly + 'x'), record("expiry", "weekly"),
+            record("session", "session_claude_gpt"), record("unused", longestWeekly),
+            record("session", "session"), record("unused", "weekly"), record("expiry", "")
+        };
+        const auto bytes = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"records", records}}).toJson();
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+
+        const ReminderLedger reloaded(file.fileName());
+        QVERIFY(reloaded.error().isEmpty());
+        QStringList meters;
+        for (const auto &entry : reloaded.records()) meters.append(entry.meter);
+        meters.sort();
+        QCOMPARE(meters, (QStringList{"", "session", "session_claude_gpt", "weekly", longestWeekly}));
     }
 };
 QTEST_MAIN(ReminderLedgerTest)

@@ -81,6 +81,8 @@ Headroom also reminds you before value is lost:
   (off by default) notifies 24 hours and 1 hour before a weekly reset while at
   most 75% of the weekly meter is used.
 
+Session and weekly reminders apply to each of Antigravity's group meters separately.
+
 All of these follow the notification setting. Reminders that come due while they
 are turned off are recorded without being shown, so turning them on doesn't replay
 them. Each fires once per expiry or reset time; a time that moves by up to a minute
