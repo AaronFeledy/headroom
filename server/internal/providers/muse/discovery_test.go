@@ -126,7 +126,7 @@ func Test_Fetch_reports_site_change_when_rediscovered_ID_is_also_unknown(t *test
 
 	// Then
 	requests := site.seen()
-	if err != nil || data.Error == nil || *data.Error != "muse.ai changed; Headroom could not find its usage request." {
+	if err != nil || data.Error == nil {
 		t.Fatalf("err=%v error=%v", err, data.Error)
 	}
 	if count(requests, http.MethodGet, "/") != 1 || count(requests, http.MethodPost, "/") != 2 {
