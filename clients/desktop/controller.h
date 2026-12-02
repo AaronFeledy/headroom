@@ -36,7 +36,6 @@ class Controller : public QObject {
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList diagnostics READ diagnostics NOTIFY diagnosticsChanged)
     Q_PROPERTY(QVariantMap resetAction READ resetAction NOTIFY changed)
-    Q_PROPERTY(QVariantMap browserChecked READ browserChecked NOTIFY providersChanged)
     // Provider name the tray meter shows: the first provider, or the one
     // closest to a limit when Settings asks the tray to follow it.
     Q_PROPERTY(QString trayProvider READ trayProvider NOTIFY changed)
@@ -55,7 +54,6 @@ public:
     QVariantMap refreshStatus() const;
     QVariantMap state() const;
     QVariantMap settings() const;
-    QVariantMap browserChecked() const;
     // True while a saved http:// remote should first try token-verified HTTPS.
     // Other authenticated requests wait so the bearer is not sent in plain text.
     bool remoteVerificationPending() const;
