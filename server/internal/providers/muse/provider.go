@@ -123,6 +123,10 @@ func (p *Provider) Fetch(ctx context.Context) (usage.UsageData, error) {
 		if current.status != "signed_in" {
 			continue
 		}
+		if p.isRejected(current.value) {
+			current.status = "expired"
+			continue
+		}
 		decoded, err := s.readUsage(ctx, current.value)
 		if errors.As(err, &refused) {
 			p.reject(current.value)

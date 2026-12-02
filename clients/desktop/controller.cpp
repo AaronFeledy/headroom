@@ -181,11 +181,6 @@ QVariantMap Controller::loginCopy(const QVariantMap &provider) const {
     return LoginCopy::compose(provider, m_mode, m_credentials.sharingStatus(),
                               m_credentials.checked(provider.value(QStringLiteral("provider_name")).toString()));
 }
-QVariantMap Controller::browserChecked() const {
-    return {{QStringLiteral("Cursor"), m_credentials.checked(QStringLiteral("Cursor"))},
-            {QStringLiteral("Grok"), m_credentials.checked(QStringLiteral("Grok"))},
-            {QStringLiteral("Muse"), m_credentials.checked(QStringLiteral("Muse"))}};
-}
 
 bool Controller::remoteVerificationPending() const {
     return m_mode == QStringLiteral("remote") && (m_request == Request::Proof || TlsProof::shouldUpgrade(QUrl(m_url), !m_token.isEmpty(),

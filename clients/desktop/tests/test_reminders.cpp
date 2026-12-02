@@ -47,6 +47,11 @@ class RemindersTest : public QObject {
                                        const QString &name = "Claude") {
         return provider({bucket("session", used, reset)}, name, credits({}, fingerprint));
     }
+    static QVariantMap antigravity(const QVariantList &buckets) {
+        auto row = provider(buckets, "Antigravity");
+        row["provider_type"] = "Antigravity";
+        return row;
+    }
     static QByteArray readAll(const QString &path) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) return {};
@@ -184,6 +189,75 @@ private slots:
         for (const QString name : {QString("Cursor"), QString("Grok")})
             QVERIFY(longWindow.evaluate({provider({bucket("session", 100, reset, "Monthly")}, name)},
                 now, true, true).isEmpty());
+    }
+    void antigravityUnusedAllowance() {
+        const auto weekly = bucket("weekly_claude_gpt", 40, expiry, "Claude and GPT Weekly");
+        Reminders reminders;
+        const auto seen = reminders.evaluate({antigravity({weekly})}, now, true, true);
+        QCOMPARE(seen.size(), 1);
+        QCOMPARE(seen.first().kind, Reminder::Kind::UnusedAllowance);
+        QCOMPARE(seen.first().target, QString("meter_Antigravity_weekly_claude_gpt"));
+    }
+    void otherProvidersScopedWeeklyMetersStayQuiet() {
+        Reminders reminders;
+        QVERIFY(reminders.evaluate({
+            provider({bucket("weekly_sonnet", 40, expiry, "Sonnet Weekly")}, "Claude"),
+            provider({bucket("weekly_grok_bot", 40, expiry, "Grok Bot Weekly")}, "Cursor")
+        }, now, true, true).isEmpty());
+    }
+    void antigravitySessionEpisodesAreIndependent() {
+        const auto reset = now.addSecs(2 * 3600);
+        const auto readings = [&](double gemini, double claudeGpt) {
+            return antigravity({bucket("session", gemini, reset, "Gemini 5-Hour"),
+                bucket("session_claude_gpt", claudeGpt, reset, "Claude and GPT 5-Hour")});
+        };
+        Reminders reminders;
+        const auto gemini = reminders.evaluate({readings(100, 50)}, now, true, true);
+        QCOMPARE(gemini.size(), 1);
+        QCOMPARE(gemini.first().kind, Reminder::Kind::SessionDepleted);
+        QCOMPARE(gemini.first().target, QString("meter_Antigravity_session"));
+
+        const auto claudeGpt = reminders.evaluate({readings(100, 100)}, now.addSecs(60), true, true);
+        QCOMPARE(claudeGpt.size(), 1);
+        QCOMPARE(claudeGpt.first().kind, Reminder::Kind::SessionDepleted);
+        QCOMPARE(claudeGpt.first().target, QString("meter_Antigravity_session_claude_gpt"));
+
+        const auto geminiRestored = reminders.evaluate({readings(50, 100)}, now.addSecs(120), true, true);
+        QCOMPARE(geminiRestored.size(), 1);
+        QCOMPARE(geminiRestored.first().kind, Reminder::Kind::SessionRestored);
+        QCOMPARE(geminiRestored.first().target, QString("meter_Antigravity_session"));
+
+        const auto claudeGptRestored = reminders.evaluate({readings(50, 99.4)}, now.addSecs(180), true, true);
+        QCOMPARE(claudeGptRestored.size(), 1);
+        QCOMPARE(claudeGptRestored.first().kind, Reminder::Kind::SessionRestored);
+        QCOMPARE(claudeGptRestored.first().target, QString("meter_Antigravity_session_claude_gpt"));
+    }
+    void invalidAntigravityMeterIdsStayQuiet() {
+        Reminders reminders;
+        QVERIFY(reminders.evaluate({antigravity({
+            bucket("session_Bad!", 100, now.addSecs(7200), "5-Hour"),
+            bucket(QString("weekly_") + QString(122, 'x'), 40, expiry, "Weekly")
+        })}, now, true, true).isEmpty());
+    }
+    void antigravityEpisodesAndWeeklyLeadSurviveRestart() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath("reminders.json");
+        const auto reset = now.addSecs(2 * 3600);
+        const auto weekly = bucket("weekly_claude_gpt", 40, expiry, "Claude and GPT Weekly");
+        const QVariantList depleted{antigravity({
+            bucket("session_claude_gpt", 100, reset, "Claude and GPT 5-Hour"), weekly})};
+        QCOMPARE(Reminders(path).evaluate(depleted, now, true, true).size(), 2);
+
+        Reminders restarted(path);
+        QVERIFY(restarted.evaluate(depleted, now.addSecs(60), true, true).isEmpty());
+        const QVariantList recovered{antigravity({
+            bucket("session_claude_gpt", 50, reset, "Claude and GPT 5-Hour"), weekly})};
+        const auto seen = restarted.evaluate(recovered, now.addSecs(120), true, true);
+        QCOMPARE(seen.size(), 1);
+        QCOMPARE(seen.first().kind, Reminder::Kind::SessionRestored);
+        QCOMPARE(seen.first().target, QString("meter_Antigravity_session_claude_gpt"));
+        QVERIFY(Reminders(path).evaluate(recovered, now.addSecs(180), true, true).isEmpty());
     }
     void persistence() {
         QTemporaryDir directory;

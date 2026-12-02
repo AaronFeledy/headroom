@@ -22,14 +22,14 @@ type darwinWatch struct {
 
 var errDarwinExecutableUnavailable = errors.New("process executable identity is unavailable")
 
-// captureProcessToken combines the kernel-recorded executable path with the
-// process start timeval. A reused PID therefore cannot authorize an update or
-// be stopped as the original Headroom process.
 // captureStartedProcessToken identifies a child this process just started.
 func captureStartedProcessToken(pid int, expected string) (string, error) {
 	return captureProcessToken(pid, expected)
 }
 
+// captureProcessToken combines the kernel-recorded executable path with the
+// process start timeval. A reused PID therefore cannot authorize an update or
+// be stopped as the original Headroom process.
 func captureProcessToken(pid int, expected string) (string, error) {
 	before, err := darwinStartToken(pid)
 	if err != nil {

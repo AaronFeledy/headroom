@@ -2,7 +2,11 @@ package muse_test
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -97,6 +101,33 @@ func Test_Fetch_refused_last_candidate_is_expired(t *testing.T) {
 	}
 }
 
+func Test_Fetch_sends_a_refused_cookie_only_once_when_two_sources_have_it(t *testing.T) {
+	// Given
+	site := newSite(t)
+	site.signedIn = map[string]bool{browserValue: true}
+	site.action = refuse(http.StatusUnauthorized, "")
+	provider := newProvider(t, site, providerSetup{home: firefoxHome(t, cookieRow{".muse.ai", "hatch_sess", browserValue}), browsers: true})
+	provider.SetDesktopCookie(browserValue, "Chrome")
+
+	// When
+	data, err := provider.Fetch(context.Background())
+
+	// Then
+	posts := 0
+	for _, request := range site.seen() {
+		if request.method == http.MethodPost && request.path == "/" && request.cookie == "hatch_sess="+browserValue {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Fatalf("action POSTs with the refused cookie = %d, want 1", posts)
+	}
+	want := []usage.AuthChecked{{Kind: "browser", Name: "Firefox", Status: "expired"}, {Kind: "desktop", Name: "Chrome", Status: "expired"}}
+	if err != nil || data.Auth.State != "expired" || !slices.Equal(data.Auth.Checked, want) {
+		t.Fatalf("err=%v auth=%+v, want both sources expired", err, data.Auth)
+	}
+}
+
 func Test_Fetch_without_cookie_is_signed_out_and_sends_nothing(t *testing.T) {
 	// Given
 	site := newSite(t)
@@ -112,6 +143,50 @@ func Test_Fetch_without_cookie_is_signed_out_and_sends_nothing(t *testing.T) {
 	}
 	if !slices.Equal(auth.Checked, []usage.AuthChecked{{Kind: "browser", Name: "Firefox", Status: "signed_out"}}) || len(site.seen()) != 0 {
 		t.Fatalf("checked=%+v requests=%d", auth.Checked, len(site.seen()))
+	}
+}
+
+func Test_Fetch_preserves_account_evidence_after_twelve_signed_out_profiles(t *testing.T) {
+	// Given
+	home := firefoxHome(t)
+	firefox := filepath.Join(home, ".mozilla", "firefox")
+	emptyCookies, err := os.ReadFile(filepath.Join(firefox, "default", "cookies.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range 11 {
+		profile := filepath.Join(firefox, fmt.Sprintf("signed-out-%d", index))
+		if err := os.MkdirAll(profile, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(profile, "cookies.sqlite"), emptyCookies, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chrome := filepath.Join(home, ".config", "google-chrome", "Default")
+	if err := os.MkdirAll(chrome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(chrome, "Cookies"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fixtureErr := db.Exec(`
+		CREATE TABLE cookies(host_key TEXT,name TEXT,encrypted_value BLOB,expires_utc INTEGER);
+		INSERT INTO cookies VALUES('.muse.ai','hatch_sess',x'763230',0);
+	`)
+	closeErr := db.Close()
+	if fixtureErr != nil || closeErr != nil {
+		t.Fatalf("Chrome fixture: write=%v close=%v", fixtureErr, closeErr)
+	}
+	provider := newProvider(t, newSite(t), providerSetup{home: home, browsers: true})
+
+	// When
+	data, err := provider.Fetch(context.Background())
+
+	// Then
+	if err != nil || data.Auth.State != "signed_out" || !data.AccountEvidence() {
+		t.Fatalf("err=%v auth=%+v, want signed out with account evidence", err, data.Auth)
 	}
 }
 

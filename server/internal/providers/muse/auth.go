@@ -2,8 +2,6 @@ package muse
 
 import "github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 
-const maxChecked = 12
-
 // attachAuth reports the selected candidate, or why none could be used: any
 // cookie that existed but was refused or past its expiry makes it expired.
 func attachAuth(data usage.UsageData, candidates []candidate, selected *candidate) usage.UsageData {
@@ -24,7 +22,7 @@ func attachAuth(data usage.UsageData, candidates []candidate, selected *candidat
 		}
 	}
 	data.Auth = usage.NewAuth(providerName, state, source)
-	for _, checked := range candidates[:min(len(candidates), maxChecked)] {
+	for _, checked := range candidates {
 		data.Auth.Checked = append(data.Auth.Checked, usage.AuthChecked{Kind: checked.source.Kind, Name: checked.source.Name, Status: checked.status})
 	}
 	data.NeedsReauth = state != "signed_in"

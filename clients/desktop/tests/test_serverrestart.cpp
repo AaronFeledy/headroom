@@ -51,7 +51,7 @@ private:
         value.executablePath = QStringLiteral(FIXTURE_PATH);
         value.restartLimit = 0;
         // Slow CI hosts can take over a second to start the fixture's TLS
-        // identity; only the timeout scenario needs a short handshake.
+        // identity.
         value.sessionHandshakeTimeoutMs = 5000;
         return value;
     }

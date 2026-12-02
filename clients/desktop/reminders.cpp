@@ -45,6 +45,7 @@ QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTi
         const QString name = row.value("provider_name").toString();
         if (name.isEmpty()) continue;
         const QString type = Usage::providerType(row);
+        const bool antigravity = type.compare("Antigravity", Qt::CaseInsensitive) == 0;
         const QString display = Usage::displayName(name);
         const auto credits = row.value("rate_limit_reset_credits").toMap();
         QString fingerprint = credits.value("account_fingerprint").toString();
@@ -112,50 +113,54 @@ QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTi
 
         for (const auto &item : row.value("buckets").toList()) {
             const auto bucket = item.toMap();
-            if (bucket.value("id").toString() != "weekly" || !Usage::isPercent(bucket)) continue;
+            const QString meter = bucket.value("id").toString();
+            if ((!antigravity && meter != "weekly") || !ReminderLedger::knownRecord("unused", meter)
+                || !Usage::isPercent(bucket)) continue;
             bool ok = false;
             const double used = bucket.value("utilization").toDouble(&ok);
             if (!ok || !std::isfinite(used) || used < 0 || used > 75) continue;
             const auto reset = timestamp(bucket.value("resets_at"));
             if (!reset.isValid() || reset.toMSecsSinceEpoch() <= nowMs || reset.toMSecsSinceEpoch() - nowMs > DayMs) continue;
             const qint64 boundary = reset.toMSecsSinceEpoch();
-            int index = m_ledger.locate({scope, "unused", "weekly", boundary});
-            if (index < 0) index = m_ledger.add({scope, "unused", "weekly", boundary});
+            int index = m_ledger.locate({scope, "unused", meter, boundary});
+            if (index < 0) index = m_ledger.add({scope, "unused", meter, boundary});
             const int lead = takeLead(index, nowMs);
             if (lead > 0 && unused && notify) {
                 const QString label = bucket.value("label").toString();
                 const QString remaining = Usage::remainingText((records[index].boundary - nowMs + 999) / 1000);
-                result.append({Reminder::Kind::UnusedAllowance, "meter_" + name + "_weekly",
+                result.append({Reminder::Kind::UnusedAllowance, "meter_" + name + "_" + meter,
                     display + " · " + label + " · Unused allowance",
                     QStringLiteral("%1% of the %2 allowance is unused and resets in %3.")
                         .arg(QString::number(100 - used, 'f', 0), label, remaining), 0});
             }
         }
 
-        struct SessionReading { QString label; double used; QDateTime reset; };
+        struct SessionReading { QString meter, label; double used; QDateTime reset; };
         QList<SessionReading> readings;
         for (const auto &item : row.value("buckets").toList()) {
             const auto bucket = item.toMap();
-            if (bucket.value("id").toString() != "session" || !Usage::isPercent(bucket)) continue;
+            const QString meter = bucket.value("id").toString();
+            if ((!antigravity && meter != "session") || !ReminderLedger::knownRecord("session", meter)
+                || !Usage::isPercent(bucket)) continue;
             bool ok = false;
             const double used = bucket.value("utilization").toDouble(&ok);
             if (!ok || !std::isfinite(used)) continue;
             const qint64 period = Usage::period(type, bucket).value("seconds").toLongLong();
             if (period <= 0 || period > 86400) continue;
-            readings.append({bucket.value("label").toString(), used, timestamp(bucket.value("resets_at"))});
+            readings.append({meter, bucket.value("label").toString(), used, timestamp(bucket.value("resets_at"))});
         }
         for (const auto &reading : readings) {
             if (reading.used < 100 || !reading.reset.isValid() || reading.reset.toMSecsSinceEpoch() <= nowMs) continue;
             const qint64 boundary = reading.reset.toMSecsSinceEpoch();
-            int index = m_ledger.locate({scope, "session", "session", boundary});
-            if (index < 0) index = m_ledger.add({scope, "session", "session", boundary});
+            int index = m_ledger.locate({scope, "session", reading.meter, boundary});
+            if (index < 0) index = m_ledger.add({scope, "session", reading.meter, boundary});
             if (records[index].phases & Depleted) continue;
             m_ledger.setPhases(index, records[index].phases | Depleted);
             // One pending episode per scope and meter.
             closeOpenSessions(scope, index);
             if (!notify) continue;
             const QString remaining = Usage::remainingText((records[index].boundary - nowMs + 999) / 1000);
-            result.append({Reminder::Kind::SessionDepleted, "meter_" + name + "_session",
+            result.append({Reminder::Kind::SessionDepleted, "meter_" + name + "_" + reading.meter,
                 display + " · " + reading.label + " · Limit reached",
                 QStringLiteral("The %1 allowance is used up and resets in %2.").arg(reading.label, remaining), 3});
         }
@@ -163,12 +168,12 @@ QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTi
             if (reading.used >= 99.5) continue;
             for (int i = 0; i < records.size(); ++i) {
                 const auto &record = records[i];
-                if (record.scope != scope || record.type != "session" || record.meter != "session") continue;
+                if (record.scope != scope || record.type != "session" || record.meter != reading.meter) continue;
                 if (!(record.phases & Depleted) || (record.phases & Closed)) continue;
                 const bool withinWindow = nowMs <= record.boundary + HourMs;
                 m_ledger.setPhases(i, record.phases | Closed);
                 if (!withinWindow || !notify) continue;
-                result.append({Reminder::Kind::SessionRestored, "meter_" + name + "_session",
+                result.append({Reminder::Kind::SessionRestored, "meter_" + name + "_" + reading.meter,
                     display + " · " + reading.label + " · Available again",
                     QStringLiteral("The %1 allowance is available again (%2% used).")
                         .arg(reading.label, QString::number(reading.used, 'f', 0)), 0});
@@ -197,9 +202,10 @@ int Reminders::takeLead(int index, qint64 nowMs) {
 
 void Reminders::closeOpenSessions(const QString &scope, int except) {
     const auto &records = m_ledger.records();
+    const QString meter = records[except].meter;
     for (int i = 0; i < records.size(); ++i) {
         const auto &record = records[i];
-        if (i == except || record.type != "session" || record.scope != scope || record.meter != "session") continue;
+        if (i == except || record.type != "session" || record.scope != scope || record.meter != meter) continue;
         if ((record.phases & Depleted) && !(record.phases & Closed)) {
             m_ledger.setPhases(i, record.phases | Closed);
         }

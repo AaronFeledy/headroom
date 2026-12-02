@@ -7,12 +7,13 @@ import (
 	"syscall"
 )
 
-// processTree puts the child in its own process group, so cancellation and the
-// end of the run reach every descendant that stayed in it.
+// processTree starts the child in a new session without a controlling terminal.
+// The child also leads its own process group, so cancellation and cleanup
+// reach every descendant that stayed in it.
 type processTree struct{ pgid int }
 
 func newProcessTree(cmd *exec.Cmd) *processTree {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}

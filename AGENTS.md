@@ -315,6 +315,7 @@ selection is kept during an outage. Desktop reminders fire once per boundary,
 24 hours and 1 hour ahead, for banked reset expiry (Claude `kinds[].expires_at`
 and currently valid Grok `reset_inventory` windows), unused weekly allowance
 (`unusedReminders`, default off), and a session used up or available again.
+Weekly and session reminders include Antigravity's per-group meters.
 They run after the banked-count observe and before early-reset detection, on
 snapshots, credential recoveries, and the 30-second tick while Ready, and make no
 requests. Disabled reminders are recorded silently so enabling never replays
