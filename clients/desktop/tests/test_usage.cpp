@@ -402,7 +402,8 @@ private slots:
         QCOMPARE(settings["mode"].toString(), "local"); QCOMPARE(settings["interval"].toInt(), 120);
         QCOMPARE(settings["trayProvider"].toString(), "constrained"); QVERIFY(settings["unusedReminders"].toBool());
         QVERIFY(!settings["notifications"].toBool());
-        for (const auto &invalid : {QVariantMap{{"primary", "Codex"}}, QVariantMap{{"interval", "60"}},
+        for (const auto &invalid : {QVariantMap{{"primary", "Codex"}}, QVariantMap{{"pinnedHiddenProviders", QStringList{"Claude"}}},
+                QVariantMap{{"interval", "60"}},
                 QVariantMap{{"interval", 60.5}}, QVariantMap{{"notifications", 1}}, QVariantMap{{"mode", "ftp"}},
                 QVariantMap{{"trayProvider", "busiest"}}})
             QVERIFY(!controller.saveSettings(invalid).isEmpty());
@@ -460,6 +461,48 @@ private slots:
         QCOMPARE(buckets.size(), 1);
         QCOMPARE(buckets.first().toMap()["id"].toString(), QString("weekly"));
         QCOMPARE(buckets.first().toMap()["utilization"].toDouble(), 0.0);
+    }
+    void pinnedWarningsAndBankedCountsStaySilentButAutomaticOutcomesPost() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto deadline = QDateTime::currentDateTimeUtc().addDays(4).toString(Qt::ISODate);
+        const auto snapshot = [&](int used, int count, bool complete) {
+            QJsonArray rows;
+            for (const QString name : {"Claude", "Codex"}) {
+                QJsonObject row{{"provider_name", name}, {"is_success", true}, {"error", QJsonValue::Null},
+                    {"needs_reauth", false}, {"auth", QJsonObject{{"state", "signed_in"}}},
+                    {"buckets", QJsonArray{QJsonObject{{"id", "weekly"}, {"label", "Weekly"},
+                        {"utilization", used}, {"resets_at", deadline}}}}};
+                if (name == "Claude") {
+                    row["rate_limit_reset_credits"] = QJsonObject{{"available_count", count}, {"account_fingerprint", QString(64, 'a')}};
+                    row["reset_automation"] = QJsonObject{{"armed", false}, {"last_event", complete
+                        ? QJsonValue(QJsonObject{{"at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                            {"event", "completed"}, {"outcome", "reset"}, {"kind", "weekly"}})
+                        : QJsonValue(QJsonValue::Null)}};
+                }
+                rows.append(row);
+            }
+            return QJsonDocument(rows).toJson();
+        };
+        ControllerFixture controller(dir.filePath("settings.json"), snapshot(10, 3, false));
+        QTRY_COMPARE(controller.providers().size(), 2);
+        QVERIFY(controller.hideProvider("Claude"));
+        QSignalSpy notices(controller.notifications(), &Notifications::desktopNotification);
+
+        const auto critical = snapshot(100, 2, true);
+        controller.replaceSnapshot(critical);
+        QCOMPARE(notices.size(), 2);
+        QCOMPARE(notices[0][2].toInt(), 0);
+        QVERIFY(notices[0][1].toString().contains("was used"));
+        QVERIFY(notices[1][0].toString().startsWith("ChatGPT"));
+        QCOMPARE(notices[1][2].toInt(), 3);
+        QCOMPARE(controller.concern("Claude", QVariantMap{{"id", "weekly"}})["severity"].toInt(), 3);
+
+        QVERIFY(controller.showProvider("Claude"));
+        controller.replaceSnapshot(critical);
+        QCOMPARE(notices.size(), 2);
+        controller.replaceSnapshot(snapshot(100, 4, false));
+        QCOMPARE(notices.size(), 3);
+        QVERIFY(notices.last()[1].toString().contains("2 to 4"));
     }
     void bankedResetNotificationsObserveSnapshotsOnly_data() {
         QTest::addColumn<QString>("provider");
@@ -556,6 +599,56 @@ private slots:
         QSignalSpy restartedAlerts(restarted.notifications(), &Notifications::desktopNotification);
         QTRY_COMPARE(restarted.providers().size(), 1);
         QCOMPARE(restartedAlerts.size(), 0);
+    }
+    void pinnedSnapshotMutesEarlyResetsAndRecordsDueReminders() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto path = dir.filePath("settings.json");
+        const auto now = QDateTime::currentDateTimeUtc();
+        const auto snapshot = [](double used, const QDateTime &deadline) {
+            QJsonArray rows;
+            for (const QString name : {"Claude (Work)", "Codex"}) {
+                QJsonObject row{{"provider_name", name}, {"is_success", true},
+                    {"error", QJsonValue::Null}, {"needs_reauth", false},
+                    {"auth", QJsonObject{{"state", "signed_in"}}},
+                    {"buckets", QJsonArray{QJsonObject{{"id", "weekly"}, {"label", "Weekly"},
+                        {"utilization", used}, {"resets_at", deadline.toString(Qt::ISODateWithMs)}}}}};
+                if (name == "Claude (Work)") {
+                    row["provider_type"] = "Claude";
+                    row["account"] = QJsonObject{{"id", "work"}, {"label", "Work"}};
+                }
+                rows.append(row);
+            }
+            return QJsonDocument(rows).toJson();
+        };
+        const auto originalWindow = now.addDays(2);
+        const auto due = snapshot(20, now.addSecs(12 * 3600));
+        {
+            ControllerFixture controller(path, snapshot(30, originalWindow));
+            QVERIFY(controller.saveSettings({{"unusedReminders", true}}).isEmpty());
+            QTRY_COMPARE(controller.providers().size(), 2);
+            QVERIFY(controller.hideProvider("Claude (Work)"));
+            QCOMPARE(SettingsService(path, false).value().pinnedHiddenProviders, QStringList{"Claude:work"});
+            QSignalSpy notices(controller.notifications(), &Notifications::desktopNotification);
+
+            controller.replaceSnapshot(snapshot(0, originalWindow));
+            QCOMPARE(notices.size(), 1);
+            QCOMPARE(notices.first()[0].toString(), QString("ChatGPT · Weekly · Usage reset early"));
+            notices.clear();
+            controller.replaceSnapshot(due);
+            QCOMPARE(notices.size(), 1);
+            QCOMPARE(notices.first()[0].toString(), QString("ChatGPT · Weekly · Unused allowance"));
+            QVERIFY(controller.showProvider("Claude:work"));
+        }
+        // A visible Claude card would post on its first sample unless the
+        // previous, muted evaluation persisted that reminder in its ledger.
+        ControllerFixture restarted(path, due);
+        QSignalSpy notices(restarted.notifications(), &Notifications::desktopNotification);
+        QTRY_COMPARE(restarted.visibleProviders().size(), 2);
+        QCOMPARE(notices.size(), 0);
+        restarted.replaceSnapshot(snapshot(20, now.addSecs(13 * 3600)));
+        QCOMPARE(notices.size(), 2);
+        QCOMPARE(notices.first()[0].toString(), QString("Claude (Work) · Weekly · Unused allowance"));
+        QCOMPARE(notices.last()[0].toString(), QString("ChatGPT · Weekly · Unused allowance"));
     }
     void recoveredProviderEvaluatesReminders() {
         QTemporaryDir dir;

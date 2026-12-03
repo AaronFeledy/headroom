@@ -25,7 +25,8 @@ QDateTime timestamp(const QVariant &value) {
 
 Reminders::Reminders(QString path) : m_ledger(std::move(path)) {}
 
-QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTime &now, bool notify, bool unused) {
+QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTime &now, bool enabled, bool unused,
+                                   const QStringList &mutedRows) {
     QList<Reminder> result;
     if (!now.isValid()) return result;
     const qint64 nowMs = now.toMSecsSinceEpoch();
@@ -44,6 +45,8 @@ QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTi
         if (!row.value("is_success").toBool()) continue;
         const QString name = row.value("provider_name").toString();
         if (name.isEmpty()) continue;
+        const QString key = Usage::rowKey(row);
+        const bool notify = enabled && !mutedRows.contains(key);
         const QString type = Usage::providerType(row);
         const bool antigravity = type.compare("Antigravity", Qt::CaseInsensitive) == 0;
         const QString display = Usage::displayName(name);
@@ -51,7 +54,7 @@ QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTi
         QString fingerprint = credits.value("account_fingerprint").toString();
         if (!fingerprintPattern.match(fingerprint).hasMatch()) fingerprint.clear();
         const QString scope = QString::fromLatin1(QCryptographicHash::hash(
-            (Usage::rowKey(row) + '\n' + fingerprint).toUtf8(), QCryptographicHash::Sha256).toHex().left(32));
+            (key + '\n' + fingerprint).toUtf8(), QCryptographicHash::Sha256).toHex().left(32));
         const QString expiryTarget = credits.contains("available_count")
             ? "bankedResets_" + name : "providerCard_" + name;
 

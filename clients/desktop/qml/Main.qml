@@ -36,8 +36,8 @@ ApplicationWindow {
     // A ready server that reports rows the user has no sign-in for yet.
     readonly property bool accountsEmpty: window.state.status === "ready"
         && providers.length === 0 && providerDirectory.length > 0
-    readonly property var absentProviders: providerDirectory.filter(row => row.status === "not_found")
-    readonly property int hiddenProviderCount: providerDirectory.filter(row => row.status === "hidden").length
+    readonly property var absentProviders: providerDirectory.filter(row => row.status === "not_found" && !row.hidden)
+    readonly property int hiddenProviderCount: providerDirectory.filter(row => row.hidden).length
     property int healthy: liveProviders.filter(p => p.is_success).length
     property int concernLevel: {
         window.state // Update severity as time advances, even between polls.

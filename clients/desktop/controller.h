@@ -28,9 +28,9 @@ class Controller : public QObject {
     Q_PROPERTY(QVariantList displayProviders READ displayProviders NOTIFY providersChanged)
     // Rows with a found sign-in that the user has not hidden, in saved order.
     Q_PROPERTY(QVariantList visibleProviders READ visibleProviders NOTIFY providersChanged)
-    // Display-ready status for every reported row, including absent and hidden
-    // ones. Settings and the empty state share this one composition.
+    // Display-ready status for reported rows only.
     Q_PROPERTY(QVariantList providerStatus READ providerStatus NOTIFY providersChanged)
+    Q_PROPERTY(QVariantList hiddenWithoutRow READ hiddenWithoutRow NOTIFY providersChanged)
     Q_PROPERTY(QVariantMap refreshStatus READ refreshStatus NOTIFY refreshStatusChanged)
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
@@ -51,6 +51,7 @@ public:
     QVariantList displayProviders() const;
     QVariantList visibleProviders() const;
     QVariantList providerStatus() const;
+    QVariantList hiddenWithoutRow() const;
     QVariantMap refreshStatus() const;
     QVariantMap state() const;
     QVariantMap settings() const;
@@ -118,9 +119,9 @@ public:
     Q_INVOKABLE QString countdown(const QString &timestamp) const;
     Q_INVOKABLE QString resetTimeLabel(const QString &timestamp) const;
     Q_INVOKABLE void setPrimary(const QString &name);
-    // Only a row whose auth state is signed_out or expired may be hidden.
+    // Signed-out or expired cards return on sign-in; other hides persist until Show.
     Q_INVOKABLE bool hideProvider(const QString &name);
-    Q_INVOKABLE bool showProvider(const QString &name);
+    Q_INVOKABLE bool showProvider(const QString &rowKey);
     Q_INVOKABLE void copyText(const QString &text);
     QString primary() const;
     QString trayProvider() const;

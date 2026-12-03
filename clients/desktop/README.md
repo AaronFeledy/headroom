@@ -314,12 +314,22 @@ server reports without any sign-in keeps its row in **Settings > Providers** as
 **Not found**, with the command to copy, instead of adding a reconnect card. When
 no card is visible, the dashboard explains how to get started and lists each
 provider's sign-in command (`on this computer`, or `on the server` when you are
-not using Local mode). A sign-in card can be dismissed with **Hide card** until
-that provider signs in again; **N hidden · Show in Settings** opens Settings to
-bring it back. Settings lists every provider the server reports as
-**Connected**, **Needs sign-in**, **Hidden until you sign in** (with **Show**),
-or **Not found** with its command and, for Cursor, an **Open cursor.com** link.
-The hidden row keys are saved in `hiddenProviders` in the settings file.
+not using Local mode). Open a card's menu and choose **Hide card**, or use
+**Hide** in **Settings > Providers**. A signed-out or expired card comes back
+when that provider signs in. Any other hidden card stays hidden until you choose
+**Show** in Settings, even across app restarts. **N hidden · Show in Settings**
+opens Settings when no card is visible.
+
+Settings lists each reported provider as **Connected**, **Needs sign-in**, or
+**Not found**, with **Hidden** or **Hidden until you sign in** alongside its
+status when applicable. A **Not found** row cannot be hidden and shows its
+sign-in command or link when available. Saved hides without a current server row
+appear in a separate **Hidden cards not reported by the server** section, with
+**Show** available even when disconnected. A card hidden until you choose **Show**
+does not post usage alerts, early reset notices, banked-reset count changes, or
+reminders on this desktop. Showing it does not replay those notices. Automatic
+reset outcomes and app update notices are unaffected. The settings file stores
+the two lists separately in `pinnedHiddenProviders` and `hiddenProviders`.
 
 Provider meters are the first content in the popup. A compact sticky footer
 contains provider filtering, Refresh, connection status, and Settings, keeping
