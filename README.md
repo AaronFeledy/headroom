@@ -90,16 +90,17 @@ startup needs attention. Settings and provider sign-ins are retained.
 | Muse | Off by default; when enabled, your muse.ai browser sign-in |
 
 Headroom never reads the Muse Code or Antigravity sign-in token. It asks each
-CLI for its usage instead. Antigravity stays off until you enable it on the
-server; read the [terms note](server/README.md#muse-code-and-antigravity) first.
-Use [`headroom providers`](docs/cli.md#providers) on the server's computer to
-list providers and turn them on or off.
+CLI for its usage instead. Antigravity stays off until you turn it on; read the
+[terms note](server/README.md#muse-code-and-antigravity) first. Turn providers
+on or off in the desktop's
+[**Settings > Providers**](clients/desktop/README.md#providers-in-settings), or
+with [`headroom providers`](docs/cli.md#providers) on the server's computer.
 
 Muse is [muse.ai](https://muse.ai), Meta's personal agent, and a different
 product from Muse Code. muse.ai has no usage API, so Headroom reads the same
 figures its Settings dialog shows, using your browser sign-in. muse.ai's terms
 and `robots.txt` restrict automated access, and a site update can break the
-reading. It stays off until you enable it on the server; read the
+reading. It stays off until you turn it on in the same places; read the
 [terms note](server/README.md#muse) first.
 
 Windows desktop packages can share supported Cursor, Grok, and Muse browser

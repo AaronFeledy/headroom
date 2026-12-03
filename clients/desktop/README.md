@@ -311,25 +311,88 @@ for its listen address and mandatory authentication on non-loopback binds.
 
 Headroom shows a card only for a provider whose sign-in it found. A provider the
 server reports without any sign-in keeps its row in **Settings > Providers** as
-**Not found**, with the command to copy, instead of adding a reconnect card. When
-no card is visible, the dashboard explains how to get started and lists each
-provider's sign-in command (`on this computer`, or `on the server` when you are
-not using Local mode). Open a card's menu and choose **Hide card**, or use
-**Hide** in **Settings > Providers**. A signed-out or expired card comes back
-when that provider signs in. Any other hidden card stays hidden until you choose
-**Show** in Settings, even across app restarts. **N hidden · Show in Settings**
-opens Settings when no card is visible.
+**Not found**, with its sign-in command to copy when it has one, instead of
+adding a reconnect card.
+Open a card's menu and choose **Hide card**, or use **Hide** in
+**Settings > Providers**. A signed-out or expired card comes back when that
+provider signs in. Any other hidden card stays hidden until you choose **Show**
+in Settings, even across app restarts.
 
-Settings lists each reported provider as **Connected**, **Needs sign-in**, or
-**Not found**, with **Hidden** or **Hidden until you sign in** alongside its
-status when applicable. A **Not found** row cannot be hidden and shows its
-sign-in command or link when available. Saved hides without a current server row
-appear in a separate **Hidden cards not reported by the server** section, with
-**Show** available even when disconnected. A card hidden until you choose **Show**
-does not post usage alerts, early reset notices, banked-reset count changes, or
-reminders on this desktop. Showing it does not replay those notices. Automatic
-reset outcomes and app update notices are unaffected. The settings file stores
-the two lists separately in `pinnedHiddenProviders` and `hiddenProviders`.
+A card hidden until you choose **Show** does not post usage alerts, early reset
+notices, banked-reset count changes, or reminders on this desktop. Showing it
+does not replay those notices. Automatic reset outcomes and app update notices
+are unaffected. The settings file stores the two lists separately in
+`pinnedHiddenProviders` and `hiddenProviders`.
+
+### Providers in Settings
+
+**Settings > Providers** lists the server's eight built-in providers in their
+fixed order, then extra Claude accounts. Each row shows a status: **Connected**,
+**Needs sign-in**, **Not found**, **Waiting for a reading** (on, with no reading
+yet), or **Off**, with **Hidden** or **Hidden until you sign in** alongside when
+applicable. A **Needs sign-in** or **Not found** row shows its sign-in command
+with **Copy** when the provider has one. **Open cursor.com** or **Open muse.ai**
+appears only when signing in on this computer helps: in Local mode, or when
+browser sign-ins are shared with the server. Otherwise the row says where to
+sign in instead. A **Not found**,
+**Waiting for a reading**, or **Off** row has no card to hide. A saved hide appears
+in the separate **Hidden cards not reported by the server** section only if it
+has neither a directory entry nor a usage row, with **Show** available even when
+disconnected.
+
+The checkbox beside a built-in provider turns it on or off in the server's
+config. The change applies at once, without restarting the server, and the box
+returns to the server's state if the server refuses. The list says
+**Turning a provider on or off applies right away.** because these checkboxes
+don't wait for **Save & connect**, and **Cancel** doesn't undo them. Extra
+Claude accounts have no checkbox; change them with `headroom accounts`. Over SSH
+or HTTP(S) the list notes that **changes apply to everyone using this server**.
+Turning Antigravity or Muse on first shows the server's terms notice with its
+links. **Turn on** stays disabled until you select **I've read this and accept
+the risk**, and the acknowledgement is asked for every time. It counts only for
+the notice it was given to: if the server's notice changes while it is open, the
+new text replaces it and the acknowledgement is asked for again.
+
+When a change can't be made, the row says why:
+
+| Note | Meaning |
+| --- | --- |
+| Set by `USAGE_PROVIDER_<NAME>_ENABLED` on the server. | The server's environment decides this provider, so its checkbox is disabled. |
+| The server couldn't save its config file. Fix its permissions, then try again. | Nothing changed. The checkbox stays available and the next click retries. |
+| The server's config changed since it started. Restart the server, then turn it on. | The running server was built from different settings. For Headroom's own Local server the note reads **Quit and reopen Headroom, then turn it on.** |
+| Cancel the automatic reset on the *provider* card first. | Claude or ChatGPT has an automatic reset armed, so it can't be turned off. |
+| The server couldn't check for an armed automatic reset. Try again. | Nothing changed. |
+| The server's config is being changed by something else. Try again. | Nothing changed, and the next click retries. |
+| Saved. The server couldn't confirm the change is safely on disk. | The provider changed, but the server couldn't confirm the file write is durable. |
+
+Headroom asks the server about providers only over the bundled Local server, an
+attached Local server (without a bearer token), SSH, HTTPS, or HTTP with no
+saved token, and only after that connection has delivered a reading. When the
+checkboxes are missing, one line explains why:
+
+- **Update the server to turn providers on or off here.** The server predates
+  provider settings. Rows, statuses, **Hide**, and **Show** still work.
+- **Turning providers on or off needs an encrypted connection. Update the server
+  to turn on HTTPS, or connect with SSH.** A saved token is never sent for these
+  requests over plain HTTP, and the server refuses them too.
+- **Provider settings couldn't be loaded from this server.** The server refused
+  or returned an unreadable reply. Reopen Settings to try again.
+
+The list refreshes when Settings opens and after each change, so a change made
+from another desktop or the CLI appears the next time Settings opens.
+
+### When no card is visible
+
+| Dashboard says | When | Action |
+| --- | --- | --- |
+| No providers enabled | An older server reports no providers | Opens Settings |
+| No providers are turned on | Every built-in provider is off | **Manage providers** |
+| Getting the first reading | Every provider that is on is still waiting for its first reading | **Manage providers** |
+| No AI accounts found yet | At least one **Not found** row isn't hidden. Each is listed with its sign-in command when it has one, and with **Open cursor.com** or **Open muse.ai** when signing in on this computer helps. A row with neither says where to sign in (`on this computer`, or `on the server` when you are not using Local mode). **N more are off** and **N hidden · Show in Settings** appear when they apply | **Manage providers** |
+| All cards are hidden | No **Not found** row is listed, and every card that could show is hidden | **Show cards in Settings** |
+
+**Manage providers**, **Show cards in Settings**, and **N hidden · Show in
+Settings** open Settings at **Providers**.
 
 Provider meters are the first content in the popup. A compact sticky footer
 contains provider filtering, Refresh, connection status, and Settings, keeping

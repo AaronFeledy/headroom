@@ -12,6 +12,7 @@
 #include <QSslCertificate>
 #include "settings.h"
 #include "managedserver.h"
+#include "providerdirectory.h"
 #include "credentialservice.h"
 #include "sshnetwork.h"
 #include "tlsproof.h"
@@ -28,8 +29,10 @@ class Controller : public QObject {
     Q_PROPERTY(QVariantList displayProviders READ displayProviders NOTIFY providersChanged)
     // Rows with a found sign-in that the user has not hidden, in saved order.
     Q_PROPERTY(QVariantList visibleProviders READ visibleProviders NOTIFY providersChanged)
-    // Display-ready status for reported rows only.
+    // Built-in directory (when available), merged with reported usage rows.
     Q_PROPERTY(QVariantList providerStatus READ providerStatus NOTIFY providersChanged)
+    Q_PROPERTY(QString providersCapability READ providersCapability NOTIFY providersChanged)
+    Q_PROPERTY(QString providersHint READ providersHint NOTIFY providersChanged)
     Q_PROPERTY(QVariantList hiddenWithoutRow READ hiddenWithoutRow NOTIFY providersChanged)
     Q_PROPERTY(QVariantMap refreshStatus READ refreshStatus NOTIFY refreshStatusChanged)
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
@@ -42,7 +45,8 @@ class Controller : public QObject {
 public:
     explicit Controller(const QString &configPath = {}, QObject *parent = nullptr,
                         bool allowAutomaticMigration = true, ManagedServerOptions serverOptions = {},
-                        CredentialServiceOptions credentialOptions = {}, SshOptions sshOptions = {}, bool startPolling = true);
+                        CredentialServiceOptions credentialOptions = {}, SshOptions sshOptions = {},
+                        bool startPolling = true, bool captureMode = false);
     ~Controller() override;
     Notifications *notifications() { return &m_notificationCenter; }
     // Raw server model for IPC/CLI, notifications, warning transitions,
@@ -51,6 +55,8 @@ public:
     QVariantList displayProviders() const;
     QVariantList visibleProviders() const;
     QVariantList providerStatus() const;
+    QString providersCapability() const;
+    QString providersHint() const;
     QVariantList hiddenWithoutRow() const;
     QVariantMap refreshStatus() const;
     QVariantMap state() const;
@@ -122,6 +128,9 @@ public:
     // Signed-out or expired cards return on sign-in; other hides persist until Show.
     Q_INVOKABLE bool hideProvider(const QString &name);
     Q_INVOKABLE bool showProvider(const QString &rowKey);
+    Q_INVOKABLE void requestProviderDirectory();
+    // Returns a synchronous refusal, or an empty string if handled.
+    Q_INVOKABLE QString setProviderEnabled(const QString &id, bool enabled, const QString &termsId);
     Q_INVOKABLE void copyText(const QString &text);
     QString primary() const;
     QString trayProvider() const;
@@ -134,11 +143,15 @@ signals:
     void providersChanged();
     void settingsChanged();
     void refreshStatusChanged();
+    void providerTermsRequired(const QString &id, const QVariantMap &terms);
 protected:
     void acceptSnapshot(const QVariantList &providers);
+    bool acceptProviderDirectory(const QJsonObject &reply);
 private:
+    friend class ProviderControlTest; // Seed a busy latch without invoking a reset.
     enum class ConnectionStatus { Setup, Connecting, Offline, Ready };
     enum class Request { None, Usage, Refresh, Proof };
+    enum class ProviderCapability { Unknown, Supported, Unsupported, Insecure, Unavailable };
     static QString requestName(Request request);
     void startRequest(Request request);
     static QString connectionStatusName(ConnectionStatus status);
@@ -160,6 +173,12 @@ private:
     void requestUsage();
     void refreshUsage(bool userRequested);
     void requestProviderRefresh();
+    void fetchWantedProviderDirectory();
+    void cancelProviderRequest();
+    void clearProviderDirectory();
+    std::optional<ServerConnection> verifiedProviderTransport() const;
+    void sendProviderRequest(const ServerConnection &transport, const QString &id, const QByteArray &body);
+    void finishProviderRequest(QNetworkReply *reply, const QString &id);
     QNetworkRequest backendRequest(const QUrl &url, const ServerConnection &transport) const;
     QNetworkAccessManager *transportNetwork();
     void guardReply(QNetworkReply *reply, const ServerConnection &transport, int deadlineMs, qint64 maximumBytes);
@@ -209,6 +228,7 @@ private:
     void recordProviderDiagnostics(const QVariantList &providers);
     bool m_notifications = true;
     bool m_startPolling = true;
+    bool m_captureMode = false;
     bool m_waitingForUsageRetry = false;
     qint64 m_lastGood = 0;
     QVariantList m_providers;
@@ -217,6 +237,13 @@ private:
     QHash<QString, qint64> m_transientSince;
     QSet<QString> m_maskedProviders; // raw entries masked by a backend failure, not by the server
     quint64 m_snapshotSerial = 0, m_connectionGeneration = 0;
+    std::optional<quint64> m_verifiedProviderGeneration;
+    QList<ProviderDirectory::Entry> m_providerDirectory;
+    ProviderCapability m_providerCapability = ProviderCapability::Unknown;
+    QPointer<QNetworkReply> m_providerReply;
+    QString m_providerBusyId;
+    QHash<QString, QString> m_providerNotes, m_providerErrors;
+    bool m_providerDirectoryWanted = false, m_providerUsageWanted = false;
     bool m_backendOutage = false;
     // Explicit refresh bookkeeping. Timers are bounded and never repeat the POST.
     QTimer m_recovery, m_refreshClock;

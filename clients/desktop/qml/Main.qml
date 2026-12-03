@@ -33,11 +33,19 @@ ApplicationWindow {
     property var liveProviders: backend.visibleProviders
     property var providerDirectory: backend.providerStatus
     property var shownProviders: providers.filter(p => filter === "All providers" || p.provider_name === filter)
-    // A ready server that reports rows the user has no sign-in for yet.
+    // A ready server that lists providers but has no card to show.
     readonly property bool accountsEmpty: window.state.status === "ready"
         && providers.length === 0 && providerDirectory.length > 0
     readonly property var absentProviders: providerDirectory.filter(row => row.status === "not_found" && !row.hidden)
     readonly property int hiddenProviderCount: providerDirectory.filter(row => row.hidden).length
+    readonly property int offProviderCount: providerDirectory.filter(row => row.status === "off").length
+    // Why no card shows: "off", "waiting", "not_found", or "hidden".
+    readonly property string emptyState: {
+        if (!accountsEmpty) return ""
+        if (offProviderCount === providerDirectory.length) return "off"
+        if (providerDirectory.every(row => row.status === "off" || row.status === "waiting")) return "waiting"
+        return absentProviders.length > 0 ? "not_found" : "hidden"
+    }
     property int healthy: liveProviders.filter(p => p.is_success).length
     property int concernLevel: {
         window.state // Update severity as time advances, even between polls.
@@ -271,7 +279,7 @@ ApplicationWindow {
                                 playing: visible && !Theme.reducedMotion && !captureMode
                                 loops: AnimatedImage.Infinite; finishBehavior: AnimatedImage.FinishAtInitialFrame
                             }
-                            Text { text: window.state.status === "ready" ? "No providers enabled" : window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing your local server" : "Connecting to your server") : "Connect your usage server"; color: Theme.foreground; font.pixelSize: 24; font.weight: Font.Medium; Layout.alignment: Qt.AlignHCenter }
+                            Text { objectName: "connectionTitle"; text: window.state.status === "ready" ? "No providers enabled" : window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing your local server" : "Connecting to your server") : "Connect your usage server"; color: Theme.foreground; font.pixelSize: 24; font.weight: Font.Medium; Layout.alignment: Qt.AlignHCenter }
                             Text { text: window.state.status === "ready" ? "Enable providers on your backend to see their usage here." : window.state.status === "connecting" || window.state.status === "offline" ? window.state.message : "Bring Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, Antigravity, and Muse into view."; color: Theme.muted; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                             ActionButton { text: window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing…" : "Connecting…") : window.state.status === "offline" ? "Connection settings →" : "Connect your backend →"; accent: true; Layout.alignment: Qt.AlignHCenter; onClicked: settings.open() }
                         }
@@ -289,15 +297,21 @@ ApplicationWindow {
                             spacing: 14
                             Text {
                                 objectName: "emptyAccountsTitle"
-                                text: "No AI accounts found yet"
+                                text: window.emptyState === "off" ? "No providers are turned on"
+                                    : window.emptyState === "waiting" ? "Getting the first reading"
+                                    : window.emptyState === "hidden" ? "All cards are hidden"
+                                    : "No AI accounts found yet"
                                 color: Theme.foreground; font.pixelSize: 22; font.weight: Font.Medium
                                 Layout.fillWidth: true; wrapMode: Text.WordWrap
                             }
                             Text {
                                 objectName: "emptyAccountsBody"
-                                text: "Headroom adds a card for each service you're signed in to "
-                                    + (backend.settings.mode === "local" ? "on this computer" : "on the server")
-                                    + ". Sign in to one of these and it appears here automatically."
+                                text: window.emptyState === "off" ? "Turn on the providers you use and their cards appear here."
+                                    : window.emptyState === "waiting" ? "A card appears here after the server reads each provider for the first time."
+                                    : window.emptyState === "hidden" ? "Show the cards you want from Settings."
+                                    : "Headroom adds a card for each service you're signed in to "
+                                        + (backend.settings.mode === "local" ? "on this computer" : "on the server")
+                                        + ". Sign in to one of these and it appears here automatically."
                                 color: Theme.muted; font.pixelSize: 13
                                 Layout.fillWidth: true; wrapMode: Text.WordWrap
                             }
@@ -345,15 +359,38 @@ ApplicationWindow {
                                             Accessible.name: text
                                             onClicked: Qt.openUrlExternally(modelData.url)
                                         }
+                                        // Only a row with nothing else to offer; a command already says how to sign in.
+                                        Text {
+                                            objectName: "emptyProviderConnect_" + modelData.provider_name
+                                            visible: modelData.command.length === 0 && modelData.url.length === 0 && text.length > 0
+                                            Layout.fillWidth: true
+                                            text: modelData.connect_lines.join("\n"); textFormat: Text.PlainText
+                                            color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
+                                        }
                                     }
                                 }
                             }
-                            ActionButton {
-                                objectName: "emptyProvidersHidden"
-                                visible: window.hiddenProviderCount > 0
-                                text: window.hiddenProviderCount + " hidden · Show in Settings"
-                                quiet: true
-                                onClicked: settings.open()
+                            Text {
+                                objectName: "emptyProvidersOff"
+                                visible: window.emptyState === "not_found" && window.offProviderCount > 0
+                                text: window.offProviderCount + (window.offProviderCount === 1 ? " more is off" : " more are off")
+                                color: Theme.muted; font.pixelSize: 13
+                            }
+                            Flow {
+                                Layout.fillWidth: true; Layout.preferredHeight: childrenRect.height; spacing: 8
+                                ActionButton {
+                                    objectName: "emptyManageProviders"
+                                    text: window.emptyState === "hidden" ? "Show cards in Settings" : "Manage providers"
+                                    accent: window.emptyState === "off" || window.emptyState === "hidden"
+                                    onClicked: settings.openProviders()
+                                }
+                                ActionButton {
+                                    objectName: "emptyProvidersHidden"
+                                    visible: window.emptyState === "not_found" && window.hiddenProviderCount > 0
+                                    text: window.hiddenProviderCount + " hidden · Show in Settings"
+                                    quiet: true
+                                    onClicked: settings.openProviders()
+                                }
                             }
                         }
                     }

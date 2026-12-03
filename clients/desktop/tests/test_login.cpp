@@ -6,6 +6,7 @@
 #include "connect_proxy_fixture.h"
 #include "usagefixture.h"
 #include "http_assertions.h"
+#include "providerfixture.h"
 #include <QtTest>
 #include "statemachine_assertions.h"
 #include <QCryptographicHash>
@@ -14,9 +15,16 @@
 #include <QSslServer>
 #include <QTemporaryDir>
 #include <QScopeGuard>
+#include <QSignalBlocker>
 #include <tuple>
 
 namespace {
+void sendResponse(QTcpSocket *socket, const QByteArray &body, int status = 200) {
+    socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Type: application/json\r\nContent-Length: "
+        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+    socket->disconnectFromHost();
+}
+
 QByteArray proofJson(const QByteArray &nonce, const QByteArray &token, const QSslCertificate &certificate) {
     const auto fingerprint = QCryptographicHash::hash(certificate.toDer(), QCryptographicHash::Sha256).toHex();
     const auto proof = QMessageAuthenticationCode::hash(QByteArrayLiteral("headroom-tls-proof-v1\n")
@@ -34,6 +42,8 @@ public:
     QList<QByteArray> requests;
     QByteArray token = "synthetic-token";
     bool invalidProof = false;
+    bool holdUsage = false;
+    QPointer<QTcpSocket> heldUsage;
     explicit ProofServer(bool replacement = false) {
         TlsFixture::configure(*this, replacement);
         connect(this, &QTcpServer::pendingConnectionAvailable, this, [this] {
@@ -50,10 +60,16 @@ public:
                     if (url.path().endsWith(QStringLiteral("tls/proof"))) {
                         const auto nonce = QUrlQuery(url).queryItemValue(QStringLiteral("nonce")).toLatin1();
                         body = proofJson(nonce, invalidProof ? QByteArrayLiteral("wrong-token") : token, sslConfiguration().localCertificate());
-                    } else body = TestUsage::snapshot();
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
-                        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-                    socket->disconnectFromHost();
+                    } else if (url.path().endsWith(QStringLiteral("/api/v1/providers"))) {
+                        body = TestProviders::json(TestProviders::directory());
+                    } else {
+                        if (holdUsage && url.path().endsWith(QStringLiteral("/api/v1/usage"))) {
+                            heldUsage = socket;
+                            return;
+                        }
+                        body = TestUsage::snapshot();
+                    }
+                    sendResponse(socket, body);
                 };
                 connect(socket, &QTcpSocket::readyRead, socket, read);
                 QMetaObject::invokeMethod(socket, read, Qt::QueuedConnection);
@@ -62,6 +78,11 @@ public:
     }
     QString url(const QString &scheme = QStringLiteral("https")) const {
         return QStringLiteral("%1://headroom-proxy-fixture.invalid:%2/base").arg(scheme).arg(serverPort());
+    }
+    QList<QByteArray> usageAndProofRequests() const {
+        auto result = requests;
+        result.removeIf([](const auto &request) { return request.startsWith("GET /base/api/v1/providers "); });
+        return result;
     }
 };
 }
@@ -219,7 +240,8 @@ private slots:
                 const auto bytes = socket->readAll();
                 if (!bytes.isEmpty() && bytes[0] == char(0x16)) { ++proofs; socket->disconnectFromHost(); return; }
                 if (!bytes.contains("\r\n\r\n")) return;
-                ++usage; const auto body = TestUsage::snapshot();
+                if (bytes.startsWith("GET /api/v1/usage ")) ++usage;
+                const auto body = TestUsage::snapshot();
                 socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
                 socket->disconnectFromHost();
             });
@@ -235,6 +257,108 @@ private slots:
         QTRY_COMPARE(usage, 3); QCOMPARE(proofs, 1);
         QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"token", "synthetic-token2"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(usage, 4); QCOMPARE(proofs, 2);
+    }
+    void providerRequestsWaitForProofAndNeverUseTokenOnPlainHttp_data() {
+        QTest::addColumn<int>("usageStatus");
+        QTest::newRow("fallback-success") << 200;
+        QTest::newRow("fallback-failure") << 503;
+    }
+    void providerRequestsWaitForProofAndNeverUseTokenOnPlainHttp() {
+        QFETCH(int, usageStatus);
+        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QPointer<QTcpSocket> proof;
+        QList<QByteArray> plainRequests;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const auto bytes = socket->property("request").toByteArray() + socket->readAll();
+                socket->setProperty("request", bytes);
+                if (bytes.startsWith(char(0x16))) { proof = socket; return; }
+                if (!bytes.contains("\r\n\r\n") || socket->property("handled").toBool()) return;
+                socket->setProperty("handled", true);
+                plainRequests.append(bytes);
+                sendResponse(socket, TestUsage::snapshot(), usageStatus);
+            });
+        });
+        QTemporaryDir dir;
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        const auto url = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", url}, {"token", "synthetic-token"}}).isEmpty());
+        QTRY_VERIFY(proof);
+        QVERIFY(controller.remoteVerificationPending());
+        controller.requestProviderDirectory();
+        QVERIFY(!controller.setProviderEnabled("cursor", false, {}).isEmpty());
+        QTest::qWait(100);
+        QVERIFY(plainRequests.isEmpty());
+        proof->disconnectFromHost();
+        QTRY_COMPARE(controller.state().value("status").toString(),
+            usageStatus == 200 ? QStringLiteral("ready") : QStringLiteral("offline"));
+        QCOMPARE(controller.providersCapability(), QStringLiteral("insecure"));
+        QVERIFY(!controller.providersHint().isEmpty());
+        QCOMPARE(plainRequests.size(), 1);
+        QVERIFY(plainRequests[0].startsWith("GET /api/v1/usage "));
+        controller.requestProviderDirectory();
+        QCOMPARE(controller.setProviderEnabled("cursor", false, {}), controller.providersHint());
+        controller.refresh();
+        QTRY_COMPARE(plainRequests.size(), 2);
+        QVERIFY(plainRequests[1].startsWith("GET /api/v1/usage "));
+        QVERIFY(HttpAssertions::hasHeader(plainRequests[1], "Authorization", "Bearer synthetic-token"));
+    }
+
+    void tokenlessHttpRejectsAnOtherwiseEligiblePutUntilReady() {
+        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QByteArray> directory, edits;
+        bool holdUsage = false;
+        QPointer<QTcpSocket> heldUsage;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            const auto read = [&, socket] {
+                const auto bytes = socket->property("request").toByteArray() + socket->readAll();
+                socket->setProperty("request", bytes);
+                if (!bytes.contains("\r\n\r\n") || socket->property("handled").toBool()) return;
+                socket->setProperty("handled", true);
+                const bool providers = bytes.startsWith("GET /api/v1/providers ");
+                if (providers) directory.append(bytes);
+                if (bytes.startsWith("PUT /api/v1/providers/")) edits.append(bytes);
+                if (holdUsage && bytes.startsWith("GET /api/v1/usage ")) { heldUsage = socket; return; }
+                sendResponse(socket, providers ? TestProviders::json(TestProviders::directory()) : TestUsage::snapshot());
+            };
+            connect(socket, &QTcpSocket::readyRead, socket, read);
+            QMetaObject::invokeMethod(socket, read, Qt::QueuedConnection);
+        });
+        QTemporaryDir dir;
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        const auto url = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", url}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        QCOMPARE(directory.size(), 1);
+        QVERIFY(!HttpAssertions::hasHeader(directory.first(), "Authorization"));
+
+        holdUsage = true;
+        QVERIFY(controller.saveSettings({{"interval", 120}}).isEmpty());
+        QTRY_VERIFY(heldUsage);
+        QCOMPARE(controller.state()["status"].toString(), QStringLiteral("connecting"));
+        QCOMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        const auto cursor = controller.providerStatus().at(2).toMap();
+        QCOMPARE(cursor["id"].toString(), QStringLiteral("cursor"));
+        QVERIFY(cursor["enabled"].toBool());
+        QVERIFY(cursor["can_toggle"].toBool());
+        const auto refusal = controller.setProviderEnabled("cursor", false, {});
+        QTest::qWait(100);
+        QVERIFY(edits.isEmpty());
+        QVERIFY(!refusal.isEmpty());
+
+        holdUsage = false;
+        sendResponse(heldUsage, TestUsage::snapshot());
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QVERIFY(!controller.providerStatus().at(2).toMap()["error"].toString().isEmpty());
+        controller.requestProviderDirectory();
+        QVERIFY(controller.providerStatus().at(2).toMap()["error"].toString().isEmpty());
+        QVERIFY(controller.setProviderEnabled("cursor", false, {}).isEmpty());
+        QTRY_COMPARE(edits.size(), 1);
+        QVERIFY(!HttpAssertions::hasHeader(edits.first(), "Authorization"));
     }
     void upgradeAndUntrustedHttps_data() {
         QTest::addColumn<QString>("scheme");
@@ -253,7 +377,7 @@ private slots:
         QVERIFY(settings.save(value).isEmpty());
         Controller controller(settings.path(), nullptr, false, {}, {}, {}, false); controller.refresh();
         QTRY_VERIFY2(controller.state()["status"].toString() == QStringLiteral("ready"), qPrintable(controller.diagnosticText()));
-        QCOMPARE(server.requests.size(), 1); QVERIFY(server.requests.first().startsWith("GET /base/api/v1/usage "));
+        QCOMPARE(server.usageAndProofRequests().size(), 1); QVERIFY(server.requests.first().startsWith("GET /base/api/v1/usage "));
         QVERIFY(HttpAssertions::hasHeader(server.requests.first(), "Authorization", "Bearer synthetic-token"));
         QVERIFY(controller.backendCertificate().isNull());
         QCOMPARE(controller.settings()["connectionStatus"].toString(), QStringLiteral("Encrypted."));
@@ -261,6 +385,7 @@ private slots:
     void upgradeAndUntrustedHttps() {
         QFETCH(QString, scheme);
         ProofServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.holdUsage = true;
         ConnectProxyFixture proxy(server.serverPort()); QVERIFY(proxy.listen(QHostAddress::LocalHost));
         const auto previousProxy = QNetworkProxy::applicationProxy();
         const auto restoreProxy = qScopeGuard([previousProxy] { QNetworkProxy::setApplicationProxy(previousProxy); });
@@ -270,13 +395,25 @@ private slots:
         QVERIFY(settings.save(value).isEmpty());
         Controller controller(settings.path(), nullptr, false, {}, {}, {}, false);
         QCOMPARE(controller.remoteVerificationPending(), scheme == QStringLiteral("http"));
+        controller.requestProviderDirectory();
         controller.refresh();
+        QTRY_VERIFY(server.heldUsage);
+        controller.requestProviderDirectory();
+        QTest::qWait(100);
+        QCOMPARE(server.requests.size(), 2);
+        QCOMPARE(controller.providersCapability(), QStringLiteral("unknown"));
+        QVERIFY(controller.state()["status"].toString() != QStringLiteral("ready"));
+        sendResponse(server.heldUsage, TestUsage::snapshot());
         QTRY_VERIFY2(controller.state()["status"].toString() == QStringLiteral("ready"), qPrintable(controller.diagnosticText()));
         QVERIFY(!controller.remoteVerificationPending());
-        QCOMPARE(server.requests.size(), 2);
+        QCOMPARE(server.usageAndProofRequests().size(), 2);
         QVERIFY(server.requests[0].startsWith("GET /base/api/v1/tls/proof?nonce="));
         QVERIFY(!HttpAssertions::hasHeader(server.requests[0], "Authorization"));
         QVERIFY(HttpAssertions::hasHeader(server.requests[1], "Authorization", "Bearer synthetic-token"));
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        QCOMPARE(server.requests.size(), 3);
+        QVERIFY(server.requests[2].startsWith("GET /base/api/v1/providers "));
+        QVERIFY(HttpAssertions::hasHeader(server.requests[2], "Authorization", "Bearer synthetic-token"));
         QCOMPARE(controller.backendCertificate().toDer(), TlsFixture::certificate().toDer());
         QCOMPARE(QUrl(controller.backendUrl()).scheme(), QStringLiteral("https"));
         SettingsService saved(settings.path(), false); QVERIFY(!saved.value().remoteCertificate.isEmpty());
@@ -298,7 +435,7 @@ private slots:
         QVERIFY(settings.save(value).isEmpty());
         Controller controller(settings.path(), nullptr, false, {}, {}, {}, false); controller.refresh();
         QTRY_VERIFY2(controller.state()["status"].toString() == (valid ? QStringLiteral("ready") : QStringLiteral("offline")), qPrintable(controller.diagnosticText()));
-        QCOMPARE(server.requests.size(), valid ? 2 : 1);
+        QCOMPARE(server.usageAndProofRequests().size(), valid ? 2 : 1);
         QVERIFY(!HttpAssertions::hasHeader(server.requests.first(), "Authorization"));
         if (valid) {
             QCOMPARE(controller.backendCertificate().toDer(), TlsFixture::replacementCertificate().toDer());
@@ -310,6 +447,35 @@ private slots:
             QCOMPARE(server.requests.size(), 1);
         }
         QCOMPARE(QUrl(controller.backendUrl()).scheme(), QStringLiteral("https"));
+    }
+    void successfulPinRotationNotifiesThatDirectoryWasCleared() {
+        ProofServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        ConnectProxyFixture proxy(server.serverPort()); QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        const auto previousProxy = QNetworkProxy::applicationProxy();
+        const auto restoreProxy = qScopeGuard([previousProxy] { QNetworkProxy::setApplicationProxy(previousProxy); });
+        QNetworkProxy::setApplicationProxy(proxy.proxy());
+        QTemporaryDir dir; SettingsService settings(dir.filePath("settings.json"), false);
+        auto value = settings.value(); value.connectionMode = "remote"; value.url = server.url();
+        value.token = QString::fromUtf8(server.token);
+        QVERIFY(settings.save(value).isEmpty());
+        Controller controller(settings.path(), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        controller.refresh();
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        // The directory must publish its own change, not depend on credentials notifying.
+        auto credentials = controller.findChild<CredentialService *>();
+        QVERIFY(credentials);
+        const QSignalBlocker blockCredentials(credentials);
+        QStringList capabilities;
+        connect(&controller, &Controller::providersChanged, &controller, [&] { capabilities.append(controller.providersCapability()); });
+        TlsFixture::configure(server, true);
+        server.holdUsage = true;
+        controller.refresh();
+        QTRY_VERIFY(server.heldUsage);
+        QCOMPARE(controller.backendCertificate().toDer(), TlsFixture::replacementCertificate().toDer());
+        QCOMPARE(controller.providersCapability(), QStringLiteral("unknown"));
+        QVERIFY(capabilities.contains(QStringLiteral("unknown")));
+        sendResponse(server.heldUsage, TestUsage::snapshot());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
     }
     void firstLineRules_data() {
         QTest::addColumn<QString>("kind"); QTest::addColumn<QString>("name"); QTest::addColumn<QString>("expected");

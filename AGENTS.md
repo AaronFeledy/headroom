@@ -51,9 +51,10 @@ accepts a normalized HTTP(S) base URL; nonempty bearer tokens are sent as
 port (`tls: auto`) with a generated identity under `<config base>/headroom/tls`.
 A desktop or CLI with a token verifies that certificate through the
 unauthenticated `GET /api/v1/tls/proof` HMAC challenge, pins it, upgrades a saved
-`http://` URL to `https://`, and never downgrades. Never send the bearer token
-before the peer is system-trusted or pinned, and never replace a pin without a
-new proof.
+`http://` URL to `https://`, and never downgrades. Over HTTPS, never send the
+bearer token before the peer is system-trusted or pinned, and never replace a
+pin without a new proof. If the upgrade fails, legacy desktop usage polling
+still sends its bearer over the saved HTTP URL.
 
 The public `headroom` command displays usage, `headroom serve` runs the server,
 `headroom update` updates the managed installation, `headroom providers`
@@ -93,6 +94,9 @@ another provider poller or falls back to TCP. Native Windows receivers are not
 supported; Windows, macOS, and Linux desktop clients can use Linux/WSL receivers.
 The fixed receiver list includes the provider directory and literal on/off paths
 for all eight built-ins; existing restricted keys gain these requests on upgrade.
+The desktop's SSH allowlist (`SshTransport::allowsRequest`) mirrors that list
+with the same literal paths, one per ID and never a wildcard; change both
+together.
 Keep usage, version, credential, and provider settings requests on the same
 selected transport.
 
@@ -408,13 +412,63 @@ excludes them from the tray, attention count, and filter. The desktop keeps
 every row for IPC, credential sharing, and resets. Hiding a present row with
 `signed_out` or `expired` auth adds its key to `hiddenProviders` until it signs
 in; hiding any other present row adds its key to `pinnedHiddenProviders` until
-explicitly shown. `providerStatus` describes reported rows only. Settings lists
-saved hides with no current row in a separate section after the reported rows.
+explicitly shown. Settings lists saved hides with no directory entry or current
+row in a separate section after the listed rows.
 Show removes the key from both lists even without a row or connection.
 Both lists are saved outside the `saveSettings` patch map with no schema
 version change. Pinned hidden rows still advance their warning, early reset,
 banked-count, and reminder baselines without posting those notices. Automatic
 reset outcomes and app update notices are unchanged.
+
+**Settings > Providers** is the desktop's provider manager. `providerStatus`
+merges the server's directory (`GET /api/v1/providers`, the eight built-ins in
+catalog order) with usage rows, followed by any reported row the directory
+doesn't name and then extra Claude accounts. Status is the first match of `off`,
+`waiting` (on, no row yet), `not_found` (`account_presence: absent`),
+`needs_sign_in`, and `connected`; `hidden` is a separate flag. Without a
+directory the list is the usage rows alone. `enabled` is always the server's
+state: the checkbox shows the requested state only while its own PUT is in
+flight, then returns to the server's. Extra accounts have no on/off. Sign-in
+command, **Open** link, and where-to-sign-in lines come from
+`Controller::loginCopy`, so a link appears only when signing in on this computer
+helps. The row's note shows `error` (a refused change) and `toggle_note`
+(`locked_by`, or a save the server couldn't confirm); `environment` disables the
+checkbox, while `config_unwritable` and `config_busy` leave it enabled so the
+next click retries. While the capability is `supported` the list says a change
+applies right away, because the checkboxes don't wait for **Save & connect**.
+Turning Antigravity or Muse on opens the server's notice inline as plain text
+and sends `terms_accepted` only after the acknowledgement, which is asked for
+every time. The acknowledgement is bound to the notice ID it was given to: a
+notice replaced by a directory refresh or a `terms_required` reply shows the new
+text and clears it, and the PUT carries the acknowledged ID, never a newer one.
+Notice links are kept only when `https` with a host and no user info. In SSH and
+HTTP(S) modes the list says changes apply to everyone using the server. A ready
+dashboard with no card names the reason: every provider off, first reading
+pending, no account found (at least one `not_found` row that isn't hidden,
+listed with its command and **Open** link, or with the where-to-sign-in lines
+only when it has neither), or every card hidden, each with an action that opens
+Settings at Providers. An older server with no rows keeps the "No providers
+enabled" copy.
+
+The directory GET and the on/off PUT are sent only over a verified transport,
+checked before a request is built: Ready on the current connection generation
+after an accepted snapshot, no TLS proof in flight or upgrade due, and Local
+(the bundled child's session, or an attached server with no bearer token), SSH,
+remote `https`, or remote `http` with no saved token. The legacy HTTP usage
+fallback does not apply to these routes. Remote `http` with a saved token never
+gets them: the capability is `insecure`, as it is for a `403 tls_required`
+reply. They use their own reply slot, are dropped on a changed generation,
+never change the connection status,
+and are never sent in capture mode or while a reset request is busy. A directory
+is wanted when the connection becomes Ready, when Settings opens (which also
+clears earlier row errors), and after a toggle; a deferred one runs at the next
+Ready. A successful toggle requests usage once. Version skew: `404`, `405`, or
+the SSH receiver's code-less `400 invalid request` is `unsupported` (rows, Hide,
+and Show only, with an "update the server" hint); for either request any other
+`401`/`403`, other code-less SSH `400`, a redirect, or a failed peer check is
+`unavailable`, and so is a directory GET that fails or can't be read. An
+unreadable PUT reply not covered by those rules is that row's `error`,
+followed by a directory refetch. An older desktop never calls these routes.
 
 Additive `usage_details` and nullable bucket `measurement` are defined in
 `server/internal/usage/details.go` and `types.go`. Preserve legacy fields, stable

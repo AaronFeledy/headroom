@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
+#include "providerfixture.h"
 
 int main(int argc, char **argv)
 {
@@ -27,11 +28,20 @@ int main(int argc, char **argv)
     QByteArray body = QByteArrayLiteral("[]");
     int status = 200;
     const QString method = request.value("method").toString(), path = request.value("path").toString();
-    if (method == QStringLiteral("POST") && path == QStringLiteral("/api/v1/usage/refresh")) {
+    if (host == "provider-legacy" && method == "GET" && path == "/api/v1/usage") {
+        body = R"([{"provider_name":"Cursor","error":null,"needs_reauth":false,"is_success":true,"buckets":[{"id":"weekly","label":"Weekly","utilization":20,"resets_at":null,"status_text":null}]}])";
+    } else if (method == QStringLiteral("POST") && path == QStringLiteral("/api/v1/usage/refresh")) {
         // The refresh request must arrive exactly as the server contract expects: an empty body.
         if (!request.value("body").toString().isEmpty()) return 5;
         if (host == QStringLiteral("legacy")) { status = 400; body = QByteArrayLiteral("{\"error\":\"invalid request\"}"); }
         else { status = 202; body = QByteArrayLiteral("{\"status\":\"accepted\",\"retry_after_seconds\":15}"); }
+    } else if (method == "GET" && path == "/api/v1/providers") {
+        if (!request.value("body").toString().isEmpty()) return 5;
+        if (host == "legacy" || host == "provider-legacy") { status = 400; body = R"({"error":"invalid request"})"; }
+        else body = TestProviders::json(TestProviders::directory());
+    } else if (method == "PUT" && path.startsWith("/api/v1/providers/") && path.endsWith("/enabled")) {
+        body = TestProviders::changed(path.section('/', 4, 4), QByteArray::fromBase64(request.value("body").toString().toLatin1()));
+        if (body.isEmpty()) return 5;
     } else if (path.endsWith(QStringLiteral("health"))) body = QByteArrayLiteral("{\"status\":\"ok\",\"version\":\"test\"}");
     else if (path == QStringLiteral("/api/v1/providers/cursor/credentials") || path == QStringLiteral("/api/v1/providers/muse/credentials")) {
         const bool muse = path.contains(QStringLiteral("/muse/"));

@@ -255,10 +255,19 @@ bool SshTransport::parseAddress(const QString &address, QUrl *normalized, QStrin
 
 bool SshTransport::allowsRequest(const QByteArray &method, const QString &path)
 {
-    if (method == "GET") return path == QStringLiteral("/api/v1/usage") || path == QStringLiteral("/api/v1/health");
+    if (method == "GET") return path == QStringLiteral("/api/v1/usage") || path == QStringLiteral("/api/v1/health")
+        || path == QStringLiteral("/api/v1/providers");
     if (method == "PUT") return path == QStringLiteral("/api/v1/providers/cursor/credentials")
         || path == QStringLiteral("/api/v1/providers/grok/credentials")
         || path == QStringLiteral("/api/v1/providers/muse/credentials")
+        || path == QStringLiteral("/api/v1/providers/claude/enabled")
+        || path == QStringLiteral("/api/v1/providers/codex/enabled")
+        || path == QStringLiteral("/api/v1/providers/cursor/enabled")
+        || path == QStringLiteral("/api/v1/providers/grok/enabled")
+        || path == QStringLiteral("/api/v1/providers/opencodego/enabled")
+        || path == QStringLiteral("/api/v1/providers/musecode/enabled")
+        || path == QStringLiteral("/api/v1/providers/antigravity/enabled")
+        || path == QStringLiteral("/api/v1/providers/muse/enabled")
         || path == QStringLiteral("/api/v1/providers/codex/reset/automatic")
         || path == QStringLiteral("/api/v1/providers/claude/reset/automatic");
     // DO NOT test the reset endpoint or any code that could trigger a valuable banked reset.

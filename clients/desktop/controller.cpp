@@ -28,22 +28,14 @@ QString diagnosticRowName(const QVariantMap &row) {
     return Usage::displayName(Usage::providerType(row))
         + (account.isEmpty() ? QString() : ":" + account.value("id").toString());
 }
-bool needsSignIn(const QString &state) {
-    return state == QStringLiteral("signed_out") || state == QStringLiteral("expired");
-}
-
-QString hideModeFor(const DesktopSettings &settings, const QString &key) {
-    if (settings.pinnedHiddenProviders.contains(key)) return QStringLiteral("pinned");
-    if (settings.hiddenProviders.contains(key)) return QStringLiteral("until_sign_in");
-    return {};
-}
 }
 
 Controller::Controller(const QString &configPath, QObject *parent, bool allowAutomaticMigration,
-                       ManagedServerOptions serverOptions, CredentialServiceOptions credentialOptions, SshOptions sshOptions, bool startPolling)
+                       ManagedServerOptions serverOptions, CredentialServiceOptions credentialOptions, SshOptions sshOptions,
+                       bool startPolling, bool captureMode)
     : QObject(parent), m_settingsService(configPath, allowAutomaticMigration),
       m_reminders(remindersPath(m_settingsService.path())),
-      m_startPolling(startPolling), m_sshNetwork(sshOptions),
+      m_startPolling(startPolling), m_captureMode(captureMode), m_sshNetwork(sshOptions),
       m_server(std::move(serverOptions), this),
       m_credentials([&] {
           if (credentialOptions.sshOptions.executablePath.isEmpty()) credentialOptions.sshOptions = sshOptions;
@@ -208,7 +200,13 @@ void Controller::verifyRemote(bool upgrade) {
         cancel();
         if (!result.verified()) {
             log(QStringLiteral("Connection"), QStringLiteral("Token-verified HTTPS proof did not succeed."));
-            if (upgrade) { requestUsage(); return; }
+            if (upgrade) {
+                // Publish the plaintext capability before usage falls back; that read can fail.
+                m_providerDirectoryWanted = true;
+                fetchWantedProviderDirectory();
+                requestUsage();
+                return;
+            }
             fail(QStringLiteral("The server certificate could not be verified with your access token. Check the server and connection settings."), QStringLiteral("certificate"));
             return;
         }
@@ -225,7 +223,7 @@ void Controller::verifyRemote(bool upgrade) {
         log(QStringLiteral("Connection"), upgrade ? QStringLiteral("Connection upgraded to HTTPS.")
             : rotation ? QStringLiteral("The server certificate changed and was verified with your access token.")
                        : QStringLiteral("The server's identity was verified with your access token."));
-        emit settingsChanged(); emit changed(); requestUsage();
+        emit settingsChanged(); emit providersChanged(); emit changed(); requestUsage();
     });
 }
 
@@ -353,7 +351,7 @@ void Controller::refreshUsage(bool userRequested) {
     m_poll.stop();
     if (m_mode == "local") {
         m_waitingForUsageRetry = false;
-        if (m_status != ConnectionStatus::Offline) {
+        if (!m_server.isAvailable() && m_status != ConnectionStatus::Offline) {
             m_status = ConnectionStatus::Connecting;
             m_message = QStringLiteral("Preparing the local usage server…");
             m_errorKind.clear();
@@ -375,6 +373,7 @@ void Controller::requestUsage() {
     const ServerConnection transport = m_mode == QStringLiteral("local")
         ? m_server.connection() : ServerConnection{QUrl(backendUrl()), backendToken().toUtf8(), backendCertificate()};
     const auto request = backendRequest(url, transport);
+    m_providerUsageWanted = false;
     startRequest(Request::Usage); log("Connection", "Requesting usage snapshot."); emit changed();
     auto reply = transportNetwork()->get(request); m_reply = reply;
     guardReply(reply, transport, m_mode == QStringLiteral("ssh") ? 27000 : 12000, 1024 * 1024);
@@ -392,8 +391,13 @@ void Controller::requestUsage() {
         if (error != QNetworkReply::NoError) { reportNetworkFailure(certificateFailure); return; }
         QVariantList providers;
         if (body.size() > 1024 * 1024 || !Usage::parse(body, providers)) { fail("The backend returned an unexpected usage response.", "malformed"); return; }
+        if (!m_verifiedProviderGeneration || m_status != ConnectionStatus::Ready)
+            m_providerDirectoryWanted = true;
+        m_verifiedProviderGeneration = generation;
         acceptSnapshot(providers);
         m_proofAttempted = false;
+        fetchWantedProviderDirectory();
+        if (m_providerUsageWanted) requestUsage();
     });
 }
 void Controller::recordProviderDiagnostics(const QVariantList &providers) {
@@ -498,6 +502,7 @@ Controller::~Controller() {
     // The network manager outlives every other member, so an in-flight reply must be
     // disconnected and aborted before the members its handler touches are destroyed.
     cancel();
+    cancelProviderRequest();
     cancelResetRequest();
     cancelAutomationRequest();
 }
@@ -595,32 +600,6 @@ QVariantList Controller::visibleProviders() const {
     return result;
 }
 
-QVariantList Controller::providerStatus() const {
-    QVariantList result, extraAccounts;
-    const auto &settings = m_settingsService.value();
-    for (const auto &value : m_providers) {
-        const auto row = value.toMap();
-        const QString name = row["provider_name"].toString();
-        const QString key = Usage::rowKey(row);
-        const QString state = row.value("auth").toMap().value("state").toString();
-        QString status = QStringLiteral("connected"), text = QStringLiteral("Connected");
-        const bool absent = Usage::isAbsent(row);
-        const QString hideMode = hideModeFor(settings, key);
-        const bool hidden = !hideMode.isEmpty();
-        if (absent) { status = QStringLiteral("not_found"); text = QStringLiteral("Not found"); }
-        else if (needsSignIn(state) || (state.isEmpty() && row.value("needs_reauth").toBool())) {
-            status = QStringLiteral("needs_sign_in"); text = QStringLiteral("Needs sign-in");
-        }
-        auto &entries = row.value("account").isNull() ? result : extraAccounts;
-        entries.append(QVariantMap{{"provider_name", name}, {"display_name", Usage::displayName(name)},
-            {"row_key", key}, {"status", status}, {"status_text", text},
-            {"hidden", hidden}, {"hide_mode", hideMode}, {"can_hide", !absent && !hidden},
-            {"command", LoginCopy::command(row)}, {"url", LoginCopy::signInUrl(row)}, {"site", LoginCopy::site(row)}});
-    }
-    result.append(extraAccounts);
-    return result;
-}
-
 QVariantList Controller::hiddenWithoutRow() const {
     QVariantList result;
     const auto &settings = m_settingsService.value();
@@ -628,13 +607,14 @@ QVariantList Controller::hiddenWithoutRow() const {
     QSet<QString> seenKeys;
     for (const auto &value : m_providers)
         seenKeys.insert(Usage::rowKey(value.toMap()));
+    for (const auto &entry : m_providerDirectory) seenKeys.insert(entry.name);
     for (const auto &key : settings.hiddenProviders + settings.pinnedHiddenProviders) {
         if (seenKeys.contains(key)) continue;
         seenKeys.insert(key);
         const auto separator = key.indexOf(':');
         const QString label = separator < 0 ? Usage::displayName(key)
             : Usage::displayName(key.left(separator)) + " (" + key.mid(separator + 1) + ")";
-        result.append(QVariantMap{{"row_key", key}, {"display_name", label}, {"hide_mode", hideModeFor(settings, key)}});
+        result.append(QVariantMap{{"row_key", key}, {"display_name", label}, {"hide_mode", ProviderDirectory::hideMode(settings, key)}});
     }
     return result;
 }
@@ -660,7 +640,7 @@ bool Controller::hideProvider(const QString &name) {
         if (row["provider_name"].toString() != name) continue;
         if (Usage::isAbsent(row)) return false;
         const QString state = row.value("auth").toMap().value("state").toString();
-        const bool untilSignIn = needsSignIn(state);
+        const bool untilSignIn = ProviderDirectory::needsSignIn(state);
         const QString key = Usage::rowKey(row);
         const auto &settings = m_settingsService.value();
         if (settings.hiddenProviders.contains(key) || settings.pinnedHiddenProviders.contains(key)) return true;
