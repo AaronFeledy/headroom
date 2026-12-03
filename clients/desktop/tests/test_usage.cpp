@@ -230,28 +230,19 @@ private slots:
             {"resets_at", reset.toString(Qt::ISODate)}};
         auto window = Usage::period("OpenCodeGo", session);
         QCOMPARE(window["seconds"].toLongLong(), 5LL * 3600);
-        QCOMPARE(window["step"].toLongLong(), 3600LL);
-        QCOMPARE(window["unit"].toString(), QString("Hour"));
         QCOMPARE(window["label"].toString(), QString("5-hour window"));
-        QCOMPARE(Usage::notches("OpenCodeGo", session).size(), 4);
 
         QVariantMap weekly{{"id", "weekly"}, {"label", "Weekly"}, {"utilization", 61},
             {"resets_at", reset.toString(Qt::ISODate)}};
         window = Usage::period("OpenCodeGo", weekly);
         QCOMPARE(window["seconds"].toLongLong(), 7LL * 86400);
-        QCOMPARE(window["step"].toLongLong(), 86400LL);
-        QCOMPARE(window["unit"].toString(), QString("Day"));
-        QCOMPARE(Usage::notches("OpenCodeGo", weekly).size(), 6);
 
         QVariantMap monthly{{"id", "monthly"}, {"label", "Monthly"}, {"utilization", 18},
             {"resets_at", reset.toString(Qt::ISODate)}};
         window = Usage::period("OpenCodeGo", monthly);
         const int days = reset.addMonths(-1).daysTo(reset);
         QCOMPARE(window["seconds"].toLongLong(), qint64(days) * 86400);
-        QCOMPARE(window["step"].toLongLong(), 7LL * 86400);
-        QCOMPARE(window["unit"].toString(), QString("Week"));
         QCOMPARE(window["label"].toString(), QString("calendar-month window"));
-        QCOMPARE(Usage::notches("OpenCodeGo", monthly).size(), (days - 1) / 7);
         const auto start = reset.addMonths(-1);
         const auto halfway = start.addSecs(start.secsTo(reset) / 2);
         QCOMPARE(Usage::pacing("OpenCodeGo", monthly, halfway)["expected"].toDouble(), 50.0);
@@ -433,7 +424,6 @@ private slots:
         const auto session = controller.providers()[1].toMap()["buckets"].toList()[0].toMap();
         QVERIFY(controller.pacing(name, session)["available"].toBool());
         QVERIFY(controller.pacing(name, session)["detail"].toString().contains("5-hour window"));
-        QCOMPARE(controller.notches(name, session).size(), 4);
         QVERIFY(controller.concern(name, session)["available"].toBool());
         const auto bridge = QJsonArray::fromVariantList(controller.providers());
         QJsonObject bridged;
@@ -1434,7 +1424,7 @@ private slots:
         bucket["resets_at"] = now.addSecs(7 * 86400 / 2).toString(Qt::ISODate);
         QCOMPARE(Usage::pacing("Claude", bucket, now)["expected"].toDouble(), 50.0);
     }
-    void reportedPeriodsOverrideEstimatesAndBoundNotches() {
+    void reportedPeriodsOverrideEstimates() {
         const auto start = QDateTime::fromString("2026-02-01T00:00:00Z", Qt::ISODate);
         const auto end = start.addDays(28);
         QVariantMap bucket{{"id", "api"}, {"utilization", 50},
@@ -1443,19 +1433,16 @@ private slots:
         QCOMPARE(Usage::pacing("Cursor", bucket, half)["expected"].toDouble(), 50.0);
         QCOMPARE(Usage::pacing("Cursor", bucket, half)["label"].toString(), QString("On pace"));
         QVERIFY(Usage::pacing("Cursor", bucket, half)["detail"].toString().contains("provider-reported"));
-        QCOMPARE(Usage::notches("Cursor", bucket).size(), 3);
         QVERIFY(!Usage::pacing("Cursor", bucket, start.addSecs(-1))["available"].toBool());
         for (const auto &provider : {QString("Grok"), QString("Cursor")}) {
             bucket["id"] = "weekly";
             bucket["resets_at"] = start.addDays(6).toString(Qt::ISODate);
             QCOMPARE(Usage::pacing(provider, bucket, start.addDays(3))["expected"].toDouble(), 50.0);
-            QCOMPARE(Usage::notches(provider, bucket).size(), 5);
         }
         bucket["id"] = "api"; bucket["resets_at"] = end.toString(Qt::ISODate);
         for (const QString invalid : {QString(), QString("invalid"), end.toString(Qt::ISODate), end.addDays(1).toString(Qt::ISODate), start.addYears(-2).toString(Qt::ISODate)}) {
             bucket["starts_at"] = invalid;
             QCOMPARE(Usage::period("Cursor", bucket)["seconds"].toLongLong(), 30LL * 86400);
-            QCOMPARE(Usage::notches("Cursor", bucket).size(), 4);
         }
     }
     void optionalBillingMetadataNeverBreaksOlderSnapshots() {
@@ -1550,40 +1537,32 @@ private slots:
             QCOMPARE(Usage::pacing("Grok", bucket, halfway)["expected"].toDouble(), 50.0);
             auto onDemand = bucket; onDemand["id"] = "on_demand"; onDemand["status_text"] = "$35 / $100 this cycle";
             QCOMPARE(Usage::pacing("Grok", onDemand, halfway)["expected"].toDouble(), 50.0);
-            QCOMPARE(Usage::notches("Grok", onDemand).size(), (start.daysTo(reset) - 1) / 7);
             onDemand["utilization"] = 0; onDemand["status_text"] = "On-demand enabled";
             QVERIFY(!Usage::pacing("Grok", onDemand, halfway)["available"].toBool());
         }
     }
-    void periodNotches() {
+    void periodDurations() {
         QVariantMap bucket{{"id", "session"}, {"label", "5-Hour"}};
-        auto verify = [](const QVariantList &ticks, int count, double step) {
-            QCOMPARE(ticks.size(), count);
-            for (int i = 0; i < count; ++i)
-                QVERIFY(std::abs(ticks[i].toMap()["fraction"].toDouble() - step * (i + 1)) < 0.000001);
-        };
-        // Known periods retain their scale even when the API omits a reset time.
-        verify(Usage::notches("Claude", bucket), 4, 1.0 / 5);
-        verify(Usage::notches("Codex", bucket), 4, 1.0 / 5);
-        QCOMPARE(Usage::notches("Claude", bucket)[0].toMap()["label"].toString(), QString("Hour 1"));
+        const auto seconds = [&](const QString &provider) { return Usage::period(provider, bucket)["seconds"].toLongLong(); };
+        // Known periods keep their length even when the API omits a reset time.
+        QCOMPARE(seconds("Claude"), 5LL * 3600);
+        QCOMPARE(seconds("Codex"), 5LL * 3600);
         bucket["id"] = "weekly_grok_bot";
-        verify(Usage::notches("Cursor", bucket), 6, 1.0 / 7);
+        QCOMPARE(seconds("Cursor"), 7LL * 86400);
         bucket["id"] = "session"; bucket["label"] = "Weekly";
-        verify(Usage::notches("Claude", bucket), 6, 1.0 / 7);
+        QCOMPARE(seconds("Claude"), 7LL * 86400);
         bucket["id"] = "plan";
-        verify(Usage::notches("Cursor", bucket), 4, 7.0 / 30);
-        QCOMPARE(Usage::notches("Cursor", bucket)[3].toMap()["label"].toString(), QString("Week 4 · day 28"));
+        QCOMPARE(seconds("Cursor"), 30LL * 86400);
         for (const auto &date : {"2025-03-01", "2024-03-01", "2025-05-01", "2025-02-01"}) {
             const auto reset = QDateTime::fromString(QString(date) + "T00:00:00Z", Qt::ISODate);
-            const int days = reset.addMonths(-1).daysTo(reset);
             bucket["resets_at"] = reset.toString(Qt::ISODate);
-            verify(Usage::notches("Grok", bucket), (days - 1) / 7, 7.0 / days);
+            QCOMPARE(seconds("Grok"), reset.addMonths(-1).secsTo(reset));
         }
         bucket.remove("resets_at");
-        QVERIFY(Usage::notches("Grok", bucket).isEmpty());
-        QVERIFY(Usage::notches("Unknown", bucket).isEmpty());
+        QCOMPARE(seconds("Grok"), 0LL);
+        QCOMPARE(seconds("Unknown"), 0LL);
         bucket["id"] = "extra";
-        QVERIFY(Usage::notches("Claude", bucket).isEmpty());
+        QCOMPARE(seconds("Claude"), 0LL);
     }
     void concernUsesRemainingWindow() {
         const auto now = QDateTime::fromString("2026-09-08T12:00:00Z", Qt::ISODate);

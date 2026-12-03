@@ -19,7 +19,6 @@ QString resetTimeLabel(const QString &timestamp,
                        const QDateTime &now = QDateTime::currentDateTime(),
                        const QLocale &locale = QLocale());
 QVariantMap period(const QString &provider, const QVariantMap &bucket);
-QVariantList notches(const QString &provider, const QVariantMap &bucket);
 QVariantMap pacing(const QString &provider, const QVariantMap &bucket,
                    const QDateTime &now = QDateTime::currentDateTimeUtc());
 // 0 normal, 1 watch (yellow), 2 warning (orange), 3 critical (red).
