@@ -113,7 +113,6 @@ public:
     Q_INVOKABLE bool isPercent(const QVariantMap &bucket) const;
     Q_INVOKABLE QStringList detailRows(const QVariantMap &provider) const;
     Q_INVOKABLE QStringList detailSummary(const QVariantMap &provider) const;
-    Q_INVOKABLE QVariantList notches(const QString &provider, const QVariantMap &bucket) const;
     Q_INVOKABLE QVariantMap pacing(const QString &provider, const QVariantMap &bucket) const;
     Q_INVOKABLE QString countdown(const QString &timestamp) const;
     Q_INVOKABLE QString resetTimeLabel(const QString &timestamp) const;

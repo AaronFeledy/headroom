@@ -435,49 +435,31 @@ QString Usage::resetTimeLabel(const QString &timestamp, const QDateTime &now, co
 QVariantMap Usage::period(const QString &provider, const QVariantMap &bucket) {
     const QString name = provider.toLower(), id = bucket["id"].toString().toLower();
     const bool knownProvider = QStringList{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"}.contains(name);
-    qint64 duration = 0, step = 0;
-    QString window, unit;
+    qint64 duration = 0;
+    QString window;
     if (knownProvider && (id == "weekly" || id.startsWith("weekly_"))) {
-        duration = 7 * 86400; step = 86400; window = "7-day window"; unit = "Day";
+        duration = 7 * 86400; window = "7-day window";
     } else if ((QStringList{"claude", "codex", "opencodego", "musecode", "antigravity"}.contains(name) && id == "session")
         || (name == "antigravity" && id.startsWith("session_"))) {
         const bool weeklyFallback = bucket["label"].toString().contains("weekly", Qt::CaseInsensitive);
         duration = weeklyFallback ? 7 * 86400 : 5 * 3600;
-        step = weeklyFallback ? 86400 : 3600;
         window = weeklyFallback ? "7-day window" : "5-hour window";
-        unit = weeklyFallback ? "Day" : "Hour";
     } else if (name == "cursor" && QStringList{"session", "plan", "auto", "api", "on_demand"}.contains(id)) {
-        duration = 30 * 86400; step = 7 * 86400; window = "30-day billing estimate"; unit = "Week";
+        duration = 30 * 86400; window = "30-day billing estimate";
     } else if ((name == "grok" && QStringList{"session", "credits", "plan", "on_demand"}.contains(id))
         || (name == "opencodego" && id == "monthly")) {
         const auto reset = QDateTime::fromString(bucket["resets_at"].toString(), Qt::ISODateWithMs).toUTC();
         if (reset.isValid()) duration = reset.addMonths(-1).secsTo(reset);
-        step = 7 * 86400; window = name == "opencodego" ? "calendar-month window" : "calendar-month billing estimate"; unit = "Week";
+        window = name == "opencodego" ? "calendar-month window" : "calendar-month billing estimate";
     }
     const auto start = QDateTime::fromString(bucket["starts_at"].toString(), Qt::ISODateWithMs).toUTC();
     const auto end = QDateTime::fromString(bucket["resets_at"].toString(), Qt::ISODateWithMs).toUTC();
     const qint64 reportedDuration = start.secsTo(end);
     if (start.isValid() && end.isValid() && reportedDuration > 0 && reportedDuration <= 366LL * 86400) {
         duration = reportedDuration;
-        step = duration > 14 * 86400 ? 7 * 86400 : duration > 86400 ? 86400 : 3600;
-        unit = step == 7 * 86400 ? "Week" : step == 86400 ? "Day" : "Hour";
         window = "provider-reported usage window";
     }
-    return {{"seconds", duration}, {"step", step}, {"unit", unit}, {"label", window}};
-}
-
-QVariantList Usage::notches(const QString &provider, const QVariantMap &bucket) {
-    if (!isPercent(bucket)) return {};
-    const auto window = period(provider, bucket);
-    const auto duration = window["seconds"].toLongLong(), step = window["step"].toLongLong();
-    QVariantList result;
-    if (duration <= 0 || step <= 0) return result;
-    for (qint64 elapsed = step; elapsed < duration; elapsed += step) {
-        const auto label = QString("%1 %2").arg(window["unit"].toString()).arg(elapsed / step);
-        result.append(QVariantMap{{"fraction", double(elapsed) / duration},
-            {"label", label + (window["unit"] == "Week" ? QString(" · day %1").arg(elapsed / 86400) : QString())}});
-    }
-    return result;
+    return {{"seconds", duration}, {"label", window}};
 }
 
 QVariantMap Usage::pacing(const QString &provider, const QVariantMap &bucket, const QDateTime &now) {
