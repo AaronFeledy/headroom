@@ -109,7 +109,8 @@ configuration and the API, ChatGPT is named `Codex`, OpenCode Go is named
 
 Click the tray icon to see your meters. Drag your main provider to the top to use
 it for the tray meter, or set **Tray icon** to **Nearest limit** in Settings
-to follow whichever provider is nearest its limit. Enable **Start Headroom when
+to follow whichever provider is nearest its limit. Click any
+percentage to switch between "5% used" and "95% left". Enable **Start Headroom when
 I sign in** in Settings if you'd like it available at login. Usage pace is an estimate; the
 [desktop guide](clients/desktop/README.md) explains the indicators and alerts.
 

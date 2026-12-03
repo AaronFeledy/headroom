@@ -297,6 +297,7 @@ bool SettingsService::loadHeadroom()
     m_value.unusedReminders = readBool(m_document, "unusedReminders", false);
     const QString trayProvider = readString(m_document, "trayProvider");
     if (validTrayProvider(trayProvider)) m_value.trayProvider = trayProvider;
+    m_value.showRemaining = readBool(m_document, "showRemaining", false);
     m_value.primary = normalizeProvider(readString(m_document, "primary", "Claude"));
     m_value.order = normalizeOrder(readOrder(m_document.value("order")), m_value.primary);
     m_value.primary = m_value.order.first();
@@ -410,6 +411,7 @@ QJsonObject SettingsService::serialized(const DesktopSettings &settings) const
     result["notifications"] = settings.notifications;
     result["unusedReminders"] = settings.unusedReminders;
     result["trayProvider"] = settings.trayProvider;
+    result["showRemaining"] = settings.showRemaining;
     result["primary"] = settings.primary;
     result["order"] = QJsonArray::fromStringList(settings.order);
     if (settings.hiddenProviders.isEmpty()) result.remove("hiddenProviders");
@@ -489,6 +491,13 @@ QString SettingsService::saveHiddenProviders(const QStringList &hidden)
 {
     DesktopSettings updated = m_value;
     updated.hiddenProviders = normalizeHiddenProviders(hidden);
+    return save(updated);
+}
+
+QString SettingsService::saveShowRemaining(bool enabled)
+{
+    DesktopSettings updated = m_value;
+    updated.showRemaining = enabled;
     return save(updated);
 }
 

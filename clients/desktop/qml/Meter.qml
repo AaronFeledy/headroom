@@ -24,11 +24,19 @@ ColumnLayout {
         return backend.pacing(providerName, bucket)
     }
     property bool statusOnly: !backend.isPercent(bucket)
+    readonly property bool remaining: backend.settings.showRemaining
+    // Where a used or elapsed percentage sits on the bar.
+    function barPercent(value) { return meter.remaining ? 100 - value : value }
+    // One choice for every meter and the tray.
+    function switchDisplay() { backend.setShowRemaining(!meter.remaining) }
+    // The card's drag area owns the mouse, so it asks whether a click hit the percentage.
+    function valueContains(source, x, y) { return usageValue.visible && usageValue.contains(usageValue.mapFromItem(source, x, y)) }
+    function detailOf(source) { return (meter.remaining ? source.remainingDetail : source.detail) || "" }
     readonly property string providerDetails: bucket.detail_text || ""
     readonly property string usageDetails: (meter.stale
         ? "Shown from the last successful reading. Pacing is the last known estimate and stays frozen until a fresh reading arrives."
-            + (pace.detail ? "\n\nLast known pacing:\n" + pace.detail : "")
-        : concern.detail) + (providerDetails ? "\n\n" + providerDetails : "")
+            + (detailOf(pace) ? "\n\nLast known pacing:\n" + detailOf(pace) : "")
+        : detailOf(concern)) + (providerDetails ? "\n\n" + providerDetails : "")
     readonly property string billingDetails: {
         meter.clock
         const reset = backend.resetTimeLabel(bucket.resets_at || "")
@@ -73,8 +81,24 @@ ColumnLayout {
             visible: !meter.statusOnly
             Layout.alignment: meterHeader.inlineValue ? Qt.AlignRight : Qt.AlignLeft
             spacing: 5
-            Text { objectName: "meterPercent_" + meter.providerName + "_" + meter.bucket.id; text: Math.round(meter.bucket.utilization) + "%"; color: meter.stale ? Theme.muted : meter.warning ? meter.usageColor : Theme.foreground; font.pixelSize: meter.compact ? 20 : 24; font.weight: Font.Medium; font.letterSpacing: -0.7 }
-            Text { text: "used"; color: Theme.muted; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 4 }
+            objectName: "meterValue_" + meter.providerName + "_" + meter.bucket.id
+            readonly property string switchText: meter.remaining ? "Show percent used" : "Show percent left"
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: percentLabel.text + " " + unitLabel.text + ", " + backend.displayName(meter.providerName) + " " + meter.bucket.label
+            Accessible.description: switchText
+            Accessible.onPressAction: meter.switchDisplay()
+            Keys.onPressed: function(event) {
+                if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].indexOf(event.key) < 0) return
+                event.accepted = true
+                if (!event.isAutoRepeat) meter.switchDisplay()
+            }
+            HoverHandler { id: valueHover; cursorShape: Qt.PointingHandCursor }
+            ToolTip.visible: valueHover.hovered || activeFocus
+            ToolTip.text: switchText
+            ToolTip.delay: 500
+            Text { id: percentLabel; objectName: "meterPercent_" + meter.providerName + "_" + meter.bucket.id; text: Math.max(0, meter.barPercent(Math.round(meter.bucket.utilization))) + "%"; color: meter.stale ? Theme.muted : meter.warning ? meter.usageColor : Theme.foreground; font.pixelSize: meter.compact ? 20 : 24; font.weight: Font.Medium; font.letterSpacing: -0.7 }
+            Text { id: unitLabel; objectName: "meterUnit_" + meter.providerName + "_" + meter.bucket.id; text: meter.remaining ? "left" : "used"; font.underline: valueHover.hovered || usageValue.activeFocus; color: Theme.muted; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 4 }
         }
     }
     Item {
@@ -93,7 +117,7 @@ ColumnLayout {
             width: parent.width; height: 6; radius: 3; color: Theme.selection
             Rectangle {
                 objectName: "meterFill_" + meter.providerName + "_" + meter.bucket.id
-                width: Math.max(0, parent.width * meter.bucket.utilization / 100)
+                width: Math.max(0, parent.width * meter.barPercent(meter.bucket.utilization) / 100)
                 height: parent.height; radius: 3
                 color: meter.stale ? Theme.comment : meter.usageColor
                 Behavior on width { objectName: "meterFillBehavior_" + meter.providerName + "_" + meter.bucket.id; enabled: !captureMode && !Theme.reducedMotion; NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
@@ -105,7 +129,7 @@ ColumnLayout {
                     required property var modelData
                     required property int index
                     objectName: "meterNotch_" + meter.providerName + "_" + meter.bucket.id + "_" + index
-                    x: modelData.fraction * track.width - width / 2
+                    x: meter.barPercent(modelData.fraction * 100) / 100 * track.width - width / 2
                     width: 12; height: 12; y: -3
                     Rectangle { anchors.centerIn: parent; width: 1; height: 6; color: Theme.foreground; opacity: notchHover.hovered ? 0.9 : 0.30 }
                     HoverHandler {
@@ -121,7 +145,7 @@ ColumnLayout {
         Rectangle {
             objectName: "paceMarker_" + meter.providerName + "_" + meter.bucket.id
             visible: meter.pace.available
-            x: Math.max(0, Math.min(parent.width - width, parent.width * (meter.pace.expected || 0) / 100 - width / 2))
+            x: Math.max(0, Math.min(parent.width - width, parent.width * meter.barPercent(meter.pace.expected || 0) / 100 - width / 2))
             width: 4; height: 12; radius: 1
             color: meter.stale ? Theme.comment : Theme.foreground; border.width: 1; border.color: Theme.background
         }
@@ -156,7 +180,7 @@ ColumnLayout {
             font.pixelSize: 11
             HoverHandler { id: paceHover }
             ToolTip.visible: paceHover.hovered
-            ToolTip.text: meter.stale ? meter.usageDetails : meter.concern.detail
+            ToolTip.text: meter.stale ? meter.usageDetails : meter.detailOf(meter.concern)
         }
         RowLayout {
             id: resetDetails

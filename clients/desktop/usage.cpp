@@ -482,7 +482,7 @@ QVariantList Usage::notches(const QString &provider, const QVariantMap &bucket) 
 
 QVariantMap Usage::pacing(const QString &provider, const QVariantMap &bucket, const QDateTime &now) {
     auto unavailable = [](const QString &reason) {
-        return QVariantMap{{"available", false}, {"label", "Pace unavailable"}, {"detail", reason}};
+        return QVariantMap{{"available", false}, {"label", "Pace unavailable"}, {"detail", reason}, {"remainingDetail", reason}};
     };
     if (!isPercent(bucket)) return unavailable("This row does not report a measured usage percentage.");
     const auto reset = QDateTime::fromString(bucket["resets_at"].toString(), Qt::ISODateWithMs).toUTC();
@@ -512,17 +512,22 @@ QVariantMap Usage::pacing(const QString &provider, const QVariantMap &bucket, co
     const QString explanation = onPace ? "Your usage is within one minute of steady spending."
         : difference > 0 ? QString("You've used the allowance scheduled for %1 from now.").arg(offset)
                         : QString("You have %1 of steady-spending allowance in reserve.").arg(offset);
-    const QString detail = QString("%1% used · %2% expected by now · %3 pp %4 pace.\n%5\nThe marker estimates steady spending across a %6.\nThis compares usage with elapsed time; it does not predict when you'll run out.")
-        .arg(used, 0, 'f', 1).arg(expected, 0, 'f', 1).arg(std::abs(difference), 0, 'f', 1)
-        .arg(onPace ? "from" : difference >= 0 ? "over" : "under").arg(explanation, window);
+    const auto describe = [&](const QString &summary, double actual, double planned) {
+        return QString(summary + " · %3 pp %4 pace.\n%5\nThe marker estimates steady spending across a %6.\nThis compares usage with elapsed time; it does not predict when you'll run out.")
+            .arg(actual, 0, 'f', 1).arg(planned, 0, 'f', 1).arg(std::abs(difference), 0, 'f', 1)
+            .arg(onPace ? "from" : difference >= 0 ? "over" : "under").arg(explanation, window);
+    };
+    const QString detail = describe("%1% used · %2% expected by now", used, expected);
+    const QString remainingDetail = describe("%1% left · %2% expected left by now", qMax(0.0, 100 - used), 100 - expected);
     return {{"available", true}, {"expected", expected}, {"difference", difference},
-        {"onPace", onPace}, {"over", !onPace && difference > 0}, {"label", label}, {"detail", detail}};
+        {"onPace", onPace}, {"over", !onPace && difference > 0}, {"label", label}, {"detail", detail}, {"remainingDetail", remainingDetail}};
 }
 
 QVariantMap Usage::concern(const QString &provider, const QVariantMap &bucket, const QDateTime &now) {
     if (!isPercent(bucket)) return {{"severity", 0}, {"color", warningColor(WarningLevel::Normal)},
         {"level", warningName(WarningLevel::Normal)}, {"pressure", 0}, {"available", false},
-        {"detail", "This row does not report a measured usage percentage."}};
+        {"detail", "This row does not report a measured usage percentage."},
+        {"remainingDetail", "This row does not report a measured usage percentage."}};
     const auto pace = pacing(provider, bucket, now);
     const double used = qBound(0.0, bucket["utilization"].toDouble(), 100.0);
     const double remaining = 100.0 - used;
@@ -545,5 +550,6 @@ QVariantMap Usage::concern(const QString &provider, const QVariantMap &bucket, c
     }
     const auto level = warningLevel(used, available, pressure);
     return {{"severity", int(level)}, {"color", warningColor(level)}, {"level", warningName(level)}, {"pressure", pressure}, {"available", available},
-        {"remaining", remaining}, {"detail", pace["detail"].toString() + "\n\n" + explanation}};
+        {"remaining", remaining}, {"detail", pace["detail"].toString() + "\n\n" + explanation},
+        {"remainingDetail", pace["remainingDetail"].toString() + "\n\n" + explanation}};
 }

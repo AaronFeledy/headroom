@@ -139,7 +139,7 @@ QVariantMap Controller::settings() const {
         : QStringLiteral("Not encrypted. Headroom switches to HTTPS automatically when the server supports it.");
     return {{"mode", m_mode}, {"url", m_url}, {"sshUrl", m_sshUrl}, {"hasToken", !m_token.isEmpty()}, {"interval", m_interval},
         {"notifications", m_notifications}, {"unusedReminders", m_settingsService.value().unusedReminders},
-        {"trayProvider", m_settingsService.value().trayProvider}, {"primary", primary()}, {"connectionStatus", connectionStatus},
+        {"trayProvider", m_settingsService.value().trayProvider}, {"showRemaining", showRemaining()}, {"primary", primary()}, {"connectionStatus", connectionStatus},
         {"shareBrowserSignIns", m_settingsService.value().shareBrowserSignIns}, {"browserSharingStatus", m_credentials.sharingStatus()}};
 }
 QString Controller::connectionStatusName(ConnectionStatus status) {
@@ -759,6 +759,7 @@ QSet<QString> Controller::updateMeterStates() {
                 retained["available"] = false;
                 retained["detail"] = "The reset time has passed. Waiting for the backend's replacement window.\nState: "
                     + Usage::warningName(prior->level) + ". The previous warning state is retained until fresh window data arrives.";
+                retained["remainingDetail"] = retained["detail"];
                 m_concerns.insert(key, retained);
                 continue;
             }
@@ -767,8 +768,9 @@ QSet<QString> Controller::updateMeterStates() {
             assessment["severity"] = int(transition.to);
             assessment["level"] = Usage::warningName(transition.to);
             assessment["color"] = Usage::warningColor(transition.to);
-            assessment["detail"] = assessment["detail"].toString() + "\nState: " + Usage::warningName(transition.to)
-                + ". Lower recovery thresholds prevent repeated alerts near a boundary.";
+            for (const auto &detail : {QStringLiteral("detail"), QStringLiteral("remainingDetail")})
+                assessment[detail] = assessment[detail].toString() + "\nState: " + Usage::warningName(transition.to)
+                    + ". Lower recovery thresholds prevent repeated alerts near a boundary.";
             m_concerns.insert(key, assessment);
             if (transition.changed)
                 log("Warning", "Meter transitioned from " + Usage::warningName(transition.from) + " to " + Usage::warningName(transition.to) + ".");
@@ -836,6 +838,15 @@ QString Controller::countdown(const QString &timestamp) const { return Usage::co
 QString Controller::resetTimeLabel(const QString &timestamp) const { return Usage::resetTimeLabel(timestamp); }
 void Controller::setPrimary(const QString &name) {
     moveProvider(name, primary(), false);
+}
+void Controller::setShowRemaining(bool enabled) {
+    if (enabled == showRemaining()) return;
+    const QString error = m_settingsService.saveShowRemaining(enabled);
+    if (!error.isEmpty()) {
+        m_notificationCenter.post("providerCard_" + primary(), "Usage display could not be saved", error, 2);
+        return;
+    }
+    emit settingsChanged();
 }
 QString Controller::saveStartupPreference(bool enabled) {
     const QString error = m_settingsService.saveStartupPreference(enabled);
