@@ -68,6 +68,9 @@ type LoadOptions struct {
 	// Dir is the server's working directory for resolving relative credential
 	// paths during validation. Empty means this process's working directory.
 	Dir string
+	// ExactPath is the absolute path already resolved at startup. It skips
+	// migration and takes precedence over config flags and environment.
+	ExactPath string
 }
 
 func Defaults() Config {

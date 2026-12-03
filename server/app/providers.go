@@ -9,6 +9,7 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/config"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/poller"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/presence"
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/providercatalog"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/antigravity"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/claude"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/providers/codex"
@@ -20,8 +21,8 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
 
-// builtPoller is the poller with the enabled providers the API calls directly.
-// A disabled provider's client is nil.
+// builtPoller includes the fixed clients the API calls directly. Grok alone
+// is only constructed on demand.
 type builtPoller struct {
 	poller *poller.Poller
 	codex  *codex.Client
@@ -34,8 +35,8 @@ type builtPoller struct {
 
 // apiOptions fills the handler fields that come from the providers.
 func (b builtPoller) apiOptions(options api.Options) api.Options {
-	options.Cache, options.Poller, options.ProviderNames = b.poller, b.poller, b.names
-	options.Cursor, options.Grok, options.Muse, options.Codex, options.Claude = b.cursor, b.grok, b.muse, b.codex, b.claude
+	options.Cache, options.Poller, options.Enablement = b.poller, b.poller, b.poller
+	options.Cursor, options.Muse, options.Codex, options.Claude = b.cursor, b.muse, b.codex, b.claude
 	return options
 }
 
@@ -52,36 +53,14 @@ func buildPollerWithDiagnostics(cfg config.Config, discovery *cursor.Discovery, 
 	providerPoller := poller.New(poller.Options{Logger: logger, Presence: providerPresence})
 	built := builtPoller{poller: providerPoller, names: []string{}}
 	for name, providerCfg := range cfg.Providers {
-		if providerCfg.Enabled {
-			provider, err := buildProvider(name, providerCfg, cfg.ResetStateDir, logger)
-			if err != nil {
+		id := strings.ToLower(name)
+		_, known := providercatalog.Lookup(id)
+		if providerCfg.Enabled || (known && id != "grok") {
+			if err := built.registerProvider(name, providerCfg, cfg.ResetStateDir, discovery, logger); err != nil {
 				return builtPoller{}, err
 			}
-			if c, ok := provider.(*cursor.Client); ok {
-				if discovery != nil {
-					c = cursor.NewClient(cursor.Options{AuthPath: providerCfg.CredentialsPath, Discovery: discovery})
-					provider = c
-				}
-				built.cursor = c
-			}
-			if c, ok := provider.(*codex.Client); ok {
-				built.codex = c
-			}
-			if c, ok := provider.(*claude.Client); ok {
-				built.claude = c
-			}
-			if g, ok := provider.(*grok.Provider); ok {
-				built.grok = g
-			}
-			if m, ok := provider.(*muse.Provider); ok {
-				built.muse = m
-			}
-			if err := providerPoller.Register(provider, true); err != nil {
-				return builtPoller{}, err
-			}
-			built.names = append(built.names, provider.Name())
 		}
-		if strings.ToLower(name) != "claude" {
+		if id != "claude" {
 			continue
 		}
 		for _, account := range providerCfg.Accounts {
@@ -103,6 +82,36 @@ func buildPollerWithDiagnostics(cfg config.Config, discovery *cursor.Discovery, 
 		}
 	}
 	return built, nil
+}
+
+func (b *builtPoller) registerProvider(name string, cfg config.ProviderConfig, resetStateDir string, discovery *cursor.Discovery, logger *slog.Logger) error {
+	provider, err := buildProvider(name, cfg, resetStateDir, logger)
+	if err != nil {
+		return err
+	}
+	switch client := provider.(type) {
+	case *cursor.Client:
+		if discovery != nil {
+			client = cursor.NewClient(cursor.Options{AuthPath: cfg.CredentialsPath, Discovery: discovery})
+			provider = client
+		}
+		b.cursor = client
+	case *codex.Client:
+		b.codex = client
+	case *claude.Client:
+		b.claude = client
+	case *grok.Provider:
+		b.grok = client
+	case *muse.Provider:
+		b.muse = client
+	}
+	if err := b.poller.Register(provider, cfg.Enabled); err != nil {
+		return err
+	}
+	if cfg.Enabled {
+		b.names = append(b.names, provider.Name())
+	}
+	return nil
 }
 
 func managedAccountSignIn(env []string, id string) string {

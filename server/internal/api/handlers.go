@@ -29,20 +29,23 @@ var accountFingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var resetKindPattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 
 type handler struct {
-	authToken      string
-	tlsFingerprint string
-	cache          Cache
-	cursor         CursorCredentials
-	grok           GrokCredentials
-	muse           MuseCredentials
-	codex          ProviderResetter
-	claude         ProviderResetter
-	poller         ProviderPoller
-	version        string
-	providerNames  []string
-	credentialMu   sync.Mutex
-	reset          *ResetCore
-	automation     *resetauto.Automation
+	authToken       string
+	tlsFingerprint  string
+	cache           Cache
+	cursor          CursorCredentials
+	grok            GrokCredentials
+	muse            MuseCredentials
+	codex           ProviderResetter
+	claude          ProviderResetter
+	poller          ProviderPoller
+	version         string
+	providerNames   []string
+	credentialMu    sync.Mutex
+	reset           *ResetCore
+	automation      *resetauto.Automation
+	enablement      ProviderEnablement
+	providerControl ProviderControl
+	admission       *ProviderAdmission
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +69,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if path == "/api/v1/health" {
 		h.route(w, r, http.MethodGet, h.health)
 		return
+	}
+	if h.providerControl != nil {
+		if path == providerDirectoryPath {
+			h.route(w, r, http.MethodGet, h.providerDirectory)
+			return
+		}
+		if strings.HasPrefix(path, providerDirectoryPath+"/") && strings.HasSuffix(path, "/enabled") {
+			h.route(w, r, http.MethodPut, h.providerEnabled)
+			return
+		}
 	}
 	if path == "/api/v1/providers/cursor/credentials" {
 		h.route(w, r, http.MethodPut, h.cursorCredentials)
@@ -258,9 +271,13 @@ func (h *handler) providerUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) health(w http.ResponseWriter, _ *http.Request) {
-	providers := make([]providerHealth, 0, len(h.providerNames))
+	names := h.providerNames
+	if h.enablement != nil {
+		names = h.enablement.EnabledNames()
+	}
+	providers := make([]providerHealth, 0, len(names))
 	status := "ok"
-	for _, name := range h.providerNames {
+	for _, name := range names {
 		entry, ok := h.cache.Get(name)
 		accountPresence := usage.PresencePresent
 		if ok && entry.Data.AccountPresence == usage.PresenceAbsent {
@@ -420,6 +437,9 @@ func entriesData(entries []poller.Entry) []usage.UsageData {
 }
 
 func (h *handler) hasProvider(name string) bool {
+	if h.enablement != nil {
+		return h.enablement.Enabled(name)
+	}
 	for _, providerName := range h.providerNames {
 		if strings.EqualFold(providerName, name) {
 			return true

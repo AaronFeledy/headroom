@@ -9,9 +9,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os/user"
+	"slices"
 	"time"
 
+	"github.com/AaronFeledy/claude-usage-widget/server/accountconfig"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/api"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/config"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/poller"
@@ -72,11 +75,12 @@ func runContext(ctx context.Context, args []string, env []string, logger *slog.L
 	if cfg.CheckConfig && cfg.DesktopSession {
 		return fmt.Errorf("check-config and desktop-session cannot be combined: %w", config.ErrInvalidConfig)
 	}
+	target := accountconfig.Target{Path: cfg.ConfigPath, Args: slices.Clone(args), Env: slices.Clone(env), ExactPath: true}
 	if cfg.DesktopSession {
 		if cfg.SSHAccess {
 			return fmt.Errorf("desktop-session and ssh-access cannot be combined: %w", config.ErrInvalidConfig)
 		}
-		return runDesktopSession(ctx, cfg, logger, desktopOptions, env)
+		return runDesktopSession(ctx, cfg, logger, desktopOptions, target)
 	}
 	if cfg.SSHAccess {
 		if err := sshaccess.ValidatePlatform(); err != nil {
@@ -107,15 +111,6 @@ func runContext(ctx context.Context, args []string, env []string, logger *slog.L
 		return err
 	}
 	providerPoller := built.poller
-	resetCore := api.NewResetCore(api.ResetCoreOptions{Codex: built.codex, Claude: built.claude, Poller: providerPoller, ProviderNames: built.names})
-	automation := buildResetAutomation(ctx, cfg, logger, resetCore, providerPoller)
-	handler := api.NewHandler(built.apiOptions(api.Options{
-		Logger:     logger,
-		AuthToken:  cfg.AuthToken,
-		Version:    desktopOptions.version,
-		Reset:      resetCore,
-		Automation: automation,
-	}))
 	listener, err := desktopOptions.listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
@@ -124,19 +119,21 @@ func runContext(ctx context.Context, args []string, env []string, logger *slog.L
 	if err != nil {
 		return errors.Join(err, listener.Close())
 	}
-	handler = api.NewHandler(built.apiOptions(api.Options{Logger: logger, AuthToken: cfg.AuthToken, Version: desktopOptions.version, TLSCertificateSHA256: fingerprint, Reset: resetCore, Automation: automation}))
+	handler := runtimeHandler(ctx, cfg, built, target, api.Options{
+		Logger: logger, AuthToken: cfg.AuthToken, Version: desktopOptions.version, TLSCertificateSHA256: fingerprint,
+	})
 	defer listener.Close()
 	if err := acknowledgeReady(ctx, desktopOptions.ready, Ready{ConfigPath: cfg.ConfigPath}); err != nil {
 		return err
 	}
 	servers := []server.RunOptions{{Listener: listener, Handler: handler, Logger: logger, TLSCertificateSHA256: fingerprint}}
 	if sshListener != nil {
-		servers = append(servers, server.RunOptions{Listener: sshListener, Handler: sshaccess.InjectAuthorization(cfg.AuthToken, handler), Logger: logger})
+		servers = append(servers, server.RunOptions{Listener: sshListener, Handler: sshProviderHandler(cfg.AuthToken, handler), Logger: logger})
 	}
 	return runServerAndPoller(ctx, appRuntime{servers: servers, poller: providerPoller, interval: cfg.PollInterval})
 }
 
-func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logger, options desktopSessionOptions, env []string) error {
+func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logger, options desktopSessionOptions, target accountconfig.Target) error {
 	ctx, stopParentWatch := desktopParentContext(ctx)
 	defer stopParentWatch()
 	prepared, err := prepareDesktopSession(ctx, cfg.ListenAddr, options)
@@ -145,20 +142,12 @@ func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logg
 	}
 	defer prepared.listener.Close()
 	cfg.AuthToken = prepared.request.Token
-	built, err := buildPoller(cfg, logger, env)
+	built, err := buildPoller(cfg, logger, target.Env)
 	if err != nil {
 		return err
 	}
 	providerPoller := built.poller
-	resetCore := api.NewResetCore(api.ResetCoreOptions{Codex: built.codex, Claude: built.claude, Poller: providerPoller, ProviderNames: built.names})
-	automation := buildResetAutomation(ctx, cfg, logger, resetCore, providerPoller)
-	handler := api.NewHandler(built.apiOptions(api.Options{
-		Logger:     logger,
-		AuthToken:  cfg.AuthToken,
-		Version:    options.version,
-		Reset:      resetCore,
-		Automation: automation,
-	}))
+	handler := runtimeHandler(ctx, cfg, built, target, api.Options{Logger: logger, AuthToken: cfg.AuthToken, Version: options.version})
 	if err := prepared.publishIdentity(cfg.ConfigPath); err != nil {
 		return err
 	}
@@ -170,6 +159,19 @@ func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logg
 		poller:   providerPoller,
 		interval: cfg.PollInterval,
 	})
+}
+
+func runtimeHandler(ctx context.Context, cfg config.Config, built builtPoller, target accountconfig.Target, options api.Options) http.Handler {
+	options.Reset = api.NewResetCore(api.ResetCoreOptions{Codex: built.codex, Claude: built.claude, Poller: built.poller, Enabled: built.poller.Enabled})
+	logger, _ := options.Logger.(*slog.Logger)
+	options.Automation = buildResetAutomation(ctx, cfg, logger, options.Reset, built.poller)
+	control := newProviderControl(cfg, built, target, options)
+	options.Admission, options.ProviderControl, options.Grok = control.admission, control, &control.grok
+	return api.NewHandler(built.apiOptions(options))
+}
+
+func sshProviderHandler(token string, handler http.Handler) http.Handler {
+	return api.TrustedProviderTransport(sshaccess.InjectAuthorization(token, handler))
 }
 
 // buildResetAutomation creates the one process-wide component and installs its

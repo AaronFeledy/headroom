@@ -3,10 +3,159 @@ package poller
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
+
+type providerState struct {
+	name         string
+	providerType string
+	account      *usage.Account
+	provider     usage.Provider
+	owner        *Poller
+
+	// The owner lock guards enabled and generation.
+	enabled    bool
+	generation uint64
+
+	fetchMu          sync.Mutex
+	mu               sync.RWMutex
+	entry            Entry
+	hasEntry         bool
+	lastGood         usage.UsageData
+	hasLastGood      bool
+	interval         time.Duration
+	policy           usage.PollPolicy
+	spacing          time.Duration
+	idle             time.Duration
+	cleanStreak      int
+	lastReading      reading
+	hasReading       bool
+	nextDue          time.Time
+	rateUntil        time.Time
+	responseAt       time.Time
+	transientRetries int
+	rateDelay        time.Duration
+}
+
+type enabledSnapshot struct {
+	*providerState
+	generation uint64
+}
+
+type reservation uint8
+
+const (
+	reservationStale reservation = iota
+	reservationBusy
+	reservationGranted
+)
+
+func (s enabledSnapshot) currentLocked() bool {
+	return s.enabled && s.generation == s.providerState.generation
+}
+
+// A blocking fetch-lock acquisition must precede the poller lock. Callers
+// already holding the poller lock may only try the fetch lock.
+func (s enabledSnapshot) reserve() bool {
+	s.fetchMu.Lock()
+	s.owner.mu.Lock()
+	result := s.validateReservationLocked()
+	s.owner.mu.Unlock()
+	return result == reservationGranted
+}
+
+func (s enabledSnapshot) tryReserveLocked() reservation {
+	if !s.fetchMu.TryLock() {
+		if s.currentLocked() {
+			return reservationBusy
+		}
+		return reservationStale
+	}
+	return s.validateReservationLocked()
+}
+
+func (s enabledSnapshot) validateReservationLocked() reservation {
+	if s.currentLocked() {
+		return reservationGranted
+	}
+	// Refresh may have seen fetchMu busy before this blocking caller could
+	// validate its generation. There is no admitted holder to finish that round.
+	delete(s.owner.round, s.providerState)
+	s.fetchMu.Unlock()
+	return reservationStale
+}
+
+func (s enabledSnapshot) poll(ctx context.Context) (Entry, bool) {
+	if s.owner.beforeReserve != nil {
+		s.owner.beforeReserve()
+	}
+	if !s.reserve() {
+		return Entry{}, false
+	}
+	return s.complete(ctx), true
+}
+
+func (s enabledSnapshot) complete(ctx context.Context) Entry {
+	entry, fetched := s.pollAndRelease(ctx, s.owner.clock.Now)
+	if fetched {
+		s.owner.notifyAfterPoll(s, entry)
+	}
+	return entry
+}
+
+func (p *Poller) PollAll(ctx context.Context) []Entry {
+	states := p.enabledStates()
+	entries := make([]Entry, len(states))
+	admitted := make([]bool, len(states))
+	var wg sync.WaitGroup
+	var busy []int
+	for i, state := range states {
+		if p.beforeReserve != nil {
+			p.beforeReserve()
+		}
+		p.mu.Lock()
+		result := state.tryReserveLocked()
+		p.mu.Unlock()
+		switch result {
+		case reservationBusy:
+			busy = append(busy, i)
+			continue
+		case reservationStale:
+			continue
+		case reservationGranted:
+			admitted[i] = true
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			entries[i] = state.complete(ctx)
+		}()
+	}
+	for _, i := range busy {
+		entries[i], admitted[i] = states[i].poll(ctx)
+	}
+	wg.Wait()
+	out := entries[:0]
+	for i, entry := range entries {
+		if admitted[i] {
+			out = append(out, entry)
+		}
+	}
+	sortEntries(out)
+	return out
+}
+
+func (p *Poller) PollProvider(ctx context.Context, name string) (Entry, bool, error) {
+	state, ok := p.enabledState(name)
+	if !ok {
+		return Entry{}, false, nil
+	}
+	entry, admitted := state.poll(ctx)
+	return entry, admitted, nil
+}
 
 // pollAndRelease releases the fetch lock before an observer can start another
 // poll for the same provider. The deferred release still covers a panic.
@@ -16,8 +165,6 @@ func (s *providerState) pollAndRelease(ctx context.Context, now func() time.Time
 	defer s.release()
 	entry, fetched := s.pollLocked(ctx, now)
 	if fetched {
-		// The durable write happens here, with both the fetch lock and the
-		// provider lock released.
 		s.owner.rememberPresence(entry.Data)
 	}
 	return entry, fetched
@@ -46,7 +193,6 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 	data, err := fetchProvider(ctx, s.name, s.provider)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	completed := now().UTC()
 	failure := data.FetchFailure
 	if failure == nil {
@@ -92,8 +238,9 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 	}
 	s.schedule(ctx, entry, failure, responded)
 	entry.Data.FetchStatus.Diagnostics = s.diagnostics(entry, failure)
-	s.logAttempt(ctx, entry, failure)
 	s.entry = copyEntry(entry)
 	s.hasEntry = true
+	s.mu.Unlock()
+	s.logAttempt(ctx, entry, failure)
 	return copyEntry(entry), true
 }

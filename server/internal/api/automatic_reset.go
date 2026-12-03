@@ -148,6 +148,18 @@ func (h *handler) armAutomaticReset(w http.ResponseWriter, r *http.Request, prov
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	if h.admission != nil {
+		release, err := h.admission.Acquire(r.Context(), false)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "automatic reset state unavailable")
+			return
+		}
+		defer release()
+		if !h.hasProvider(provider) {
+			writeError(w, http.StatusNotFound, "provider not found")
+			return
+		}
+	}
 	entry, _ := h.cache.Get(provider)
 	state, err := h.automation.Arm(r.Context(), provider, resetauto.ArmRequest{
 		AccountFingerprint: request.AccountFingerprint,

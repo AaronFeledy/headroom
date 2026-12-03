@@ -10,6 +10,51 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
 
+func Test_Enable_runtime_registration_uses_running_interval(t *testing.T) {
+	clock := &advanceClock{now: time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC)}
+	started := make(chan struct{})
+	tick := make(chan time.Time)
+	observed := make(chan Entry, 3)
+	p := New(Options{Clock: clock, AfterPoll: func(_ string, entry Entry) { observed <- entry }, NewTicker: func(time.Duration) Ticker {
+		close(started)
+		return enableTicker{tick}
+	}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.Run(ctx, time.Minute) }()
+	enableAwait(t, started)
+	provider := &sequenceProvider{name: "Codex", responses: []providerResult{{}}}
+	if err := p.Register(provider, true); err != nil {
+		t.Fatal(err)
+	}
+	tick <- clock.Now()
+	first := enableAwait(t, observed)
+	p.workers.Wait()
+	clock.next(2 * time.Second)
+	p.dispatchDue(p.enabledStates())
+	p.workers.Wait()
+	if got := provider.calls.Load(); got != 1 {
+		t.Fatalf("late registration fetched %d times in two seconds, want 1", got)
+	}
+	clock.next(58 * time.Second)
+	p.dispatchDue(p.enabledStates())
+	second := enableAwait(t, observed)
+	p.workers.Wait()
+	if elapsed := second.FetchedAt.Sub(first.FetchedAt); elapsed != time.Minute || provider.calls.Load() != 2 {
+		t.Fatalf("second fetch after %s, calls = %d", elapsed, provider.calls.Load())
+	}
+	cancel()
+	if err := enableAwait(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+type enableTicker struct{ tick <-chan time.Time }
+
+func (t enableTicker) C() <-chan time.Time { return t.tick }
+func (enableTicker) Stop()                 {}
+
 func Test_Poller_Run_rejects_nonpositive_interval_polls_immediately_and_stops_on_context(t *testing.T) {
 	// Given
 	manual := newManualTicker()

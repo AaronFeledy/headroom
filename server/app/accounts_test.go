@@ -15,6 +15,9 @@ import (
 func Test_buildPoller_registers_all_default_providers(t *testing.T) {
 	// Given
 	cfg := config.Defaults()
+	grokCfg := cfg.Providers["grok"]
+	grokCfg.CredentialsPath = filepath.Join(t.TempDir(), "grok.json")
+	cfg.Providers["grok"] = grokCfg
 
 	// When
 	built, err := buildPoller(cfg, discardLogger(), nil)
@@ -153,7 +156,7 @@ func Test_buildPoller_extra_account_when_default_disabled(t *testing.T) {
 	if !reflect.DeepEqual(names, []string{"Claude (Work)"}) {
 		t.Fatalf("names = %v", names)
 	}
-	if claudeClient != nil {
-		t.Fatalf("default claude client should be nil, got %v", claudeClient.Name())
+	if claudeClient == nil || built.poller.Enabled("Claude") {
+		t.Fatal("default Claude should be constructed but disabled")
 	}
 }
