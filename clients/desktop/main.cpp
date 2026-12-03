@@ -388,7 +388,8 @@ int main(int argc, char **argv) {
     auto updateTray = [&] {
         if (!hasTray) return;
         trayModel = TrayVisual::build(controller.state(), controller.visibleProviders(), controller.trayProvider(), controller.trayMeter(),
-            [&](const QString &provider, const QVariantMap &bucket) { return controller.concern(provider, bucket); });
+            [&](const QString &provider, const QVariantMap &bucket) { return controller.concern(provider, bucket); },
+            QDateTime::currentDateTimeUtc(), controller.showRemaining());
         const int unread = controller.notifications()->unreadCount();
         trayModel.unread = unread > 0;
         if (unread) trayModel.tooltip += QChar::LineFeed + QString("%1 unseen notification%2 · Open Headroom to view")

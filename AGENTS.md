@@ -640,6 +640,9 @@ and Show only, with an "update the server" hint); for either request any other
 unreadable PUT reply not covered by those rules is that row's `error`,
 followed by a directory refetch. An older desktop never calls these routes.
 
+The desktop saves `showRemaining` outside the settings patch map. Clicking a
+percentage changes only how meters and the tray display usage.
+
 Additive `usage_details` and nullable bucket `measurement` are defined in
 `server/internal/usage/details.go` and `types.go`. Preserve legacy fields, stable
 IDs, `current`/`weekly`, and `detail_text` fallbacks. Missing/null measurement

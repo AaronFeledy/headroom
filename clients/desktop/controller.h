@@ -154,6 +154,8 @@ public:
     Q_INVOKABLE void cancelProviderCliConsent();
     Q_INVOKABLE void cancelProviderCliInstall();
     Q_INVOKABLE void dismissProviderCliInstall();
+    Q_INVOKABLE void setShowRemaining(bool enabled);
+    bool showRemaining() const { return m_settingsService.value().showRemaining; }
     Q_INVOKABLE void copyText(const QString &text);
     QString primary() const;
     QString trayProvider() const;
