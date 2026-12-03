@@ -604,7 +604,11 @@ automatically when no path is set. Claude checks, in order: Claude Code's macOS 
 Windows only), then OpenCode's `auth.json`. An explicit Claude `credentials_path`
 reads only that file. For OpenCode Go, `credentials_path` may point at either the
 OpenCode SQLite database or an `auth.json`-format file; an empty path uses
-discovery. Disable unwanted providers with `enabled: false` or
+discovery. Use [`headroom providers list`](../docs/cli.md#providers) to see
+the effective config, and `headroom providers disable <id>` or
+`headroom providers enable <id>` to change it. An environment override locks
+that provider's setting against CLI edits. You can also disable unwanted
+providers with `enabled: false` or
 `USAGE_PROVIDER_<NAME>_ENABLED=false`. The API name `Codex` is intentionally
 retained while Headroom displays it as ChatGPT. Muse Code and Antigravity run
 your own CLIs instead of reading credentials; Antigravity is
@@ -846,7 +850,8 @@ providers:
     enabled: true
 ```
 
-or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`.
+or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`. To enable it from the CLI, read
+the notice below and run `headroom providers enable antigravity --accept-terms`.
 
 > **Read this before enabling Antigravity.** Section 6(a) of Google's
 > [Antigravity Terms](https://antigravity.google/terms) forbids using
@@ -895,7 +900,8 @@ providers:
     enabled: true
 ```
 
-or `USAGE_PROVIDER_MUSE_ENABLED=true`.
+or `USAGE_PROVIDER_MUSE_ENABLED=true`. To enable it from the CLI, read the
+notice below and run `headroom providers enable muse --accept-terms`.
 
 > **Read this before enabling Muse.** muse.ai's [Terms](https://muse.ai/terms)
 > (effective 2026-11-17) forbid reverse engineering and bulk scraping. Its

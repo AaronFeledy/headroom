@@ -79,6 +79,21 @@ func (s *Store) Load() (map[string]Record, error) {
 	return decodeState(data)
 }
 
+// Pending checks for an active authorization or a spend without a result.
+// Like Load it is read-only and does not acquire the store lock.
+func (s *Store) Pending(provider string) (bool, error) {
+	if !s.Available() {
+		return false, nil
+	}
+	records, err := s.Load()
+	if err != nil {
+		return false, err
+	}
+	record := records[provider]
+	now := s.now()
+	return record.Armed() && now.Before(record.WindowEndsAt) || spendInFlight(record.LastEvent, now), nil
+}
+
 // Arm stores one authorization. An identical request refreshes nothing and is
 // idempotent; a different request while armed conflicts.
 func (s *Store) Arm(ctx context.Context, provider string, request ArmRequest) (Record, error) {

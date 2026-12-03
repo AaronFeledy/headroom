@@ -19,6 +19,8 @@ headroom serve --check-config     # validate the server config and exit
 headroom accounts add claude work --label Work
 headroom accounts list --json
 headroom accounts remove claude work
+headroom providers list
+headroom providers disable cursor
 headroom update
 headroom version
 ```
@@ -84,6 +86,42 @@ is stable for scripts and agents: `config_path` plus an `accounts` array of
 `source_name`). See
 [multiple Claude accounts](../server/README.md#multiple-claude-accounts) for the
 configuration rules.
+
+## Providers
+
+Run `headroom providers` as the server's user on the server's computer (inside
+WSL for a WSL server). It edits the local config, not a remote server's API.
+
+```text
+headroom providers list [--config PATH]
+headroom providers enable <id> [--accept-terms] [--config PATH]
+headroom providers disable <id> [--config PATH]
+```
+
+`list` shows the effective config, not the running server's state. Without
+`--config`, these commands use the running managed server's config or the
+default config when none is running. As with `headroom accounts`, resolving
+the config path may first migrate a legacy config location.
+An environment override shown in the list prevents changing that provider.
+Antigravity and Muse are opt-in. Read the notice and its links before re-running
+the enable command with `--accept-terms`. Disabling `claude` leaves any extra
+Claude accounts enabled.
+
+If you downgrade the server to v3.7.x or earlier, it won't start with `enabled: true`
+for Muse Code, Antigravity, or Muse. Turn those providers off before downgrading.
+
+After saving a change, the CLI applies the same restart and rollback policy
+as `headroom accounts`. If it cannot restart the server, it prints the
+restart step. Repeating a command for an already saved setting does not
+restart the server.
+
+Before disabling Claude or ChatGPT, the CLI checks its own environment's
+automatic-reset state once, read-only. An armed authorization, a spend still
+in progress, or unreadable state blocks the edit. The CLI never arms, cancels,
+or redeems a reset. A running server can use a different state directory or
+arm a reset after the check. Every permitted disable therefore ends with a
+warning to cancel any armed reset on the running server first, even when
+the config was already off or the CLI restarted the server.
 
 ## Read-only details and older servers
 

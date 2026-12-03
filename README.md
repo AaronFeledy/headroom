@@ -92,6 +92,8 @@ startup needs attention. Settings and provider sign-ins are retained.
 Headroom never reads the Muse Code or Antigravity sign-in token. It asks each
 CLI for its usage instead. Antigravity stays off until you enable it on the
 server; read the [terms note](server/README.md#muse-code-and-antigravity) first.
+Use [`headroom providers`](docs/cli.md#providers) on the server's computer to
+list providers and turn them on or off.
 
 Muse is [muse.ai](https://muse.ai), Meta's personal agent, and a different
 product from Muse Code. muse.ai has no usage API, so Headroom reads the same

@@ -10,6 +10,7 @@ import (
 var (
 	replaceCredential       = replaceExisting
 	syncCredentialDirectory = syncDirectory
+	replaceFileWithOutcome  = replaceExistingOutcome
 )
 
 func replaceAtomically(path string, data []byte, mode os.FileMode) error {
@@ -78,4 +79,21 @@ func commitPreparedTemp(tmp *os.File, path string, data []byte, mode os.FileMode
 		return true, fmt.Errorf("sync credential directory: %w", err)
 	}
 	return true, nil
+}
+
+func commitFileOutcome(path string, data []byte, mode os.FileMode, beforeRename func() error) (written, durable bool, err error) {
+	tmp, err := createTempFile(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return false, false, err
+	}
+	name := tmp.Name()
+	defer func() {
+		if !written {
+			err = errors.Join(err, os.Remove(name))
+		}
+	}()
+	if err := errors.Join(writeTempContents(tmp, data, mode), tmp.Close()); err != nil {
+		return false, false, err
+	}
+	return replaceFileWithOutcome(name, path, beforeRename)
 }

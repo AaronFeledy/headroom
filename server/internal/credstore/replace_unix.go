@@ -5,6 +5,7 @@ package credstore
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 func replaceExisting(tmpName string, path string) error {
@@ -12,6 +13,19 @@ func replaceExisting(tmpName string, path string) error {
 		return fmt.Errorf("rename over destination: %w", err)
 	}
 	return nil
+}
+
+func replaceExistingOutcome(tmpName, path string, beforeRename func() error) (renamed, durable bool, err error) {
+	if beforeRename != nil {
+		if err := beforeRename(); err != nil {
+			return false, false, err
+		}
+	}
+	if err := replaceExisting(tmpName, path); err != nil {
+		return false, false, err
+	}
+	err = syncDirectory(filepath.Dir(path))
+	return true, err == nil, err
 }
 
 func syncDirectory(path string) (err error) {
