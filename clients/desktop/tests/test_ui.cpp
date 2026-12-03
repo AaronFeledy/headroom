@@ -1390,6 +1390,69 @@ private slots:
                     QJsonObject{{"id", "weekly"}, {"label", "Weekly"}, {"utilization", used}, {"resets_at", reset}}}}});
         return QJsonDocument(rows).toJson();
     }
+    void clickingAPercentageSwitchesUsedAndLeft() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        ControllerFixture controller(dir.filePath("settings.json"), weeklyPayload(20, 97));
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false);
+        RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &controller);
+        engine.rootContext()->setContextProperty("startupService", &startup);
+        engine.rootContext()->setContextProperty("appInfo", &appInfo);
+        engine.rootContext()->setContextProperty("updateService", &updateService);
+        engine.rootContext()->setContextProperty("remoteUpdateService", &remoteUpdate);
+        engine.rootContext()->setContextProperty("trayAvailable", true);
+        engine.rootContext()->setContextProperty("startHidden", false);
+        engine.rootContext()->setContextProperty("captureMode", true);
+        engine.load(QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty()); auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->show(); QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 2);
+        QTRY_VERIFY(findItem(window->contentItem(), "meterValue_Codex_weekly"));
+        const auto value = findItem(window->contentItem(), "meterValue_Codex_weekly");
+        const QPoint label = value->mapToScene(QPointF(value->width() / 2, value->height() / 2)).toPoint();
+        const auto shown = [&](const QString &meter) {
+            return findItem(window->contentItem(), "meterPercent_" + meter)->property("text").toString() + " "
+                + findItem(window->contentItem(), "meterUnit_" + meter)->property("text").toString();
+        };
+        QCOMPARE(shown("Codex_weekly"), QStringLiteral("97% used"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, label);
+        QCOMPARE(shown("Codex_weekly"), QStringLiteral("3% left"));
+        QCOMPARE(shown("Claude_session"), QStringLiteral("95% left"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, label);
+        QCOMPARE(shown("Codex_weekly"), QStringLiteral("97% used"));
+    }
+    void draggingAPercentageDoesNotSwitchUsedAndLeft() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        ControllerFixture controller(dir.filePath("settings.json"), weeklyPayload(20, 97));
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false);
+        RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &controller);
+        engine.rootContext()->setContextProperty("startupService", &startup);
+        engine.rootContext()->setContextProperty("appInfo", &appInfo);
+        engine.rootContext()->setContextProperty("updateService", &updateService);
+        engine.rootContext()->setContextProperty("remoteUpdateService", &remoteUpdate);
+        engine.rootContext()->setContextProperty("trayAvailable", true);
+        engine.rootContext()->setContextProperty("startHidden", false);
+        engine.rootContext()->setContextProperty("captureMode", true);
+        engine.load(QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty()); auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->show(); QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 2);
+        QTRY_VERIFY(findItem(window->contentItem(), "meterValue_Codex_weekly"));
+        const auto value = findItem(window->contentItem(), "meterValue_Codex_weekly");
+        const QPoint label = value->mapToScene(QPointF(value->width() / 2, value->height() / 2)).toPoint();
+        // Even a drag that ends back on the label is not a click.
+        const QPoint away = label - QPoint(120, 0);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, label);
+        for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, label + (away - label) * i / 10, 15);
+        for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, away + (label - away) * i / 10, 15);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, label);
+        QVERIFY(!controller.showRemaining());
+    }
     void trayFollowsTheProviderClosestToALimit() {
         QTemporaryDir dir; QVERIFY(dir.isValid());
         ControllerFixture controller(dir.filePath("settings.json"), weeklyPayload(20, 97));

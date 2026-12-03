@@ -110,9 +110,11 @@ QPixmap renderIcon(const TrayVisual::Model &model, int size, const TrayVisual::A
     if (meter) {
         p.setPen(QPen(QColor(Usage::warningColor(model.level)), 8, Qt::SolidLine, Qt::RoundCap));
         // Zero means an empty meter; don't invent visible usage for an empty allowance.
-        if (model.used > 0) p.drawArc(ring, 90 * 16, -qRound(qBound(0.0, model.used, 100.0) / 100 * 5760));
+        const double used = qBound(0.0, model.used, 100.0), filled = model.remaining ? 100 - used : used;
+        if (filled > 0) p.drawArc(ring, 90 * 16, -qRound(filled / 100 * 5760));
         if (model.expected >= 0) {
-            const double angle = (model.expected / 100 * 360 - 90) * 3.14159265358979323846 / 180;
+            const double expected = model.remaining ? 100 - model.expected : model.expected;
+            const double angle = (expected / 100 * 360 - 90) * 3.14159265358979323846 / 180;
             const QPointF unit(std::cos(angle), std::sin(angle));
             const QPointF center(32, 32);
             // Extend equally beyond both edges of the 8px ring. Flat caps let

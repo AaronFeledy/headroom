@@ -359,7 +359,9 @@ present. The desktop and CLI text dashboard hide absent rows; the desktop also
 excludes them from the tray, attention count, and filter, and keeps every row
 for IPC, credential sharing, notifications, and resets. Its `hiddenProviders`
 setting (saved like the order, outside the `saveSettings` patch map) hides a
-signed-out or expired card until that row signs in again.
+signed-out or expired card until that row signs in again. `showRemaining`
+(default off) is also saved outside the patch map, so clicking a percentage
+never reconnects; it changes only how meters and the tray display `utilization`.
 
 Additive `usage_details` and nullable bucket `measurement` are defined in
 `server/internal/usage/details.go` and `types.go`. Preserve legacy fields, stable

@@ -121,6 +121,9 @@ public:
     // Only a row whose auth state is signed_out or expired may be hidden.
     Q_INVOKABLE bool hideProvider(const QString &name);
     Q_INVOKABLE bool showProvider(const QString &name);
+    // Display only, so unlike saveSettings it never reconnects.
+    Q_INVOKABLE void setShowRemaining(bool enabled);
+    bool showRemaining() const { return m_settingsService.value().showRemaining; }
     Q_INVOKABLE void copyText(const QString &text);
     QString primary() const;
     QString trayProvider() const;

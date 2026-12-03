@@ -337,6 +337,13 @@ Orders are local to each client, and the default order is Claude, ChatGPT,
 Cursor, Grok, OpenCode Go, Muse Code, Antigravity, then Muse. The provider shown
 in the tray has a subtle glow on its card.
 
+Click any meter's percentage, such as "5% used", to switch every meter and the
+tray to the allowance left ("95% left"), and click again to switch back. Bars and
+the tray ring then show what is left, and pace markers, period notches, and
+pacing details flip with them. Warning colors, pace labels, notifications, and
+the tray's choice of provider don't change. The choice is saved immediately
+without reconnecting, and percent used is the default.
+
 By default the first visible provider supplies the tray meter. A provider without usable
 data then produces an unknown tray meter instead of silently switching providers.
 Set **Tray icon** to **Nearest limit** in Settings to have the tray follow
@@ -550,7 +557,8 @@ no bundled icon, so its card shows none.
 ## Pacing
 
 Every measured usage bar includes a pale marker at its estimated expected usage:
-`100 × elapsed time / window length`. The text compares actual usage with that
+`100 × elapsed time / window length`, or 100 minus that when meters show the
+allowance left. The text compares actual usage with that
 baseline as time ahead of or behind steady spending: the percentage-point
 difference multiplied by the window length. For example, ten points ahead is
 30 minutes in a five-hour session or 16 hours 48 minutes in a weekly window.
