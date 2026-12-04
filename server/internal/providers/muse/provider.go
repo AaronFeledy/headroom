@@ -114,6 +114,7 @@ func (p *Provider) PollPolicy() usage.PollPolicy {
 	return usage.PollPolicy{
 		MinSpacing: minPollSpacing, MaxSpacing: scheduledMax,
 		ScheduledMin: scheduledMin, ScheduledMax: scheduledMax, FetchTimeout: fetchTimeout,
+		ReadsOnLook: true,
 	}
 }
 

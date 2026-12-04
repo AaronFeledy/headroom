@@ -92,6 +92,8 @@ or expose cookies in arguments. Linux/WSL standalone servers opt in with
 owner-only per-account Unix socket and validates the peer UID. It never creates
 another provider poller or falls back to TCP. Native Windows receivers are not
 supported; Windows, macOS, and Linux desktop clients can use Linux/WSL receivers.
+The receiver allows the empty-body `POST /api/v1/usage/look` request alongside
+usage reads and refresh.
 The fixed receiver list includes the provider directory and literal on/off paths
 for all eight built-ins; existing restricted keys gain these requests on upgrade.
 The desktop's SSH allowlist (`SshTransport::allowsRequest`) mirrors that list
@@ -315,7 +317,7 @@ The action ID lives in memory only after a reply parses; a 400, 404, or 409
 permits one rediscovery and one retry, then the reading reports that muse.ai
 changed. After every attempt, answered or not, the next scheduled poll is a random
 30 to 60 minutes away, or the configured poll interval when it exceeds 60 minutes.
-Rate limits may move it later, never earlier. Inside a scheduled reading, a
+Rate limits may move it later, never earlier. Inside a scheduled or look reading, a
 request that gets no answer, a 408, or a 5xx is repeated once after about one
 second (0.8 to 1.2), as the same request with the same sign-in and discovery
 state; Go's HTTP transport may replay a request on a reused connection outside
@@ -323,6 +325,10 @@ that budget. No prompt retry applies to a valid `Retry-After`, a 429, a refused
 sign-in, a certificate error, the muse.ai-changed path, or a manual or pushed
 read. A manual refresh or a new shared sign-in may read sooner than the schedule, but never within
 five minutes of the last reading that connected to muse.ai, answered or not.
+`POST /api/v1/usage/look` reads only opted-in providers (currently Muse), at least
+five minutes after the last attempt finished even if it never connected. It
+skips a provider that is busy or still subject to spacing or cooldown. A look
+reading replaces the next scheduled delay and does not start a refresh round.
 Discovery is bounded
 (4 MiB per page or chunk, 24 MiB total, 20 seconds per request), with a
 90-second asynchronous fetch timeout. Meters are

@@ -75,6 +75,11 @@ preserving its HTTP configuration. See the [SSH setup guide](../docs/ssh.md).
   `error: "refresh rate limited"`, a positive `retry_after_seconds`, and
   `Retry-After`. Unavailable/stopping pollers or no enabled providers return `503`.
   Browser-origin headers are rejected; normal bearer/SSH authorization applies.
+- `POST /api/v1/usage/look` - reads only providers that opt in (currently Muse).
+  Send an empty body and no query. Returns `202` with `{"status":"reading"}` if a
+  reading starts, or `204` with no body otherwise. It does not start a refresh
+  round. The same browser-origin refusal and bearer/SSH authorization as refresh
+  apply.
 - `GET /api/v1/usage/{provider}` - one cached provider entry, for example `Claude`, `codex`, or URL-encoded `Claude%20(Work)`.
 - `GET /api/v1/health` - server status, version, and provider health.
 - `GET /api/v1/providers` - running state for all eight built-in providers in usage order,
@@ -958,14 +963,17 @@ notice below and run `headroom providers enable muse --accept-terms`.
   "muse.ai changed; Headroom could not find its usage request."
 - After each reading, the next scheduled reading waits a random 30 to 60
   minutes, or the configured poll interval if it exceeds 60 minutes. Rate
-  limits can make the wait longer. A scheduled reading repeats one transiently
-  failed request after about one second (0.8 to 1.2 seconds), unless the server
-  sends a valid `Retry-After`; Go's HTTP transport may replay a request on a
-  reused connection outside that budget. Manual refreshes and shared sign-ins
-  do not get the prompt retry. They can read sooner than the schedule
-  but not within five minutes of a reading that connected to muse.ai, even if
-  it timed out. A lookup downloads at most 24 MiB, and each request is bounded
-  to 20 seconds, with a 90-second asynchronous fetch timeout.
+  limits can make the wait longer. A look can read sooner if no reading is
+  running, spacing and cooldown allow it, and at least five minutes have passed
+  since the last attempt completed, even if it never connected. A scheduled or
+  look reading repeats one transiently failed request after about one second
+  (0.8 to 1.2 seconds), unless the server sends a valid `Retry-After`; Go's HTTP
+  transport may replay a request on a reused connection outside that budget.
+  Manual refreshes and shared sign-ins do not get the prompt retry. They can
+  read sooner than the schedule but not within five minutes of a reading that
+  connected to muse.ai, even if it timed out. A lookup downloads at most 24 MiB,
+  and each request is bounded to 20 seconds, with a 90-second asynchronous fetch
+  timeout.
 - A sign-in muse.ai refuses is skipped and the next source is tried in the same
   reading. With none left, the row is `expired` if a sign-in existed, otherwise
   `signed_out`.

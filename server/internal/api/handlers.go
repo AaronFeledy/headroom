@@ -62,6 +62,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.route(w, r, http.MethodPost, h.refreshUsage)
 		return
 	}
+	if path == "/api/v1/usage/look" {
+		h.route(w, r, http.MethodPost, h.lookUsage)
+		return
+	}
 	if strings.HasPrefix(path, "/api/v1/usage/") && strings.TrimPrefix(path, "/api/v1/usage/") != "" {
 		h.route(w, r, http.MethodGet, h.providerUsage)
 		return

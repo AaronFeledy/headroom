@@ -21,6 +21,7 @@ type providerState struct {
 	generation uint64
 
 	fetchMu          sync.Mutex
+	lookInFlight     bool // guarded by owner.mu
 	mu               sync.RWMutex
 	entry            Entry
 	hasEntry         bool
@@ -35,6 +36,7 @@ type providerState struct {
 	hasReading       bool
 	nextDue          time.Time
 	rateUntil        time.Time
+	attemptAt        time.Time
 	responseAt       time.Time
 	transientRetries int
 	rateDelay        time.Duration

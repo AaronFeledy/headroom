@@ -101,6 +101,10 @@ func (p *Poller) RequestRefresh() (RefreshResult, error) {
 	p.refreshUntil = now.Add(15 * time.Second)
 	p.round = make(map[*providerState]bool)
 	for _, s := range states {
+		// A look owns its fetch independently, even if a refresh arrives mid-read.
+		if s.lookInFlight {
+			continue
+		}
 		s.mu.RLock()
 		limited := now.Before(s.rateUntil)
 		spaced := s.insideSpacingWindow(now)
@@ -138,12 +142,17 @@ func (p *Poller) launch(s enabledSnapshot, scheduled bool) {
 func (s *providerState) release() {
 	s.owner.mu.Lock()
 	s.fetchMu.Unlock()
-	delete(s.owner.round, s)
+	if s.lookInFlight {
+		s.lookInFlight = false
+	} else {
+		delete(s.owner.round, s)
+	}
 	s.owner.mu.Unlock()
 }
 
 func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usage.FetchFailure, responded bool) {
 	now := entry.FetchedAt
+	s.attemptAt = now
 	success := entry.Data.Error == nil
 	delay := s.scheduledDelay()
 	drawnSchedule := s.policy.ScheduledMin > 0
