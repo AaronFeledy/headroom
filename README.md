@@ -148,6 +148,8 @@ headroom --json          # one snapshot as JSON
 With no explicit address, the CLI uses the running desktop's selected connection
 and provider order. If no desktop is running, it tries `127.0.0.1:7823`.
 **Displaying usage does not start a server.** Piped output prints once by default.
+The live terminal dashboard can send one look at startup to request a Muse
+reading. Piped output, `TERM=dumb`, `--once`, `--plain`, and JSON output never do.
 
 On Windows, open a new terminal after installation to pick up the CLI on PATH.
 On Linux and macOS, ensure `~/.local/bin` is on your PATH.

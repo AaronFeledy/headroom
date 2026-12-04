@@ -28,7 +28,7 @@ type desktopUpdateReply struct {
 	RequestNonce string `json:"request_nonce"`
 }
 
-func fetchLocalDesktop(ctx context.Context) (cli.LocalSnapshot, error) {
+func fetchLocalDesktop(ctx context.Context, payload []byte) (cli.LocalSnapshot, error) {
 	root := os.Getenv("HEADROOM_INSTALL_ROOT")
 	if root == "" {
 		return cli.LocalSnapshot{}, cli.ErrLocalUnavailable
@@ -41,7 +41,6 @@ func fetchLocalDesktop(ctx context.Context) (cli.LocalSnapshot, error) {
 	if err != nil {
 		return cli.LocalSnapshot{}, err
 	}
-	payload := []byte(`{"schema":1,"product":"Headroom","command":"usage"}`)
 	command := exec.CommandContext(ctx, application, "--headroom-cli-request")
 	command.Stdin = bytes.NewReader(payload)
 	var output bytes.Buffer

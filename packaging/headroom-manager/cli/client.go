@@ -14,15 +14,23 @@ import (
 )
 
 const maximumResponseBytes = 1 << 20
+const usagePath = "/api/v1/usage"
 
 func fetchUsage(ctx context.Context, options Options, flags dashboardFlags) (LocalSnapshot, []Provider, error) {
 	var body []byte
 	var err error
 	var snapshot LocalSnapshot
 	if flags.ssh != "" {
-		body, err = fetchSSH(ctx, options, flags.ssh)
+		body, err = fetchSSH(ctx, options.RunSSH, flags.ssh)
+		if options.startupLook != nil && err == nil {
+			*options.startupLook = sshLook(options.RunSSH, flags.ssh)
+		}
 	} else if flags.url == "" && options.FetchLocal != nil {
-		snapshot, err = options.FetchLocal(ctx)
+		ipcContext := ctx
+		if options.startupLook != nil {
+			ipcContext = context.WithValue(ctx, desktopLookKey{}, true)
+		}
+		snapshot, err = options.FetchLocal(ipcContext)
 		body = snapshot.Body
 		if errors.Is(err, ErrLocalUnavailable) {
 			body, err = fetchHTTP(ctx, options, "")
@@ -107,6 +115,9 @@ func fetchHTTP(ctx context.Context, options Options, base string) ([]byte, error
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("usage server returned HTTP %d", response.StatusCode)
 	}
+	if options.startupLook != nil {
+		*options.startupLook = httpLook(options, request.URL.String(), token)
+	}
 	return body, nil
 }
 
@@ -116,7 +127,7 @@ func usageURL(base string) (string, error) {
 		parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(base, "#") {
 		return "", errors.New("--url must be an HTTP(S) base URL without credentials, query, or fragment")
 	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/api/v1/usage"
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + usagePath
 	return parsed.String(), nil
 }
 

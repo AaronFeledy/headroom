@@ -63,7 +63,9 @@ lists, adds, signs in, changes, and removes extra Claude accounts in the server
 config (`list --json` is a stable machine format).
 `headroom serve --check-config` validates the configuration and exits without listening. Bare
 CLI output refreshes in a terminal and prints once when piped; it does not start
-a server or invent data. With no explicit transport it can read the active
+a server or invent data. The live terminal dashboard can send one look at startup;
+piped, `TERM=dumb`, `--once`, `--plain`, and JSON output never do.
+With no explicit transport it can read the active
 desktop's private snapshot, then fall back to localhost only when no desktop is
 running. Desktop and CLI native updates share the same transaction manager.
 Explicit Windows/WSL pairing stages both targets before either applies; never

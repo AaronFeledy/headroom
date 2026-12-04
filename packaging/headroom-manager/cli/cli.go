@@ -43,6 +43,7 @@ type Options struct {
 	Update, Desktop, Pair, Accounts CommandFunc
 	Providers                       CommandFunc
 	tlsSession                      *tlsSession
+	startupLook                     *lookAction
 }
 
 func Run(ctx context.Context, options Options) error {
@@ -130,6 +131,7 @@ func runDashboard(ctx context.Context, options Options) error {
 	set.Usage = func() {
 		fmt.Fprintln(options.Stderr, "Usage: headroom [dashboard options]\n       headroom serve [server options]\n       headroom update [--this-install-only [--version VERSION] | --reconcile]\n       headroom desktop\n       headroom pair windows-wsl [pairing options]\n       headroom accounts list [--config PATH] [--json]\n       headroom accounts add claude <id> [--label LABEL] [--config-dir DIR] [--config PATH]\n       headroom accounts login claude <id> [--config PATH]\n       headroom accounts set claude <id> [--label LABEL] [--enable | --disable] [--config PATH]\n       headroom accounts remove claude <id> [--config PATH]\n       headroom providers list [--config PATH]\n       headroom providers enable <id> [--accept-terms] [--config PATH]\n       headroom providers disable <id> [--config PATH]\n       headroom version")
 		set.PrintDefaults()
+		fmt.Fprintln(options.Stderr, "The live terminal dashboard can request a Muse reading on startup; one-shot, plain, JSON, and piped output do not.")
 		fmt.Fprintln(options.Stderr, "Remote HTTP authentication: HEADROOM_AUTH_TOKEN or HEADROOM_AUTH_TOKEN_FILE")
 		fmt.Fprintln(options.Stderr, "Token files require owner-only permissions on Linux/macOS; use HEADROOM_AUTH_TOKEN on Windows.")
 	}
@@ -157,6 +159,11 @@ func runDashboard(ctx context.Context, options Options) error {
 	defer restoreTerminal()
 	color := terminal && !flags.plain && !envPresent(options.Env, "NO_COLOR")
 	watch := flags.watch || (!flags.once && !flags.plain && !flags.json && terminal)
+	live := watch && terminal && !flags.plain && !flags.json
+	var look lookAction
+	if live {
+		options.startupLook = &look
+	}
 	warnings := make(map[string]warningState)
 	var lastUsage []Provider
 	var lastGood time.Time
@@ -184,7 +191,7 @@ func runDashboard(ctx context.Context, options Options) error {
 				lastGood = now
 			}
 		}
-		if watch && terminal && !flags.plain && !flags.json {
+		if live {
 			if _, err := fmt.Fprint(options.Stdout, "\x1b[H\x1b[2J"); err != nil {
 				return err
 			}
@@ -215,6 +222,13 @@ func runDashboard(ctx context.Context, options Options) error {
 		} else if haveSnapshot {
 			if _, err := io.WriteString(options.Stdout, render(lastUsage, now, color, warnings)); err != nil {
 				return err
+			}
+		}
+		if options.startupLook != nil {
+			options.startupLook = nil
+			if look != nil && fetchErr == nil && hasMuse(usage) {
+				stopLook := look.start(ctx)
+				defer stopLook()
 			}
 		}
 		if !watch {

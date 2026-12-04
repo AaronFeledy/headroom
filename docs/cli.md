@@ -31,6 +31,12 @@ mode retries after an outage and keeps the last successful readings with an
 offline label. Before the first successful response it shows an unavailable
 state. It never invents usage.
 
+The live terminal dashboard can send one look at startup. This lets the
+server read Muse sooner if eligible, without polling other providers or
+waiting for the look to finish before displaying usage. Piped output,
+`TERM=dumb`, `--once`, `--plain`, and JSON output (including `--watch --json`)
+never send a look.
+
 With no explicit address, the CLI first asks the running desktop for its
 read-only snapshot, preserving the desktop's selected connection and provider
 order. If no desktop is running, it reads `http://127.0.0.1:7823`. It does not
