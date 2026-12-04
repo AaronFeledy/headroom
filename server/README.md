@@ -916,6 +916,10 @@ or `USAGE_PROVIDER_MUSE_ENABLED=true`.
   `Firefox (Windows)`), then a sign-in a desktop shared through
   `PUT /api/v1/providers/muse/credentials`. A shared sign-in is kept in memory
   only and is lost when the server restarts.
+- Headroom ignores partitioned and first-party-isolated Firefox cookies. If
+  different unexpired `hatch_sess` values for path `/` remain in a profile,
+  Headroom reports it as `unreadable` and tries the next source without
+  sending either value. Identical values are accepted.
 - Chrome, Edge, Brave, and Chromium profiles are detected but their cookies are
   never decrypted; `checked` reports them as `encrypted`.
 - `providers.muse.browser_credentials` (or
