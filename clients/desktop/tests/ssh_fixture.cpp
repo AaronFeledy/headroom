@@ -42,6 +42,19 @@ int main(int argc, char **argv)
     } else if (method == "PUT" && path.startsWith("/api/v1/providers/") && path.endsWith("/enabled")) {
         body = TestProviders::changed(path.section('/', 4, 4), QByteArray::fromBase64(request.value("body").toString().toLatin1()));
         if (body.isEmpty()) return 5;
+    } else if (method == QStringLiteral("POST") && path == QStringLiteral("/api/v1/usage/look")) {
+        if (!request.value("body").toString().isEmpty()) return 5;
+        const QString recordPath = qEnvironmentVariable("HEADROOM_SSH_LOOK_FIXTURE_RECORD");
+        if (!recordPath.isEmpty()) {
+            QFile record(recordPath);
+            if (!record.open(QIODevice::WriteOnly | QIODevice::Append) || record.write("look\n") != 5) return 5;
+        }
+        if (host == QStringLiteral("legacy") || host == QStringLiteral("look-legacy")) {
+            status = 400; body = QByteArrayLiteral("{\"error\":\"invalid request\"}");
+        } else { status = 202; body = QByteArrayLiteral("{\"status\":\"reading\"}"); }
+    } else if (method == QStringLiteral("GET") && path == QStringLiteral("/api/v1/usage")
+               && (host == QStringLiteral("look-valid") || host == QStringLiteral("look-legacy"))) {
+        body = QByteArrayLiteral("[{\"provider_name\":\"Muse\",\"error\":null,\"is_success\":true,\"needs_reauth\":false,\"buckets\":[]}]");
     } else if (path.endsWith(QStringLiteral("health"))) body = QByteArrayLiteral("{\"status\":\"ok\",\"version\":\"test\"}");
     else if (path == QStringLiteral("/api/v1/providers/cursor/credentials") || path == QStringLiteral("/api/v1/providers/muse/credentials")) {
         const bool muse = path.contains(QStringLiteral("/muse/"));

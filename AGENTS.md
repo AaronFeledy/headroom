@@ -329,6 +329,10 @@ five minutes of the last reading that connected to muse.ai, answered or not.
 five minutes after the last attempt finished even if it never connected. It
 skips a provider that is busy or still subject to spacing or cooldown. A look
 reading replaces the next scheduled delay and does not start a refresh round.
+The desktop may send it when the window or tray popup opens, or on a `usage` IPC
+request with `"look":true`, only with a cached Muse row and at most once per five
+minutes per connection. Capture never sends it. Never send a look's bearer
+over plain HTTP, or start a cache read or credential recovery because of one.
 Discovery is bounded
 (4 MiB per page or chunk, 24 MiB total, 20 seconds per request), with a
 90-second asynchronous fetch timeout. Meters are

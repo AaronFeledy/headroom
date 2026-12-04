@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QHash>
+#include <QDeadlineTimer>
 #include "warning.h"
 #include "notifications.h"
 #include <QNetworkAccessManager>
@@ -19,6 +20,8 @@
 #include "resetpolicy.h"
 #include "reminders.h"
 #include "trayvisual.h"
+
+class QWindow;
 
 class Controller : public QObject {
     Q_OBJECT
@@ -92,6 +95,8 @@ public:
     // Explicit user action: POST /api/v1/usage/refresh over the selected
     // transport, then bounded cache reads while the server refetches.
     Q_INVOKABLE virtual void requestRefresh();
+    void watchWindowForLooks(QWindow &window, bool capture);
+    QJsonObject usageIPCResponse(const QJsonObject &request);
     Q_INVOKABLE QString readingAgeLabel(qint64 observedAt) const;
     QVariantMap resetAction() const;
     // Display-ready kind text for one provider row, including read-only rows
@@ -149,6 +154,16 @@ protected:
     bool acceptProviderDirectory(const QJsonObject &reply);
 private:
     friend class ProviderControlTest; // Seed a busy latch without invoking a reset.
+    friend class LookTest;
+    void requestLook();
+    void cancelLook();
+    struct LookConnection {
+        QDeadlineTimer floor;
+        QPointer<QNetworkReply> reply;
+        bool unsupported = false;
+    };
+    LookConnection m_look;
+    quint64 m_lookSnapshotGeneration = 0;
     enum class ConnectionStatus { Setup, Connecting, Offline, Ready };
     enum class Request { None, Usage, Refresh, Proof };
     enum class ProviderCapability { Unknown, Supported, Unsupported, Insecure, Unavailable };

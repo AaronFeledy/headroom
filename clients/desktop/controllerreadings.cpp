@@ -46,6 +46,7 @@ void Controller::markBackendUnavailable(bool outage, const QString &message) {
 
 void Controller::invalidateConnection() {
     ++m_connectionGeneration;
+    cancelLook();
     cancel();
     clearProviderDirectory();
     // The peer that produced the current snapshot is gone (owned server exit,
