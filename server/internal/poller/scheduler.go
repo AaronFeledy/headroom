@@ -65,7 +65,7 @@ func (p *Poller) dispatchDue(states []enabledSnapshot) {
 		due := !now.Before(s.nextDue) && !now.Before(s.rateUntil)
 		s.mu.RUnlock()
 		if due && s.tryReserveLocked() == reservationGranted {
-			p.launch(s)
+			p.launch(s, true)
 		}
 	}
 }
@@ -112,7 +112,7 @@ func (p *Poller) RequestRefresh() (RefreshResult, error) {
 		switch s.tryReserveLocked() {
 		case reservationGranted:
 			p.round[s.providerState] = true
-			p.launch(s)
+			p.launch(s, false)
 		case reservationBusy:
 			p.round[s.providerState] = true
 		case reservationStale:
@@ -122,8 +122,11 @@ func (p *Poller) RequestRefresh() (RefreshResult, error) {
 }
 
 // The caller reserves fetchMu before spawning: no async worker queues behind it.
-func (p *Poller) launch(s enabledSnapshot) {
+func (p *Poller) launch(s enabledSnapshot, scheduled bool) {
 	ctx, cancel := context.WithTimeout(p.serviceCtx, max(30*time.Second, s.policy.FetchTimeout))
+	if scheduled {
+		ctx = usage.WithScheduledFetch(ctx)
+	}
 	p.workers.Add(1)
 	go func() {
 		defer p.workers.Done()
@@ -143,13 +146,14 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 	now := entry.FetchedAt
 	success := entry.Data.Error == nil
 	delay := s.scheduledDelay()
+	drawnSchedule := s.policy.ScheduledMin > 0
 	if success {
 		s.transientRetries = 0
 	}
 	if failure != nil {
 		switch failure.Kind {
 		case usage.FailureTransient:
-			if !success && !errors.Is(ctx.Err(), context.Canceled) && s.transientRetries < 3 {
+			if !drawnSchedule && !success && !errors.Is(ctx.Err(), context.Canceled) && s.transientRetries < 3 {
 				retry := 10 * time.Second << s.transientRetries
 				if responded && s.hasPolicy() {
 					// A real response restarts adaptive spacing, so an earlier
@@ -183,7 +187,7 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 		if until := now.Add(cooldown); until.After(s.rateUntil) {
 			s.rateUntil = until
 		}
-		if s.hasPolicy() || success {
+		if drawnSchedule || s.hasPolicy() || success {
 			delay = max(delay, cooldown)
 		} else {
 			switch failure.Kind {
@@ -195,6 +199,9 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 		}
 	} else if failure == nil || success {
 		s.rateDelay = 0
+	}
+	if drawnSchedule {
+		delay = max(delay, s.rateUntil.Sub(now))
 	}
 	s.nextDue = now.Add(delay)
 }

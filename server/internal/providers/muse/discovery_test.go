@@ -14,11 +14,11 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 	site := newSite(t)
 	site.signedIn = map[string]bool{browserValue: true}
 	home := firefoxHome(t,
-		cookieRow{"muse.ai", "hatch_sess", "short-host-value"},
-		cookieRow{".muse.ai", "hatch_sess", browserValue},
-		cookieRow{".muse.ai", "other_session", "must-not-be-sent"},
-		cookieRow{"auth.muse.ai", "hatch_sess", "subdomain-value"},
-		cookieRow{"evilmuse.ai", "hatch_sess", "lookalike-value"},
+		cookieRow{host: "muse.ai", name: "hatch_sess", value: "short-host-value"},
+		cookieRow{host: ".muse.ai", name: "hatch_sess", value: browserValue},
+		cookieRow{host: ".muse.ai", name: "other_session", value: "must-not-be-sent"},
+		cookieRow{host: "auth.muse.ai", name: "hatch_sess", value: "subdomain-value"},
+		cookieRow{host: "evilmuse.ai", name: "hatch_sess", value: "lookalike-value"},
 	)
 	provider := newProvider(t, site, providerSetup{home: home, browsers: true})
 
@@ -55,7 +55,8 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 		}
 	}
 	if post.method != http.MethodPost || post.body != `[{"includeAgreement":false}]` || !strings.HasPrefix(post.header.Get("User-Agent"), "Mozilla/5.0") {
-		t.Fatalf("POST = %s body=%q", post.method, post.body)
+		t.Fatalf("action is POST=%v, body length=%d, browser user-agent=%v",
+			post.method == http.MethodPost, len(post.body), strings.HasPrefix(post.header.Get("User-Agent"), "Mozilla/5.0"))
 	}
 }
 

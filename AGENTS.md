@@ -313,8 +313,19 @@ profiles are detected, never decrypted), then a value a desktop pushed through
 the Windows credential helper's `muse` request under the Cursor sharing rules).
 The action ID lives in memory only after a reply parses; a 400, 404, or 409
 permits one rediscovery and one retry, then the reading reports that muse.ai
-changed. Polls are five to thirty minutes apart and discovery is bounded
-(4 MiB per page or chunk, 24 MiB total, 20 seconds per request). Meters are
+changed. After every attempt, answered or not, the next scheduled poll is a random
+30 to 60 minutes away, or the configured poll interval when it exceeds 60 minutes.
+Rate limits may move it later, never earlier. Inside a scheduled reading, a
+request that gets no answer, a 408, or a 5xx is repeated once after about one
+second (0.8 to 1.2), as the same request with the same sign-in and discovery
+state; Go's HTTP transport may replay a request on a reused connection outside
+that budget. No prompt retry applies to a valid `Retry-After`, a 429, a refused
+sign-in, a certificate error, the muse.ai-changed path, or a manual or pushed
+read. A manual refresh or a new shared sign-in may read sooner than the schedule, but never within
+five minutes of the last reading that connected to muse.ai, answered or not.
+Discovery is bounded
+(4 MiB per page or chunk, 24 MiB total, 20 seconds per request), with a
+90-second asynchronous fetch timeout. Meters are
 `weekly` (percent, never scaled, with the account's own reset time) and a
 status-only `extra` (`Additional tokens`) only for a positive top-up balance,
 with the tier as subtitle. There is no sign-in command; `sign_in_url` is

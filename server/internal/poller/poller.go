@@ -3,6 +3,7 @@ package poller
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,9 @@ type Options struct {
 	Logger    *slog.Logger
 	Clock     Clock
 	NewTicker func(time.Duration) Ticker
+	// DrawDelay selects a delay within the inclusive bounds. Called concurrently
+	// for different providers. Nil uses a uniform draw.
+	DrawDelay func(minimum, maximum time.Duration) time.Duration
 	// Presence remembers providers that proved they have an account. Nil
 	// leaves every row with the evidence in its own reading only.
 	Presence *presence.Store
@@ -32,6 +36,7 @@ type Poller struct {
 	logger         *slog.Logger
 	clock          Clock
 	newTicker      func(time.Duration) Ticker
+	drawDelay      func(time.Duration, time.Duration) time.Duration
 	mu             sync.RWMutex
 	providers      map[string]*providerState
 	presence       *presence.Store
@@ -54,7 +59,13 @@ func New(opts Options) *Poller {
 	if newTicker == nil {
 		newTicker = newRealTicker
 	}
-	return &Poller{logger: opts.Logger, clock: clock, newTicker: newTicker, presence: opts.Presence, afterPoll: opts.AfterPoll, providers: map[string]*providerState{}}
+	drawDelay := opts.DrawDelay
+	if drawDelay == nil {
+		drawDelay = func(minimum, maximum time.Duration) time.Duration {
+			return minimum + rand.N(maximum-minimum+1)
+		}
+	}
+	return &Poller{logger: opts.Logger, clock: clock, newTicker: newTicker, drawDelay: drawDelay, presence: opts.Presence, afterPoll: opts.AfterPoll, providers: map[string]*providerState{}}
 }
 
 func (p *Poller) Register(provider usage.Provider, enabled bool) error {

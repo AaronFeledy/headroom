@@ -3,7 +3,9 @@ package muse
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
@@ -38,10 +40,16 @@ type failureError struct {
 func (e *failureError) Error() string { return e.message }
 
 func changedFailure(status int) *failureError {
-	return &failureError{failure: &usage.FetchFailure{Kind: usage.FailureOther, Operation: usage.OperationUsage, HTTPStatus: status, Responded: true}, message: changedMessage}
+	return &failureError{failure: &usage.FetchFailure{Kind: usage.FailureOther, Operation: usage.OperationUsage, HTTPStatus: status}, message: changedMessage}
 }
 
 func transportFailure(err error) *failureError {
+	// net/http wraps a connection closed before the initial reply in url.Error.
+	// Don't search through unrelated errors, such as TLS verification failures.
+	var requestError *url.Error
+	if err == io.EOF || (errors.As(err, &requestError) && requestError.Err == io.EOF) {
+		err = io.ErrUnexpectedEOF
+	}
 	message := failedMessage
 	if usage.IsTimeout(err) {
 		message = timedOutMessage
@@ -51,12 +59,13 @@ func transportFailure(err error) *failureError {
 
 // httpFailure reports a reply that says nothing about the cookie or the
 // action ID: 429 is rate limited and 408 or 5xx transient.
-func httpFailure(response *http.Response) *failureError {
+func (s *session) httpFailure(response *http.Response) *failureError {
 	failure := usage.HTTPFailure(response)
 	switch failure.Kind {
 	case usage.FailureRateLimited:
 		return &failureError{failure: failure, message: rateLimitedMessage}
 	case usage.FailureTransient:
+		failure.RetryAfter = usage.ParseRetryAfter(response.Header.Get("Retry-After"), s.provider.now())
 		return &failureError{failure: failure, message: failedMessage}
 	case usage.FailureAuth, usage.FailureOther:
 	}

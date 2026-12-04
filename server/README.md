@@ -956,9 +956,16 @@ notice below and run `headroom providers enable muse --accept-terms`.
 - The ID is remembered in memory. When muse.ai stops accepting it, Headroom
   looks it up once more and retries once. If that fails, the row reports
   "muse.ai changed; Headroom could not find its usage request."
-- Scheduled readings start 5 to 30 minutes apart, and a failed reading that
-  muse.ai answered holds that spacing. A lookup downloads at most 24 MiB, and each request is
-  bounded to 20 seconds.
+- After each reading, the next scheduled reading waits a random 30 to 60
+  minutes, or the configured poll interval if it exceeds 60 minutes. Rate
+  limits can make the wait longer. A scheduled reading repeats one transiently
+  failed request after about one second (0.8 to 1.2 seconds), unless the server
+  sends a valid `Retry-After`; Go's HTTP transport may replay a request on a
+  reused connection outside that budget. Manual refreshes and shared sign-ins
+  do not get the prompt retry. They can read sooner than the schedule
+  but not within five minutes of a reading that connected to muse.ai, even if
+  it timed out. A lookup downloads at most 24 MiB, and each request is bounded
+  to 20 seconds, with a 90-second asynchronous fetch timeout.
 - A sign-in muse.ai refuses is skipped and the next source is tried in the same
   reading. With none left, the row is `expired` if a sign-in existed, otherwise
   `signed_out`.

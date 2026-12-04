@@ -66,20 +66,17 @@ func (d *discovery) page(ctx context.Context, value string) ([]byte, error) {
 	request.Header.Set("Cookie", cookieName+"="+value)
 	request.Header.Set("Accept", "text/html")
 	request.Header.Set("User-Agent", userAgent)
-	response, err := d.session.do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer drain(response)
-	switch {
-	case refusesCookie(response):
-		return nil, &signedOutError{status: response.StatusCode}
-	case response.StatusCode != http.StatusOK:
-		return nil, httpFailure(response)
-	case response.Header.Get("X-Matched-Path") == "/oidc/logged-out":
-		return nil, &signedOutError{status: response.StatusCode}
-	}
-	return d.read(response, maxPageBytes)
+	return d.read(request, maxPageBytes, func(response *http.Response) error {
+		switch {
+		case refusesCookie(response):
+			return &signedOutError{status: response.StatusCode}
+		case response.StatusCode != http.StatusOK:
+			return d.session.httpFailure(response)
+		case response.Header.Get("X-Matched-Path") == "/oidc/logged-out":
+			return &signedOutError{status: response.StatusCode}
+		}
+		return nil
+	})
 }
 
 // settingsChunks fetches page chunks in order until it has seen both the
@@ -117,29 +114,25 @@ func (d *discovery) chunk(ctx context.Context, path string) ([]byte, error) {
 	}
 	request.Header.Set("Accept", "*/*")
 	request.Header.Set("User-Agent", userAgent)
-	response, err := d.session.do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer drain(response)
-	switch {
-	case response.StatusCode == http.StatusOK:
-		return d.read(response, maxChunkBytes)
-	case response.StatusCode == http.StatusTooManyRequests, response.StatusCode == http.StatusRequestTimeout, response.StatusCode >= http.StatusInternalServerError:
-		return nil, httpFailure(response)
-	default:
-		return nil, changedFailure(response.StatusCode)
-	}
+	return d.read(request, maxChunkBytes, func(response *http.Response) error {
+		switch {
+		case response.StatusCode == http.StatusOK:
+			return nil
+		case response.StatusCode == http.StatusTooManyRequests, response.StatusCode == http.StatusRequestTimeout, response.StatusCode >= http.StatusInternalServerError:
+			return d.session.httpFailure(response)
+		default:
+			return changedFailure(response.StatusCode)
+		}
+	})
 }
 
-// read charges a body against the discovery's total byte budget.
-func (d *discovery) read(response *http.Response, limit int64) ([]byte, error) {
-	body, err := readBody(response, min(limit, d.remaining))
-	if err != nil {
-		return nil, err
-	}
-	d.remaining -= int64(len(body))
-	return body, nil
+// read charges every body attempt, including a partial read, against the budget.
+func (d *discovery) read(request *http.Request, limit int64, check func(*http.Response) error) ([]byte, error) {
+	return d.session.do(request, check, func(response *http.Response) ([]byte, error) {
+		body, err := readBody(response, min(limit, d.remaining))
+		d.remaining = max(0, d.remaining-int64(len(body)))
+		return body, err
+	})
 }
 
 // chunkPaths lists distinct chunk paths in page order, at most limit.
