@@ -103,8 +103,11 @@ headroom providers disable <id> [--config PATH]
 default config when none is running. As with `headroom accounts`, resolving
 the config path may first migrate a legacy config location.
 An environment override shown in the list prevents changing that provider.
-Antigravity and Muse are opt-in. Read the notice and its links before re-running
-the enable command with `--accept-terms`. Disabling `claude` leaves any extra
+Antigravity and Muse are opt-in. `headroom providers enable antigravity` needs
+no extra flag; see
+[what enabling it involves](../server/README.md#muse-code-and-antigravity).
+Enabling Muse prints a notice: read it and its links before re-running the
+command with `--accept-terms`. Disabling `claude` leaves any extra
 Claude accounts enabled.
 
 If you downgrade the server to v3.7.x or earlier, it won't start with `enabled: true`

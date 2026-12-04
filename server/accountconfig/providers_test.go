@@ -83,11 +83,11 @@ func Test_ProviderList_missing_file_does_not_create_it(t *testing.T) {
 		if p.Terms != nil {
 			gated = append(gated, p.ID)
 		}
-		if p.Enabled != (p.Terms == nil) {
+		if p.Enabled != (p.ID != "antigravity" && p.ID != "muse") {
 			t.Errorf("%s enabled=%v", p.ID, p.Enabled)
 		}
 	}
-	if len(got) != 8 || !reflect.DeepEqual(gated, []string{"antigravity", "muse"}) {
+	if len(got) != 8 || !reflect.DeepEqual(gated, []string{"muse"}) {
 		t.Fatalf("listed=%d gated=%v", len(got), gated)
 	}
 	assertNoProviderDir(t, target)

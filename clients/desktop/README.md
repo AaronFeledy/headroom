@@ -347,11 +347,12 @@ returns to the server's state if the server refuses. The list says
 don't wait for **Save & connect**, and **Cancel** doesn't undo them. Extra
 Claude accounts have no checkbox; change them with `headroom accounts`. Over SSH
 or HTTP(S) the list notes that **changes apply to everyone using this server**.
-Turning Antigravity or Muse on first shows the server's terms notice with its
-links. **Turn on** stays disabled until you select **I've read this and accept
-the risk**, and the acknowledgement is asked for every time. It counts only for
-the notice it was given to: if the server's notice changes while it is open, the
-new text replaces it and the acknowledgement is asked for again.
+Antigravity is off by default but turns on like any other provider. Turning
+Muse on first shows the server's terms notice with its links. **Turn on** stays
+disabled until you select **I've read this and accept the risk**, and the
+acknowledgement is asked for every time. It counts only for the notice it was
+given to: if the server's notice changes while it is open, the new text replaces
+it and the acknowledgement is asked for again.
 
 When a change can't be made, the row says why:
 

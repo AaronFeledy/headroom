@@ -28,9 +28,7 @@ var entries = [...]Entry{
 	{"grok", "Grok", "Grok", true, 3, nil},
 	{"opencodego", "OpenCodeGo", "OpenCode Go", true, 4, nil},
 	{"musecode", "MuseCode", "Muse Code", true, 5, nil},
-	{"antigravity", "Antigravity", "Antigravity", false, 6, notice(
-		"Google's Antigravity Terms forbid using Antigravity credentials in third-party software. Headroom never reads those credentials; it runs the unmodified CLI in headless mode. Google's guidance on other apps wrapping that CLI has varied. Google offers no public quota API and can suspend access for violations. Read both pages before enabling.",
-		Link{"Antigravity Terms", "https://antigravity.google/terms"}, Link{"Antigravity FAQ", "https://antigravity.google/docs/faq"})},
+	{"antigravity", "Antigravity", "Antigravity", false, 6, nil},
 	{"muse", "Muse", "Muse", false, 7, notice(
 		"muse.ai's Terms forbid reverse engineering and bulk scraping. Its robots.txt prohibits automated collection without express written permission. There is no usage API; Headroom makes the request the site's Settings dialog makes, using your own browser sign-in for your own account. This can stop working when muse.ai changes. Read both pages before enabling.",
 		Link{"Muse Terms", "https://muse.ai/terms"}, Link{"Muse robots.txt", "https://muse.ai/robots.txt"})},

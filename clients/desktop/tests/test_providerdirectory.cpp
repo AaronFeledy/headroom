@@ -63,6 +63,20 @@ private slots:
         QCOMPARE(safe.size(), 1);
         QCOMPARE(safe.first().toMap()["url"].toString(), QStringLiteral("https://example.test/terms"));
     }
+
+    void otherProvidersNeedNoNoticeButASentOneMustBeReadable_data() {
+        QTest::addColumn<QJsonValue>("terms"); QTest::addColumn<bool>("listed");
+        QTest::newRow("no-notice") << QJsonValue() << true;
+        QTest::newRow("notice") << QJsonValue(TestProviders::terms()) << true;
+        QTest::newRow("notice-without-text") << QJsonValue(QJsonObject{{"id", "notice-one"}}) << false;
+    }
+    void otherProvidersNeedNoNoticeButASentOneMustBeReadable() {
+        QFETCH(QJsonValue, terms); QFETCH(bool, listed);
+        const auto entry = ProviderDirectory::parseEntry(QJsonObject{{"id", "antigravity"}, {"name", "Antigravity"},
+            {"enabled", false}, {"locked_by", QJsonValue::Null}, {"terms", terms}});
+        QCOMPARE(entry.has_value(), listed);
+        if (listed) QCOMPARE(entry->terms.value("id").toString(), terms.toObject().value("id").toString());
+    }
 };
 
 QTEST_GUILESS_MAIN(ProviderDirectoryTest)

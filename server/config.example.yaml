@@ -12,7 +12,8 @@ providers:
     #     config_dir: ~/.claude-work
     #     # Deprecated 3.5 spelling accepted instead: credentials_path: ~/.claude-work/.credentials.json
     #     enabled: true
-  # Antigravity is opt-in. Read "Muse Code and Antigravity" in server/README.md first.
+  # Antigravity is opt-in: when enabled, Headroom runs your agy CLI every 5 to 30
+  # minutes. See "Muse Code and Antigravity" in server/README.md.
   # antigravity:
   #   enabled: true
   # Muse (muse.ai) is opt-in. Read the muse.ai terms note in server/README.md first.

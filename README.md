@@ -90,8 +90,9 @@ startup needs attention. Settings and provider sign-ins are retained.
 | Muse | Off by default; when enabled, your muse.ai browser sign-in |
 
 Headroom never reads the Muse Code or Antigravity sign-in token. It asks each
-CLI for its usage instead. Antigravity stays off until you turn it on; read the
-[terms note](server/README.md#muse-code-and-antigravity) first. Turn providers
+CLI for its usage instead. Antigravity stays off until you turn it on, because
+Headroom then starts `agy` every five to thirty minutes; see
+[what that involves](server/README.md#muse-code-and-antigravity). Turn providers
 on or off in the desktop's
 [**Settings > Providers**](clients/desktop/README.md#providers-in-settings), or
 with [`headroom providers`](docs/cli.md#providers) on the server's computer.

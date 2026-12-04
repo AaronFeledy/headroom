@@ -2904,15 +2904,15 @@ private slots:
     }
 
     void termsNoticeGatesTurningAProviderOn() {
-        const QString notice = QStringLiteral("Google's Antigravity Terms forbid using Antigravity credentials in third-party software. "
-            "Headroom never reads those credentials; it runs the unmodified CLI in headless mode. Google's guidance on other apps "
-            "wrapping that CLI has varied. Google offers no public quota API and can suspend access for violations. "
-            "Read both pages before enabling.");
+        const QString notice = QStringLiteral("muse.ai's Terms forbid reverse engineering and bulk scraping. "
+            "Its robots.txt prohibits automated collection without express written permission. There is no usage API; "
+            "Headroom makes the request the site's Settings dialog makes, using your own browser sign-in for your own account. "
+            "This can stop working when muse.ai changes. Read both pages before enabling.");
         ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
         server.usage = accountRows();
-        server.setEntry("antigravity", {{"terms", QJsonObject{{"id", "notice-one"}, {"text", notice}, {"links", QJsonArray{
-            QJsonObject{{"label", "Antigravity Terms"}, {"url", "https://antigravity.google/terms"}},
-            QJsonObject{{"label", "Antigravity FAQ"}, {"url", "https://antigravity.google/docs/faq"}}}}}}});
+        server.setEntry("muse", {{"terms", QJsonObject{{"id", "notice-one"}, {"text", notice}, {"links", QJsonArray{
+            QJsonObject{{"label", "Muse Terms"}, {"url", "https://muse.example/terms"}},
+            QJsonObject{{"label", "Muse robots.txt"}, {"url", "https://muse.example/robots.txt"}}}}}}});
         server.setEntry("grok", {{"locked_by", "environment"}});
         QTemporaryDir dir; QVERIFY(dir.isValid());
         Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
@@ -2922,62 +2922,83 @@ private slots:
         QVERIFY(board.openProviders());
         QCOMPARE(board.text("providersSharedNote"), QStringLiteral("Changes apply to everyone using this server."));
         QVERIFY(board.shows("providersSharedNote"));
-        auto toggle = board.item("providerSettingEnabled_Antigravity"); QVERIFY(toggle);
+        auto toggle = board.item("providerSettingEnabled_Muse"); QVERIFY(toggle);
         QTRY_VERIFY(toggle->isVisible());
         QVERIFY(!toggle->property("checked").toBool());
-        QVERIFY(!board.shows("providerTerms_Antigravity"));
+        QVERIFY(!board.shows("providerTerms_Muse"));
 
         // Asking to turn it on shows the notice and sends nothing.
-        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
-        QTRY_VERIFY(board.shows("providerTerms_Antigravity"));
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
         QVERIFY(!toggle->property("checked").toBool());
-        QCOMPARE(board.text("providerTermsText_Antigravity"), notice);
-        QCOMPARE(board.item("providerTermsText_Antigravity")->property("textFormat").toInt(), int(Qt::PlainText));
-        auto confirm = board.item("providerTermsConfirm_Antigravity"); QVERIFY(confirm);
+        QCOMPARE(board.text("providerTermsText_Muse"), notice);
+        QCOMPARE(board.item("providerTermsText_Muse")->property("textFormat").toInt(), int(Qt::PlainText));
+        auto confirm = board.item("providerTermsConfirm_Muse"); QVERIFY(confirm);
         QVERIFY(!confirm->isEnabled());
         board.capture(dir, "settings-terms", "providerSetting_Grok");
         UrlCapture urls;
         QDesktopServices::setUrlHandler("https", &urls, "capture");
-        const bool opened = board.click("providerTermsLink_Antigravity_1");
+        const bool opened = board.click("providerTermsLink_Muse_1");
         QDesktopServices::unsetUrlHandler("https");
         QVERIFY(opened);
-        QCOMPARE(urls.urls, QList<QUrl>{QUrl("https://antigravity.google/docs/faq")});
-        QVERIFY(board.click("providerTermsAccept_Antigravity"));
+        QCOMPARE(urls.urls, QList<QUrl>{QUrl("https://muse.example/robots.txt")});
+        QVERIFY(board.click("providerTermsAccept_Muse"));
         QTRY_VERIFY(confirm->isEnabled());
         board.capture(dir, "settings-terms-accepted", "providerSetting_Grok");
         // Asking again while the notice is open starts the acknowledgement over.
-        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
-        QTRY_VERIFY(!board.item("providerTermsAccept_Antigravity")->property("checked").toBool());
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(!board.item("providerTermsAccept_Muse")->property("checked").toBool());
         QVERIFY(!confirm->isEnabled());
-        QVERIFY(board.shows("providerTerms_Antigravity"));
+        QVERIFY(board.shows("providerTerms_Muse"));
         // Leaving Settings drops the notice with its acknowledgement.
         QVERIFY(QMetaObject::invokeMethod(board.settings, "close"));
         QTRY_VERIFY(!board.settings->property("opened").toBool());
         QVERIFY(board.openProviders());
-        QVERIFY(!board.shows("providerTerms_Antigravity"));
+        QVERIFY(!board.shows("providerTerms_Muse"));
         // Every attempt needs its own acknowledgement.
-        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
-        QTRY_VERIFY(board.shows("providerTerms_Antigravity"));
-        QVERIFY(!board.item("providerTermsAccept_Antigravity")->property("checked").toBool());
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
+        QVERIFY(!board.item("providerTermsAccept_Muse")->property("checked").toBool());
         QVERIFY(!confirm->isEnabled());
-        QVERIFY(board.click("providerTermsCancel_Antigravity"));
-        QTRY_VERIFY(!board.shows("providerTerms_Antigravity"));
+        QVERIFY(board.click("providerTermsCancel_Muse"));
+        QTRY_VERIFY(!board.shows("providerTerms_Muse"));
         QVERIFY(server.edits.isEmpty());
         // Closing the notice hands the keyboard back to the switch that opened it.
         QTRY_VERIFY(toggle->hasActiveFocus());
 
-        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
-        QTRY_VERIFY(board.shows("providerTerms_Antigravity"));
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
         QVERIFY(!confirm->isEnabled());
-        QVERIFY(board.click("providerTermsAccept_Antigravity"));
+        QVERIFY(board.click("providerTermsAccept_Muse"));
         QTRY_VERIFY(confirm->isEnabled());
-        QVERIFY(board.click("providerTermsConfirm_Antigravity"));
+        QVERIFY(board.click("providerTermsConfirm_Muse"));
         QTRY_COMPARE(server.edits.size(), 1);
-        QCOMPARE(server.edits.first().id, QStringLiteral("antigravity"));
+        QCOMPARE(server.edits.first().id, QStringLiteral("muse"));
         QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", true}, {"terms_accepted", "notice-one"}}));
         QTRY_VERIFY(toggle->property("checked").toBool() && toggle->isEnabled());
-        QVERIFY(!board.shows("providerTerms_Antigravity"));
+        QVERIFY(!board.shows("providerTerms_Muse"));
         QTRY_VERIFY(toggle->hasActiveFocus());
+        QTRY_COMPARE(board.text("providerSettingStatus_Muse"), QStringLiteral("Waiting for a reading"));
+    }
+
+    void providerWithoutANoticeTurnsOnAtOnce() {
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        // Antigravity is off until asked for, and the server lists it without a notice.
+        auto toggle = board.item("providerSettingEnabled_Antigravity"); QVERIFY(toggle);
+        QTRY_VERIFY(toggle->isVisible());
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
+        QTRY_COMPARE(server.edits.size(), 1);
+        QCOMPARE(server.edits.first().id, QStringLiteral("antigravity"));
+        QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", true}}));
+        QVERIFY(!board.shows("providerTerms_Antigravity"));
+        QTRY_VERIFY(toggle->property("checked").toBool() && toggle->isEnabled());
         QTRY_COMPARE(board.text("providerSettingStatus_Antigravity"), QStringLiteral("Waiting for a reading"));
     }
 

@@ -80,7 +80,7 @@ preserving its HTTP configuration. See the [SSH setup guide](../docs/ssh.md).
 - `GET /api/v1/providers` - running state for all eight built-in providers in usage order,
   including disabled providers, configuration locks, and current terms notices.
 - `PUT /api/v1/providers/<id>/enabled` - save and apply `{"enabled":true}` or
-  `{"enabled":false}` without restarting. Antigravity and Muse require the current notice
+  `{"enabled":false}` without restarting. Muse requires the current notice
   ID in `terms_accepted` when enabling. The reply reports `changed` for runtime and
   `config_saved` as `confirmed`, `unconfirmed`, or `unchanged`. Extra Claude accounts
   are not listed and are not affected by toggling the default Claude provider.
@@ -872,21 +872,13 @@ providers:
     enabled: true
 ```
 
-or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`. To enable it from the CLI, read
-the notice below and run `headroom providers enable antigravity --accept-terms`.
+or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`. To enable it from the CLI, run
+`headroom providers enable antigravity`.
 
-> **Read this before enabling Antigravity.** Section 6(a) of Google's
-> [Antigravity Terms](https://antigravity.google/terms) forbids using
-> Antigravity credentials such as OAuth tokens in third-party software, which is
-> why Headroom never touches them. The same section permits running the
-> unmodified CLI in headless mode, and that is all Headroom does. Whether
-> another application may start `agy -p` for you is less settled: Google's
-> [FAQ](https://antigravity.google/docs/faq) has said that wrapping `agy` in
-> third-party applications "is not supported under consumer plans", and as
-> checked on 2026-11-30 it says headless mode is permitted, including when
-> another tool calls it. Google offers no public quota API, and its terms allow
-> it to suspend Antigravity access for violations. Read both pages as they stand
-> today. If you enable this provider, you accept that risk.
+Section 6 of Google's [Antigravity Terms](https://antigravity.google/terms)
+permits running the unmodified CLI in headless mode, as Google's
+[FAQ](https://antigravity.google/docs/faq) confirms. Headroom uses the CLI
+as-is and never reads Antigravity credentials.
 
 - Each poll runs `agy -p /usage --output-format json --log-file <null device>`
   with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `NO_COLOR=1` added to the server's
@@ -897,6 +889,8 @@ the notice below and run `headroom providers enable antigravity --accept-terms`.
   `/usr/local/bin/agy`, then `PATH`; on Windows,
   `%LOCALAPPDATA%\agy\bin\agy.exe`, then `PATH`. Without it the provider is
   signed out and nothing runs.
+- Antigravity stays opt-in because enabling it runs `agy` every five to thirty
+  minutes, and a failed sign-in can open a browser on Windows.
 - On Unix, each run puts `open` and `xdg-open` commands that fail first on
   `PATH` and names one in `BROWSER`, so a failed silent sign-in can't open a
   browser on every poll. Windows has no such guard.
