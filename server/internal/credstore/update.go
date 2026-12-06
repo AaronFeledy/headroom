@@ -76,6 +76,8 @@ func UpdateFile(ctx context.Context, path string, newMode os.FileMode, mutator M
 var (
 	// ErrSkipUpdate accepts the current file without creating or replacing it.
 	ErrSkipUpdate = errors.New("skip file update")
+	// ErrUpdateRead means the current file could not be read under the update lock.
+	ErrUpdateRead = errors.New("read current file for update")
 	// ErrDurabilityUnconfirmed means replacement was visible but not confirmed durable.
 	ErrDurabilityUnconfirmed = errors.New("file was replaced but durability is unconfirmed")
 )
@@ -118,16 +120,16 @@ func UpdateFileOutcome(ctx context.Context, path string, newMode os.FileMode, mu
 	// particular, opening a FIFO here would block instead of checking ctx.
 	info, err := os.Stat(target)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return false, fmt.Errorf("%w: %w", ErrUpdateRead, err)
 	}
 	if err == nil && !info.Mode().IsRegular() {
-		return false, fmt.Errorf("config target must be a regular file: %w", os.ErrInvalid)
+		return false, fmt.Errorf("%w: config target must be a regular file: %w", ErrUpdateRead, os.ErrInvalid)
 	}
 	snapshot, err := LoadSnapshot(ctx, target)
 	if errors.Is(err, os.ErrNotExist) {
 		snapshot = Snapshot{Mode: newMode}
 	} else if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", ErrUpdateRead, err)
 	}
 	updated, err := mutator(snapshot.Data)
 	skip := errors.Is(err, ErrSkipUpdate)

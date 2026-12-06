@@ -14,11 +14,11 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 	site := newSite(t)
 	site.signedIn = map[string]bool{browserValue: true}
 	home := firefoxHome(t,
-		cookieRow{"muse.ai", "hatch_sess", "short-host-value"},
-		cookieRow{".muse.ai", "hatch_sess", browserValue},
-		cookieRow{".muse.ai", "other_session", "must-not-be-sent"},
-		cookieRow{"auth.muse.ai", "hatch_sess", "subdomain-value"},
-		cookieRow{"evilmuse.ai", "hatch_sess", "lookalike-value"},
+		cookieRow{host: "muse.ai", name: "hatch_sess", value: browserValue},
+		cookieRow{host: ".muse.ai", name: "hatch_sess", value: browserValue},
+		cookieRow{host: ".muse.ai", name: "other_session", value: "must-not-be-sent"},
+		cookieRow{host: "auth.muse.ai", name: "hatch_sess", value: "subdomain-value"},
+		cookieRow{host: "evilmuse.ai", name: "hatch_sess", value: "lookalike-value"},
 	)
 	provider := newProvider(t, site, providerSetup{home: home, browsers: true})
 
@@ -51,11 +51,11 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 	}
 	for name, value := range want {
 		if got := post.header.Get(name); got != value {
-			t.Fatalf("POST %s = %q, want %q", name, got, value)
+			t.Fatalf("POST header %s did not match", name)
 		}
 	}
 	if post.method != http.MethodPost || post.body != `[{"includeAgreement":false}]` || !strings.HasPrefix(post.header.Get("User-Agent"), "Mozilla/5.0") {
-		t.Fatalf("POST = %s body=%q", post.method, post.body)
+		t.Fatalf("method=%s body_len=%d body_match=%t", post.method, len(post.body), post.body == `[{"includeAgreement":false}]`)
 	}
 }
 
@@ -103,7 +103,7 @@ func Test_Fetch_unknown_action_ID_rediscovers_once_and_retries_once(t *testing.T
 				t.Fatalf("err=%v error=%v pages=%d posts=%d", err, data.Error, count(requests, http.MethodGet, "/"), count(requests, http.MethodPost, "/"))
 			}
 			if got := requests[len(requests)-1].header.Get("Next-Action"); got != secondActionID {
-				t.Fatalf("retry Next-Action = %q", got)
+				t.Fatal("retry header Next-Action did not match")
 			}
 		})
 	}
