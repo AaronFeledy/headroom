@@ -881,24 +881,25 @@ permits running the unmodified CLI in headless mode, as Google's
 [FAQ](https://antigravity.google/docs/faq) confirms. Headroom uses the CLI
 as-is and never reads Antigravity credentials.
 
-- Each poll runs `agy -p /usage --output-format json --log-file <null device>`
+- Each poll runs `agy usage --json` (CLI 1.5.22 or newer required), the official
+  quota command that does not start a conversation,
   with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `NO_COLOR=1` added to the server's
-  environment, without `USAGE_AUTH_TOKEN`. The run is bounded to 90 seconds, because a cold start can take
-  over a minute. `credentials_path` is ignored.
-- Starting `agy` may also start MCP servers you have configured for it.
+  environment, without `USAGE_AUTH_TOKEN`. The run is bounded to 90 seconds,
+  because a cold start can take over a minute. `credentials_path` is ignored.
 - The binary is `~/.local/bin/agy`, `/opt/homebrew/bin/agy`,
   `/usr/local/bin/agy`, then `PATH`; on Windows,
   `%LOCALAPPDATA%\agy\bin\agy.exe`, then `PATH`. Without it the provider is
   signed out and nothing runs.
-- Antigravity stays opt-in because enabling it runs `agy` every five to thirty
-  minutes, and a failed sign-in can open a browser on Windows.
+- Antigravity stays opt-in because enabling it runs `agy usage --json` every
+  five to thirty minutes, and a failed sign-in can open a browser on Windows.
 - On Unix, each run puts `open` and `xdg-open` commands that fail first on
   `PATH` and names one in `BROWSER`, so a failed silent sign-in can't open a
   browser on every poll. Windows has no such guard.
 - Gemini meters are `session` and `weekly`. Claude and GPT models are
   `session_claude_gpt` and `weekly_claude_gpt`, and any other model group is
   `session_<slug>` and `weekly_<slug>`. Free and AI Plus plans report weekly
-  meters only, and a quota Antigravity marks disabled is left out.
+  meters only, and a quota Antigravity marks disabled is left out. An
+  untouched window has no reset time until it starts.
 - The sign-in command is `agy`.
 
 Exact rules are in the provider package references for

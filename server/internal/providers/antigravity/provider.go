@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,9 +30,13 @@ const (
 	failedMessage      = "Antigravity usage could not be read. Will retry."
 	timeoutMessage     = "Antigravity usage timed out. Will retry."
 	changedMessage     = "Antigravity usage response changed."
+	updateMessage      = "Update the Antigravity CLI to 1.5.22 or newer to read its limits."
 )
 
-var authRequired = []byte("authentication required")
+func signInRequired(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "authentication required") || strings.Contains(text, "please sign in")
+}
 
 // Options configures the Antigravity provider. It never reads or sends the
 // sign-in token; usage comes only from the user's own agy CLI.
@@ -105,8 +108,11 @@ func (p *Provider) Fetch(ctx context.Context) (result usage.UsageData, fetchErr 
 	case err != nil:
 		return ranFailed(data, failedMessage), nil
 	}
+	if output.ExitCode != 0 && strings.Contains(strings.ToLower(string(output.Stderr)), `unexpected argument "usage"`) {
+		return ranFailed(data, updateMessage), nil
+	}
 	decoded, decodeErr := decodeEnvelope(output.Stdout)
-	if bytes.Contains(bytes.ToLower(output.Stderr), authRequired) || (decodeErr == nil && decoded.Status != "SUCCESS" && strings.Contains(strings.ToLower(decoded.Error), string(authRequired))) {
+	if signInRequired(string(output.Stderr)) || (decodeErr == nil && decoded.Status != "SUCCESS" && signInRequired(decoded.Error)) {
 		state = "signed_out"
 		source = nil
 		return ranFailed(data, notSignedInMessage), nil
@@ -141,7 +147,7 @@ func (p *Provider) runUsage(ctx context.Context, binary string) (clirun.Result, 
 	}
 	return p.run(ctx, clirun.Command{
 		Path:    binary,
-		Args:    []string{"-p", "/usage", "--output-format", "json", "--log-file", os.DevNull},
+		Args:    []string{"usage", "--json"},
 		Env:     clirun.Env(os.Environ(), nil, set...),
 		Timeout: runTimeout,
 	})

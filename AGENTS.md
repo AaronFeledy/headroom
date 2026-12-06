@@ -288,10 +288,10 @@ Antigravity is disabled by default and stays opt-in
 (`providers.antigravity.enabled`). Its notice was removed because section 6
 of Google's Antigravity Terms permits running the unmodified CLI headlessly
 and Headroom never reads Antigravity credentials. It stays opt-in because it
-runs `agy` every five to thirty minutes, and on Windows a failed sign-in can
-open a browser. Each poll runs
-`agy -p /usage --output-format json --log-file <null device>` with
-`AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound) and ignores
+runs `agy usage --json` every five to thirty minutes, and on Windows a failed
+sign-in can open a browser. Each poll uses the official quota subcommand
+without starting a conversation (CLI 1.5.22 or newer required), with
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound), and ignores
 `credentials_path`. On Unix, failing `open` and `xdg-open` shims lead `PATH` and
 `BROWSER` so a failed sign-in cannot open a browser; Windows has none. Gemini
 maps to `session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and
