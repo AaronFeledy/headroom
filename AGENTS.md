@@ -234,7 +234,8 @@ upstream.
 WSL servers also check the Windows side. Discovery does not depend on a loopback bind.
 Cursor and Muse share the browser profile list and cookie reader in
 `server/internal/browsercookie`; a change there must leave Cursor's candidate
-names and order unchanged.
+names and order unchanged. Firefox stores cookie expiry in milliseconds from
+schema 16 onward, and in seconds in older schemas.
 
 OpenCode Go reads the OpenCode CLI's credential store read-only and rereads it
 every poll without a cache; never write, refresh, or rotate it, including console
@@ -291,10 +292,10 @@ Antigravity is disabled by default and stays opt-in
 (`providers.antigravity.enabled`). Its notice was removed because section 6
 of Google's Antigravity Terms permits running the unmodified CLI headlessly
 and Headroom never reads Antigravity credentials. It stays opt-in because it
-runs `agy` every five to thirty minutes, and on Windows a failed sign-in can
-open a browser. Each poll runs
-`agy -p /usage --output-format json --log-file <null device>` with
-`AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound) and ignores
+runs `agy usage --json` every five to thirty minutes, and on Windows a failed
+sign-in can open a browser. Each poll uses the official quota subcommand
+without starting a conversation (CLI 1.5.22 or newer required), with
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound), and ignores
 `credentials_path`. On Unix, failing `open` and `xdg-open` shims lead `PATH` and
 `BROWSER` so a failed sign-in cannot open a browser; Windows has none. Gemini
 maps to `session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and
@@ -315,6 +316,9 @@ profiles from WSL (only with `browser_credentials`, default true; Chromium
 profiles are detected, never decrypted), then a value a desktop pushed through
 `PUT /api/v1/providers/muse/credentials` (memory only, SSH-allowlisted, sent by
 the Windows credential helper's `muse` request under the Cursor sharing rules).
+For Muse, ignore partitioned and first-party-isolated Firefox cookies. A profile
+with distinct unexpired `hatch_sess` values for path `/` after that filter is
+`unreadable`: send neither and try the next source.
 The action ID lives in memory only after a reply parses; a 400, 404, or 409
 permits one rediscovery and one retry, then the reading reports that muse.ai
 changed. After every attempt, answered or not, the next scheduled poll is a random
@@ -473,8 +477,9 @@ dashboard with no card names the reason: every provider off, first reading
 pending, no account found (at least one `not_found` row that isn't hidden,
 listed with its command and **Open** link, or with the where-to-sign-in lines
 only when it has neither), or every card hidden, each with an action that opens
-Settings at Providers. An older server with no rows keeps the "No providers
-enabled" copy.
+Settings at Providers. With no rows at all, the dashboard shows "Checking your
+providers" and no action while the capability is `unknown`; `unsupported`,
+`insecure`, and `unavailable` keep the "No providers enabled" copy.
 
 The directory GET and the on/off PUT are sent only over a verified transport,
 checked before a request is built: Ready on the current connection generation

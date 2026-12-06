@@ -31,7 +31,7 @@ func Test_ProviderControl_rejects_FIFO_instead_of_waiting_for_a_writer(t *testin
 		}
 	})
 	control.timeout = 250 * time.Millisecond
-	if _, err := control.SetEnabled(t.Context(), requestMuse(t)); !errors.Is(err, accountconfig.ErrConfigUnwritable) {
-		t.Fatalf("FIFO edit = %v, want config_unwritable rather than a timeout", err)
+	if _, err := control.SetEnabled(t.Context(), requestMuse(t)); !errors.Is(err, accountconfig.ErrConfigUnreadable) {
+		t.Fatalf("FIFO edit = %v, want config_unreadable rather than a timeout", err)
 	}
 }

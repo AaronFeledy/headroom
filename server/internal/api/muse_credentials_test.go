@@ -37,7 +37,9 @@ func Test_MuseCredentials_accepts_bare_value_or_pair_and_refetches_once(t *testi
 			handler.ServeHTTP(rec, req)
 
 			// Then
-			assertStatus(t, rec, http.StatusOK)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d want=%d body_len=%d", rec.Code, http.StatusOK, rec.Body.Len())
+			}
 			var response struct {
 				Provider  string `json:"provider"`
 				Refetched bool   `json:"refetched"`
@@ -46,10 +48,10 @@ func Test_MuseCredentials_accepts_bare_value_or_pair_and_refetches_once(t *testi
 				} `json:"usage"`
 			}
 			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Provider != "Muse" || !response.Refetched || response.Usage.ProviderName != "Muse" {
-				t.Fatalf("response = %s (%v)", rec.Body.String(), err)
+				t.Fatalf("status=%d body_len=%d decoded=%t provider_match=%t refetched=%t usage_provider_match=%t", rec.Code, rec.Body.Len(), err == nil, response.Provider == "Muse", response.Refetched, response.Usage.ProviderName == "Muse")
 			}
 			if muse.value != "opaque.Value-1~" || muse.sourceName != tt.source || cache.refetches != 1 {
-				t.Fatalf("setter value ok=%v source=%q refetches=%d", muse.value == "opaque.Value-1~", muse.sourceName, cache.refetches)
+				t.Fatalf("setter value_match=%t source_match=%t refetches=%d", muse.value == "opaque.Value-1~", muse.sourceName == tt.source, cache.refetches)
 			}
 			if strings.Contains(rec.Body.String(), "opaque.Value") {
 				t.Fatal("response echoed the cookie")
@@ -80,7 +82,9 @@ func Test_MuseCredentials_rejects_values_that_could_add_cookies_or_other_credent
 			handler.ServeHTTP(rec, req)
 
 			// Then
-			assertStatus(t, rec, http.StatusBadRequest)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d want=%d body_len=%d", rec.Code, http.StatusBadRequest, rec.Body.Len())
+			}
 			if muse.calls != 0 || cache.refetches != 0 {
 				t.Fatalf("setter calls=%d refetches=%d", muse.calls, cache.refetches)
 			}
@@ -99,5 +103,7 @@ func Test_MuseCredentials_not_found_while_muse_is_disabled(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 
 	// Then
-	assertStatus(t, rec, http.StatusNotFound)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status=%d want=%d body_len=%d", rec.Code, http.StatusNotFound, rec.Body.Len())
+	}
 }

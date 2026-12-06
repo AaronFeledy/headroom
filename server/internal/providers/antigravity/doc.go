@@ -5,9 +5,10 @@
 //
 // Headroom never opens, decodes, refreshes, or sends Antigravity credentials
 // and never calls Google's private APIs. Each poll runs
-// `agy -p /usage --output-format json --log-file <null device>` with these
-// fixed arguments only. Section 6 of Google's Antigravity Terms explicitly
-// permits running the unmodified CLI in headless mode, and Google's FAQ says
+// `agy usage --json` with these fixed arguments only (CLI 1.5.22 or newer
+// required). This checks quotas without starting a conversation. Section 6
+// of Google's Antigravity Terms explicitly permits running the unmodified
+// CLI in headless mode, and Google's FAQ says
 // the same, so enabling the provider needs no terms acknowledgement. It is
 // still disabled by default and runs only after providers.antigravity.enabled
 // is set, because it then starts agy every five to thirty minutes and Windows
@@ -30,8 +31,10 @@
 // # Mapping
 //
 // The envelope's status must be SUCCESS and command.name usage. "authentication
-// required" in the reported error or stderr is signed_out; every other failure
-// is FailureOther with a fixed message, and no CLI text is logged or returned.
+// required" or "please sign in" in the reported error or stderr is signed_out;
+// an unsupported usage subcommand asks the user to update the CLI. Every
+// failure is FailureOther with a fixed message, and no CLI text is logged
+// or returned.
 // command.data.groups[].buckets[] with window "5h" map to the session family
 // and "weekly" to the weekly family; other windows are ignored. The bucket id
 // without its -5h or -weekly suffix names the meter: gemini is bare session or
@@ -39,7 +42,8 @@
 // session_<slug> or weekly_<slug> with [^a-z0-9]+ replaced by _. The label is
 // "Gemini", "Claude and GPT", or another group's reported name, plus " 5-Hour"
 // or " Weekly". Utilization is
-// (1 - remaining_fraction) * 100, clamped; reset_time is RFC3339. A disabled
+// (1 - remaining_fraction) * 100, clamped; reset_time is RFC3339. The Unix
+// epoch means the window has not started and maps to null. A disabled
 // bucket or one without remaining_fraction is omitted, so free accounts show
 // only their weekly meters.
 //

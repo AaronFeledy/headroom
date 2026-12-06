@@ -628,7 +628,8 @@ the effective config, and `headroom providers disable <id>` or
 `headroom providers enable <id>` to change it. The provider API can instead make
 the change on a running server. An environment override locks that provider's
 setting against both CLI and API edits. If the server cannot save its config,
-the API refuses the change and leaves runtime state alone. If options used to
+the API refuses the change and leaves runtime state alone; if it cannot
+read the config, it answers `config_unreadable` and changes nothing. If options used to
 construct a provider have changed since its client was built, the API refuses
 to turn it on with `restart_required`; restart the server first. An armed
 automatic reset (or a spend still in progress) blocks disabling Claude or
@@ -885,24 +886,25 @@ permits running the unmodified CLI in headless mode, as Google's
 [FAQ](https://antigravity.google/docs/faq) confirms. Headroom uses the CLI
 as-is and never reads Antigravity credentials.
 
-- Each poll runs `agy -p /usage --output-format json --log-file <null device>`
+- Each poll runs `agy usage --json` (CLI 1.5.22 or newer required), the official
+  quota command that does not start a conversation,
   with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `NO_COLOR=1` added to the server's
-  environment, without `USAGE_AUTH_TOKEN`. The run is bounded to 90 seconds, because a cold start can take
-  over a minute. `credentials_path` is ignored.
-- Starting `agy` may also start MCP servers you have configured for it.
+  environment, without `USAGE_AUTH_TOKEN`. The run is bounded to 90 seconds,
+  because a cold start can take over a minute. `credentials_path` is ignored.
 - The binary is `~/.local/bin/agy`, `/opt/homebrew/bin/agy`,
   `/usr/local/bin/agy`, then `PATH`; on Windows,
   `%LOCALAPPDATA%\agy\bin\agy.exe`, then `PATH`. Without it the provider is
   signed out and nothing runs.
-- Antigravity stays opt-in because enabling it runs `agy` every five to thirty
-  minutes, and a failed sign-in can open a browser on Windows.
+- Antigravity stays opt-in because enabling it runs `agy usage --json` every
+  five to thirty minutes, and a failed sign-in can open a browser on Windows.
 - On Unix, each run puts `open` and `xdg-open` commands that fail first on
   `PATH` and names one in `BROWSER`, so a failed silent sign-in can't open a
   browser on every poll. Windows has no such guard.
 - Gemini meters are `session` and `weekly`. Claude and GPT models are
   `session_claude_gpt` and `weekly_claude_gpt`, and any other model group is
   `session_<slug>` and `weekly_<slug>`. Free and AI Plus plans report weekly
-  meters only, and a quota Antigravity marks disabled is left out.
+  meters only, and a quota Antigravity marks disabled is left out. An
+  untouched window has no reset time until it starts.
 - The sign-in command is `agy`.
 
 Exact rules are in the provider package references for
@@ -943,6 +945,10 @@ notice below and run `headroom providers enable muse --accept-terms`.
   `Firefox (Windows)`), then a sign-in a desktop shared through
   `PUT /api/v1/providers/muse/credentials`. A shared sign-in is kept in memory
   only and is lost when the server restarts.
+- Headroom ignores partitioned and first-party-isolated Firefox cookies. If
+  different unexpired `hatch_sess` values for path `/` remain in a profile,
+  Headroom reports it as `unreadable` and tries the next source without
+  sending either value. Identical values are accepted.
 - Chrome, Edge, Brave, and Chromium profiles are detected but their cookies are
   never decrypted; `checked` reports them as `encrypted`.
 - `providers.muse.browser_credentials` (or
