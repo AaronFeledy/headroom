@@ -10,11 +10,16 @@ if (!OperatingSystem.IsWindows())
 if (args.Length != 1 || !File.Exists(args[0])) return 2;
 var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-var profiles = Path.Combine(roaming, "Mozilla", "Firefox", "Profiles");
+// Refuse any entry in Firefox's root: its INI files can point outside Profiles.
+var mozilla = Path.Combine(roaming, "Mozilla");
+var mozillaExisted = Directory.Exists(mozilla);
+var firefox = Path.Combine(mozilla, "Firefox");
+var firefoxExisted = Directory.Exists(firefox);
+var profiles = Path.Combine(firefox, "Profiles");
 var discoveryRoots = new[] {
     Path.Combine(local, "Google", "Chrome", "User Data"),
     Path.Combine(local, "Microsoft", "Edge", "User Data"),
-    Path.Combine(local, "BraveSoftware", "Brave-Browser", "User Data"), profiles
+    Path.Combine(local, "BraveSoftware", "Brave-Browser", "User Data"), firefox
 };
 if (discoveryRoots.Any(path => Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any()))
     throw new Exception("Refusing to run the packaged helper fixture where an existing browser profile could be discovered.");
@@ -24,7 +29,7 @@ try
 {
     Directory.CreateDirectory(profile);
     var database = Path.Combine(profile, "cookies.sqlite");
-    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database }.ToString()))
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Pooling = false }.ToString()))
     {
         connection.Open();
         using var command = connection.CreateCommand();
@@ -42,6 +47,11 @@ try
 finally
 {
     try { Directory.Delete(profile, true); } catch { }
+    try { Directory.Delete(profiles); } catch { }
+    if (!firefoxExisted)
+        try { Directory.Delete(firefox); } catch { }
+    if (!mozillaExisted)
+        try { Directory.Delete(mozilla); } catch { }
     try { Directory.Delete(snapshots, true); } catch { }
 }
 

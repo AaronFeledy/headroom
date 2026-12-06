@@ -158,8 +158,11 @@ func Test_PostPoll_rate_limit_cooldown_does_not_notify(t *testing.T) {
 	}
 	requireNoObservation(t, observed)
 
-	state.fetchMu.Lock()
-	_, fetched := state.pollAndRelease(context.Background(), p.clock.Now)
+	snapshot, _ := p.enabledState("Claude")
+	if !snapshot.reserve() {
+		t.Fatal("reservation rejected")
+	}
+	_, fetched := snapshot.pollAndRelease(context.Background(), p.clock.Now)
 	if fetched {
 		t.Fatal("cached cooldown return reported a fetch")
 	}

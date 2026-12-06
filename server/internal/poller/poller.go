@@ -116,7 +116,16 @@ func (p *Poller) notifyAfterPoll(state enabledSnapshot, entry Entry) {
 		return
 	}
 	reading := copyEntry(entry)
-	deliver := func() { observer(state.name, reading) }
+	// The check at delivery is the announcement boundary: a toggle while the
+	// delivery was queued supersedes the reading.
+	deliver := func() {
+		p.mu.RLock()
+		current := state.currentLocked()
+		p.mu.RUnlock()
+		if current {
+			observer(state.name, reading)
+		}
+	}
 	if p.launchObserver != nil {
 		p.launchObserver(deliver)
 		return

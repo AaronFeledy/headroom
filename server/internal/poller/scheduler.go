@@ -139,15 +139,34 @@ func (p *Poller) launch(s enabledSnapshot, scheduled bool) {
 	}()
 }
 
-func (s *providerState) release() {
+func (s enabledSnapshot) release() {
 	s.owner.mu.Lock()
+	defer s.owner.mu.Unlock()
+	s.releaseLocked()
+}
+
+func (s enabledSnapshot) releaseLocked() {
+	p := s.owner
 	s.fetchMu.Unlock()
+	// A look owns its fetch outside any refresh round.
 	if s.lookInFlight {
 		s.lookInFlight = false
-	} else {
-		delete(s.owner.round, s)
+		return
 	}
-	s.owner.mu.Unlock()
+	if !p.round[s.providerState] {
+		return
+	}
+	if s.currentLocked() || !s.enabled || p.serviceCtx == nil || p.serviceCtx.Err() != nil {
+		delete(p.round, s.providerState)
+		return
+	}
+	// A refresh joined an older generation's fetch (or an unvalidated
+	// blocking reservation). Hand the round to the current generation.
+	// If a blocking caller acquired the lock first, its release handles it.
+	current := enabledSnapshot{s.providerState, s.providerState.generation}
+	if current.tryReserveLocked() == reservationGranted {
+		p.launch(current, false) // A refresh round stays manual-class.
+	}
 }
 
 func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usage.FetchFailure, responded bool) {

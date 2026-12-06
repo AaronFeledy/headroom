@@ -745,7 +745,8 @@ jobs:
             (Join-Path $localData 'Google/Chrome/User Data'),
             (Join-Path $localData 'Microsoft/Edge/User Data'),
             (Join-Path $localData 'BraveSoftware/Brave-Browser/User Data'),
-            (Join-Path $roamingData 'Mozilla/Firefox/Profiles')
+            # Firefox discovers profiles through INI files at the root, too.
+            (Join-Path $roamingData 'Mozilla/Firefox')
           )
           $quarantineSuffix = '.headroom-fixture-' + [guid]::NewGuid().ToString('N')
           $movedProfiles = @()

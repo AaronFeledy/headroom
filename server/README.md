@@ -628,7 +628,8 @@ the effective config, and `headroom providers disable <id>` or
 `headroom providers enable <id>` to change it. The provider API can instead make
 the change on a running server. An environment override locks that provider's
 setting against both CLI and API edits. If the server cannot save its config,
-the API refuses the change and leaves runtime state alone. If options used to
+the API refuses the change and leaves runtime state alone; if it cannot
+read the config, it answers `config_unreadable` and changes nothing. If options used to
 construct a provider have changed since its client was built, the API refuses
 to turn it on with `restart_required`; restart the server first. An armed
 automatic reset (or a spend still in progress) blocks disabling Claude or
@@ -943,6 +944,10 @@ notice below and run `headroom providers enable muse --accept-terms`.
   `Firefox (Windows)`), then a sign-in a desktop shared through
   `PUT /api/v1/providers/muse/credentials`. A shared sign-in is kept in memory
   only and is lost when the server restarts.
+- Headroom ignores partitioned and first-party-isolated Firefox cookies. If
+  different unexpired `hatch_sess` values for path `/` remain in a profile,
+  Headroom reports it as `unreadable` and tries the next source without
+  sending either value. Identical values are accepted.
 - Chrome, Edge, Brave, and Chromium profiles are detected but their cookies are
   never decrypted; `checked` reports them as `encrypted`.
 - `providers.muse.browser_credentials` (or

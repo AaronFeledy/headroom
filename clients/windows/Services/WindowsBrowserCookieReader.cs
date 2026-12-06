@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -220,10 +221,24 @@ public class WindowsBrowserCookieReader : IBrowserCookieReader
         using var connection = OpenReadOnlyCookieDatabase(snapshot.DatabasePath);
         connection.Open();
         using var command = connection.CreateCommand();
+        long? version;
+        if (firefox)
+        {
+            command.CommandText = "PRAGMA user_version";
+            version = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            version = ReadChromiumVersion(command);
+            if (version == null) return new(null, "unreadable");
+        }
+        var time = _options.UtcNow();
+        var now = firefox ? (version >= 16 ? time.ToUnixTimeMilliseconds() : time.ToUnixTimeSeconds())
+            : ChromiumTimestamp(time);
+        var requiresHostHash = !firefox && version >= 24;
         command.CommandText = firefox
             ? $"SELECT host, name, value, expiry FROM moz_cookies WHERE {query.FirefoxWhere} ORDER BY LENGTH(host) DESC, expiry DESC, lastAccessed DESC"
             : $"SELECT host_key, name, encrypted_value, expires_utc FROM cookies WHERE {query.ChromiumWhere} ORDER BY LENGTH(host_key) DESC, expires_utc DESC";
-        var now = firefox ? _options.UtcNow().ToUnixTimeSeconds() : ChromiumTimestamp(_options.UtcNow());
         using var reader = command.ExecuteReader();
         var cookies = new Dictionary<string, string>(StringComparer.Ordinal);
         var expired = false;
@@ -241,7 +256,20 @@ public class WindowsBrowserCookieReader : IBrowserCookieReader
             else
             {
                 var encryptedValue = (byte[])reader[2];
-                try { value = DecryptCookieValue(encryptedValue, masterKey); }
+                if (encryptedValue.Length == 0) continue;
+                try
+                {
+                    var plaintext = DecryptCookieBytes(encryptedValue, masterKey);
+                    if (plaintext == null) value = null;
+                    else if (!requiresHostHash) value = Encoding.UTF8.GetString(plaintext);
+                    else
+                    {
+                        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(reader.GetString(0)));
+                        value = plaintext.Length >= hash.Length && plaintext.AsSpan(0, hash.Length).SequenceEqual(hash)
+                            ? Encoding.UTF8.GetString(plaintext.AsSpan(hash.Length))
+                            : null;
+                    }
+                }
                 catch { value = null; }
                 if (value == null) encrypted = true;
             }
@@ -292,37 +320,31 @@ public class WindowsBrowserCookieReader : IBrowserCookieReader
         return _options.Unprotect(encryptedKey.AsSpan(5).ToArray());
     }
 
-    private string? DecryptCookieValue(byte[] encryptedValue, byte[] masterKey)
+    private static long? ReadChromiumVersion(SqliteCommand command)
     {
-        if (encryptedValue.Length == 0) return string.Empty;
+        command.CommandText = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'meta' COLLATE NOCASE";
+        if (command.ExecuteScalar() == null) return 0;
+        command.CommandText = "SELECT value FROM meta WHERE key = 'version'";
+        var version = Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        return long.TryParse(version, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : null;
+    }
+
+    private byte[]? DecryptCookieBytes(byte[] encryptedValue, byte[] masterKey)
+    {
         var prefix = encryptedValue.Length >= 3 ? Encoding.ASCII.GetString(encryptedValue, 0, 3) : string.Empty;
         if (prefix == "v20") return null;
         if (prefix is "v10" or "v11")
         {
             if (encryptedValue.Length < 31 || masterKey.Length is not (16 or 24 or 32)) return null;
-            try
-            {
-                var nonce = encryptedValue.AsSpan(3, 12);
-                var cipherText = encryptedValue.AsSpan(15, encryptedValue.Length - 31);
-                var tag = encryptedValue.AsSpan(encryptedValue.Length - 16, 16);
-                var plainText = new byte[cipherText.Length];
-                using var aesGcm = new AesGcm(masterKey, 16);
-                aesGcm.Decrypt(nonce, cipherText, tag, plainText);
-                return Encoding.UTF8.GetString(plainText);
-            }
-            catch (CryptographicException)
-            {
-                return null;
-            }
+            var nonce = encryptedValue.AsSpan(3, 12);
+            var cipherText = encryptedValue.AsSpan(15, encryptedValue.Length - 31);
+            var tag = encryptedValue.AsSpan(encryptedValue.Length - 16, 16);
+            var plaintext = new byte[cipherText.Length];
+            using var aesGcm = new AesGcm(masterKey, 16);
+            aesGcm.Decrypt(nonce, cipherText, tag, plaintext);
+            return plaintext;
         }
-        try
-        {
-            return Encoding.UTF8.GetString(_options.Unprotect(encryptedValue));
-        }
-        catch (CryptographicException)
-        {
-            return null;
-        }
+        return _options.Unprotect(encryptedValue);
     }
 
     private static IReadOnlyList<string> EnumerateCookieDatabases(string userDataPath) =>
