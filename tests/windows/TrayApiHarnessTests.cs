@@ -254,7 +254,8 @@ internal sealed partial class TrayApiHarnessTests
 
     public Task Test_DebugServiceRedactsGrokSsoCookie()
     {
-        AssertEqual("cookie sso=[redacted]", DebugService.Redact("cookie sso=secret-value"));
+        if (!string.Equals("cookie sso=[redacted]", DebugService.Redact("cookie sso=secret-value"), StringComparison.Ordinal))
+            throw new InvalidOperationException("Grok SSO redaction output differed from the expected text.");
         return Task.CompletedTask;
     }
 
