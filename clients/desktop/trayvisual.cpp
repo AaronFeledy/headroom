@@ -35,8 +35,9 @@ QString statusText(TrayVisual::Kind kind) {
 }
 
 TrayVisual::Model TrayVisual::build(const QVariantMap &state, const QVariantList &providers, const QString &shown,
-                                  const QString &meter, const Assessment &assessment, const QDateTime &now) {
+                                  const QString &meter, const Assessment &assessment, const QDateTime &now, bool remaining) {
     Model result;
+    result.remaining = remaining;
     result.provider = shown;
     result.kind = Kind::Idle;
     QString resetText, label;
@@ -88,7 +89,9 @@ TrayVisual::Model TrayVisual::build(const QVariantMap &state, const QVariantList
     const QString name = shown.isEmpty() ? "Headroom" : Usage::displayName(shown);
     if (isMeter(result.kind)) {
         const QString meterName = label.isEmpty() ? name : name + " · " + label;
-        result.tooltip = QString("%1 · %2% used\n%3").arg(meterName).arg(qRound(result.used)).arg(resetText);
+        const int used = qRound(result.used);
+        result.tooltip = QString("%1 · %2% %3\n%4").arg(meterName).arg(remaining ? qMax(0, 100 - used) : used)
+            .arg(remaining ? "left" : "used", resetText);
         const auto highest = Usage::WarningLevel(qMax(int(result.level), int(result.secondary)));
         if (highest != Usage::WarningLevel::Normal) result.tooltip += " · " + Usage::warningName(highest);
     } else if (result.kind == Kind::Idle && shown.isEmpty() && status == "ready")

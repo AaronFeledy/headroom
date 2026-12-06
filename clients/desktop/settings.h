@@ -19,6 +19,8 @@ struct DesktopSettings {
     // "first" shows the first provider in the order; "constrained" follows
     // the provider closest to a limit.
     QString trayProvider = "first";
+    // Meters and the tray show the allowance left instead of the allowance used.
+    bool showRemaining = false;
     QString primary = "Claude";
     QStringList order;
     // Row keys whose card the user hid until that provider signs in again.
@@ -47,6 +49,7 @@ public:
     QString save(const DesktopSettings &settings, bool explicitUserSave = false);
     QString saveOrder(const QStringList &order, const QString &primary);
     QString saveHiddenProviders(const QStringList &hidden);
+    QString saveShowRemaining(bool enabled);
     QString saveStartupPreference(bool enabled);
     QString completeStartupMigration();
     QString saveWindowSize(const QSize &size);

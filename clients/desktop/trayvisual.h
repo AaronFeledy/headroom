@@ -17,6 +17,8 @@ struct Model {
     bool unread = false;
     double used = -1;
     double expected = -1;
+    // The ring and tooltip show the allowance left; used and expected stay as reported.
+    bool remaining = false;
     Usage::WarningLevel level = Usage::WarningLevel::Normal;
     Usage::WarningLevel secondary = Usage::WarningLevel::Normal;
     // Whether each successfully read provider has a Critical meter, including
@@ -32,7 +34,7 @@ using Assessment = std::function<QVariantMap(const QString &, const QVariantMap 
 // The ring shows the shown provider's percent meter with id `meter`, or its
 // first percent meter when `meter` is empty or absent.
 Model build(const QVariantMap &state, const QVariantList &providers, const QString &shown, const QString &meter,
-            const Assessment &assessment, const QDateTime &now = QDateTime::currentDateTimeUtc());
+            const Assessment &assessment, const QDateTime &now = QDateTime::currentDateTimeUtc(), bool remaining = false);
 // Percentage points a provider in the same tier must lead by to take the tray.
 constexpr double SwitchMargin = 5;
 struct Selection {
