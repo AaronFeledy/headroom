@@ -222,6 +222,28 @@ private slots:
         QCOMPARE(notifications.unreadCount(), 0);
         QVERIFY(notifications.presented().isEmpty());
     }
+    void mutedEarlyResetAdvancesBaselineWithoutMutingPeersOrUpdates() {
+        Notifications notifications;
+        QSignalSpy native(&notifications, &Notifications::desktopNotification);
+        const auto now = time();
+        const auto reset = now.addDays(1);
+        const auto readings = [&](double used) {
+            return QVariantList{provider({bucket(used, reset)}, "Claude"), provider({bucket(used, reset)}, "Codex")};
+        };
+        notifications.observeUsage(readings(42), true, now);
+        notifications.observeUsage(readings(0), true, now.addSecs(60), {}, {"Claude"});
+        QCOMPARE(native.size(), 1);
+        QVERIFY(native.first()[0].toString().startsWith("ChatGPT"));
+
+        notifications.observeUpdate("available", "99.0.0", {}, true);
+        QCOMPARE(native.size(), 2);
+        notifications.observeUsage(readings(0), true, now.addSecs(120));
+        QCOMPARE(native.size(), 2);
+        notifications.observeUsage(readings(10), true, now.addSecs(180));
+        notifications.observeUsage(readings(0), true, now.addSecs(240));
+        QCOMPARE(native.size(), 4);
+        QVERIFY(native[2][0].toString().startsWith("Claude"));
+    }
     void bankedResetBaselinesAreIndependent() {
         Notifications notifications;
         QSignalSpy native(&notifications, &Notifications::desktopNotification);

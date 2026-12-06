@@ -20,7 +20,7 @@ Rectangle {
     readonly property string readingAge: { card.clock; return backend.readingAgeLabel(provider.last_reading_at || 0) }
     readonly property var loginCopy: { backend.settings; return backend.loginCopy(provider) }
     readonly property bool hasAuthCopy: !!loginCopy.title
-    // Only a lost sign-in may be hidden; the sign-in copy already explains it.
+    // A lost sign-in also offers an inline hide-until-sign-in action.
     readonly property string authState: (provider.auth && provider.auth.state) || ""
     readonly property bool signInCard: authState === "signed_out" || authState === "expired"
     readonly property bool cursorLoginRequired: failed && providerType === "Cursor"
@@ -327,6 +327,11 @@ Rectangle {
                             // A tray that follows the closest limit doesn't take its provider from the order.
                             text: backend.settings.trayProvider === "constrained" ? "Move to top" : "Move to top / use in tray"
                             onTriggered: backend.setPrimary(card.name)
+                        }
+                        MenuItem {
+                            objectName: "providerMenuHide_" + card.name
+                            text: "Hide card"
+                            onTriggered: backend.hideProvider(card.name)
                         }
                     }
                 }

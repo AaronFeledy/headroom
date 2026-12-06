@@ -21,7 +21,7 @@ class TraySelectionTest : public QObject {
             {"resets_at", QDateTime::fromString("2026-09-08T12:00:00Z", Qt::ISODate).addSecs(remaining).toString(Qt::ISODate)}};
     }
     static QVariantMap byTier(const QString &, const QVariantMap &bucket) { return {{"severity", bucket["tier"]}}; }
-    static QByteArray snapshotWithAbsentClaude(double claudeWeekly, double codexWeekly = 41) {
+    static QByteArray visibilitySnapshot(double claudeWeekly, double codexWeekly = 41, bool claudeAbsent = true) {
         auto rows = QJsonDocument::fromJson(TestUsage::snapshot()).array();
         for (int i = 0; i < 2; ++i) {
             auto row = rows[i].toObject();
@@ -33,7 +33,7 @@ class TraySelectionTest : public QObject {
                 buckets[b] = bucket;
             }
             row["buckets"] = buckets;
-            if (i == 0) row["account_presence"] = "absent";
+            if (i == 0) row["account_presence"] = claudeAbsent ? "absent" : "present";
             rows[i] = row;
         }
         return QJsonDocument(rows).toJson();
@@ -107,7 +107,7 @@ private slots:
     }
     void firstVisibleProviderDrivesTheTray() {
         QTemporaryDir dir; QVERIFY(dir.isValid());
-        ControllerFixture controller(dir.filePath("settings.json"), snapshotWithAbsentClaude(20));
+        ControllerFixture controller(dir.filePath("settings.json"), visibilitySnapshot(20));
         QTRY_COMPARE(controller.providers().size(), 4);
         QCOMPARE(controller.visibleProviders().size(), 3);
         QCOMPARE(controller.primary(), QStringLiteral("Codex"));
@@ -121,10 +121,32 @@ private slots:
         QVERIFY(settings.write(QByteArrayLiteral("{\"schemaVersion\":1,\"connectionMode\":\"local\",\"trayProvider\":\"constrained\"}")) > 0);
         settings.close();
         // The absent row would win every comparison if it were still a candidate.
-        ControllerFixture controller(path, snapshotWithAbsentClaude(100, 90));
+        ControllerFixture controller(path, visibilitySnapshot(100, 90));
         QTRY_COMPARE(controller.visibleProviders().size(), 3);
         QCOMPARE(controller.primary(), QStringLiteral("Codex"));
         QCOMPARE(controller.trayProvider(), QStringLiteral("Codex"));
+    }
+    void trayReplacesPinnedCard_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("first") << QString("first");
+        QTest::newRow("constrained") << QString("constrained");
+    }
+    void trayReplacesPinnedCard() {
+        QFETCH(QString, mode);
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto path = dir.filePath("settings.json");
+        const auto snapshot = visibilitySnapshot(100, 90, false);
+        ControllerFixture controller(path, snapshot);
+        QVERIFY(controller.saveSettings({{"trayProvider", mode}}).isEmpty());
+        QTRY_COMPARE(controller.trayProvider(), QString("Claude"));
+
+        QVERIFY(controller.hideProvider("Claude"));
+        QCOMPARE(controller.trayProvider(), QString("Codex"));
+        controller.replaceSnapshot(snapshot);
+        QCOMPARE(controller.trayProvider(), QString("Codex"));
+        ControllerFixture restarted(path, snapshot);
+        QVERIFY(restarted.trayProvider() != "Claude");
+        QTRY_COMPARE(restarted.trayProvider(), QString("Codex"));
     }
 };
 QTEST_MAIN(TraySelectionTest)

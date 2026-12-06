@@ -369,8 +369,9 @@ and currently valid Grok `reset_inventory` windows), unused weekly allowance
 Weekly and session reminders include Antigravity's per-group meters.
 They run after the banked-count observe and before early-reset detection, on
 snapshots, credential recoveries, and the 30-second tick while Ready, and make no
-requests. Disabled reminders are recorded silently so enabling never replays
-them. The ledger `<settings basename>.reminders.json` beside `settings.json`
+requests. Disabled reminders and reminders for pinned hidden rows are recorded
+silently so enabling reminders or showing a card never replays them. The
+ledger `<settings basename>.reminders.json` beside `settings.json`
 stores only a hashed scope (row key and account fingerprint), type, meter,
 boundary, and phase bits; it matches boundaries within 60 seconds, keeps two
 days and at most 512 records, is owner-only, replaces a corrupt file, leaves a
@@ -407,10 +408,17 @@ under a newer schema. Absent rows remain in the API: Home Assistant indexes and
 the desktop's Cursor and Muse browser-sign-in pushes depend on them, and absent providers
 never make `/api/v1/health` degraded. Clients treat a missing or unknown value as
 present. The desktop and CLI text dashboard hide absent rows; the desktop also
-excludes them from the tray, attention count, and filter, and keeps every row
-for IPC, credential sharing, notifications, and resets. Its `hiddenProviders`
-setting (saved like the order, outside the `saveSettings` patch map) hides a
-signed-out or expired card until that row signs in again.
+excludes them from the tray, attention count, and filter. The desktop keeps
+every row for IPC, credential sharing, and resets. Hiding a present row with
+`signed_out` or `expired` auth adds its key to `hiddenProviders` until it signs
+in; hiding any other present row adds its key to `pinnedHiddenProviders` until
+explicitly shown. `providerStatus` describes reported rows only. Settings lists
+saved hides with no current row in a separate section after the reported rows.
+Show removes the key from both lists even without a row or connection.
+Both lists are saved outside the `saveSettings` patch map with no schema
+version change. Pinned hidden rows still advance their warning, early reset,
+banked-count, and reminder baselines without posting those notices. Automatic
+reset outcomes and app update notices are unchanged.
 
 Additive `usage_details` and nullable bucket `measurement` are defined in
 `server/internal/usage/details.go` and `types.go`. Preserve legacy fields, stable

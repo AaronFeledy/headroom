@@ -25,6 +25,9 @@ Popup {
         if (seconds % 60 === 0) return (seconds / 60) + " minutes"
         return seconds + " seconds"
     }
+    function hideLabel(mode: string): string {
+        return mode === "pinned" ? "Hidden" : "Hidden until you sign in"
+    }
     function saveAndConnect() {
         error.text = backend.saveSettings({
             mode: localMode.checked ? "local" : (sshMode.checked ? "ssh" : "remote"),
@@ -69,6 +72,13 @@ Popup {
         }
     }
     component Caption: Text { color: Theme.foreground; font.pixelSize: 12; font.weight: Font.Medium }
+    component ShowProviderButton: ActionButton {
+        required property string rowKey
+        required property string providerLabel
+        text: "Show"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+        Accessible.name: "Show " + providerLabel + " card"
+        onClicked: backend.showProvider(rowKey)
+    }
     component ConnectionMode: RadioButton {
         id: choice
         implicitHeight: 32; font.pixelSize: 12
@@ -182,10 +192,12 @@ Popup {
                 }
                 ColumnLayout {
                     objectName: "providerSettingsList"
-                    visible: backend.state.status === "ready"
+                    visible: providerSettingsRows.count > 0
                     Layout.fillWidth: true; spacing: 10
                     Repeater {
-                        model: backend.providerStatus
+                        id: providerSettingsRows
+                        model: backend.state.status === "ready" ? backend.providerStatus
+                            : backend.providerStatus.filter(row => row.hidden)
                         delegate: ColumnLayout {
                             required property var modelData
                             objectName: "providerSetting_" + modelData.provider_name
@@ -199,17 +211,25 @@ Popup {
                                 }
                                 Text {
                                     objectName: "providerSettingStatus_" + modelData.provider_name
-                                    text: modelData.status_text; textFormat: Text.PlainText
-                                    color: modelData.status === "connected" ? Theme.green
-                                        : modelData.status === "hidden" ? Theme.comment : Theme.orange
+                                    text: modelData.status_text + (modelData.hidden ? "\n" + panel.hideLabel(modelData.hide_mode) : "")
+                                    textFormat: Text.PlainText
+                                    horizontalAlignment: Text.AlignRight
+                                    color: modelData.hidden ? Theme.muted
+                                        : modelData.status === "connected" ? Theme.green : Theme.orange
                                     font.pixelSize: 11
                                 }
                                 ActionButton {
+                                    objectName: "providerSettingHide_" + modelData.provider_name
+                                    visible: modelData.can_hide
+                                    text: "Hide"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                    Accessible.name: "Hide " + modelData.display_name + " card"
+                                    onClicked: backend.hideProvider(modelData.provider_name)
+                                }
+                                ShowProviderButton {
                                     objectName: "providerSettingShow_" + modelData.provider_name
-                                    visible: modelData.status === "hidden"
-                                    text: "Show"; quiet: true; implicitHeight: 26; font.pixelSize: 11
-                                    Accessible.name: "Show " + modelData.display_name + " card"
-                                    onClicked: backend.showProvider(modelData.provider_name)
+                                    visible: modelData.hidden
+                                    providerLabel: modelData.display_name
+                                    rowKey: modelData.row_key
                                 }
                             }
                             RowLayout {
@@ -239,6 +259,34 @@ Popup {
                                 text: "Open " + modelData.site; quiet: true; implicitHeight: 26; font.pixelSize: 11
                                 Accessible.name: text
                                 onClicked: Qt.openUrlExternally(modelData.url)
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    objectName: "providerSettingsMissingList"
+                    visible: missingRows.count > 0
+                    Layout.fillWidth: true; spacing: 6
+                    Caption { text: "Hidden cards not reported by the server" }
+                    Repeater {
+                        id: missingRows
+                        model: backend.hiddenWithoutRow
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true; spacing: 8
+                            Text {
+                                text: modelData.display_name; textFormat: Text.PlainText
+                                color: Theme.foreground; font.pixelSize: 12; font.weight: Font.Medium
+                                Layout.fillWidth: true; elide: Text.ElideRight
+                            }
+                            Text {
+                                text: panel.hideLabel(modelData.hide_mode)
+                                color: Theme.muted; font.pixelSize: 11
+                            }
+                            ShowProviderButton {
+                                objectName: "providerSettingShow_" + modelData.row_key
+                                providerLabel: modelData.display_name
+                                rowKey: modelData.row_key
                             }
                         }
                     }

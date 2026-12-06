@@ -190,6 +190,33 @@ private slots:
             QVERIFY(longWindow.evaluate({provider({bucket("session", 100, reset, "Monthly")}, name)},
                 now, true, true).isEmpty());
     }
+    void mutedRowRecordsEveryReminderWithoutMutingOtherAccounts() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto path = dir.filePath("reminders.json");
+        const auto reset = now.addSecs(7200);
+        const auto readings = [&](double sessionUsed) {
+            auto work = provider({bucket("weekly", 40, expiry), bucket("session", sessionUsed, reset)},
+                                 "Claude (Work)", credits({kind("weekly reset", 1, expiry)}));
+            work["provider_type"] = "Claude";
+            work["account"] = QVariantMap{{"id", "work"}, {"label", "Work"}};
+            return QVariantList{work, provider({bucket("weekly", 40, expiry), bucket("session", sessionUsed, reset)},
+                                               "Claude", credits({kind("weekly reset", 1, expiry)}))};
+        };
+        Reminders reminders(path);
+        const auto due = reminders.evaluate(readings(100), now, true, true, {"Claude:work"});
+        QCOMPARE(due.size(), 3);
+        for (const auto &reminder : due) QVERIFY(!reminder.target.contains("Work"));
+
+        const auto restored = reminders.evaluate(readings(50), now.addSecs(60), true, true, {"Claude:work"});
+        QCOMPARE(restored.size(), 1);
+        QCOMPARE(restored.first().kind, Reminder::Kind::SessionRestored);
+        QCOMPARE(restored.first().target, QString("meter_Claude_session"));
+
+        Reminders restarted(path);
+        QVERIFY(restarted.evaluate(readings(50), now.addSecs(120), true, true).isEmpty());
+        // A repeat of the depleted reading at this boundary must also stay silent.
+        QVERIFY(restarted.evaluate(readings(100), now.addSecs(180), true, true).isEmpty());
+    }
     void antigravityUnusedAllowance() {
         const auto weekly = bucket("weekly_claude_gpt", 40, expiry, "Claude and GPT Weekly");
         Reminders reminders;

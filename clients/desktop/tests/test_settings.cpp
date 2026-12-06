@@ -545,26 +545,63 @@ private slots:
         QVERIFY(readObject(path).contains("custom"));
     }
 
+    void pinnedHiddenProvidersRoundTripWithoutChangingLegacyVisibility() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const QString path = dir.filePath("settings.json");
+        const QByteArray legacy = R"({"schemaVersion":1,"connectionMode":"local","hiddenProviders":[" Codex ","Codex",null,"Claude:old"],"custom":{"keep":true}})";
+        const QStringList legacyKeys{"Codex", "Claude:old"};
+        QVERIFY(writeFile(path, legacy));
+        SettingsService service(path, true);
+        QVERIFY(service.loadError().isEmpty());
+        QCOMPARE(readFile(path), legacy);
+        QVERIFY(!QFileInfo::exists(path + ".bak"));
+        QCOMPARE(service.value().hiddenProviders, legacyKeys);
+        QVERIFY(service.value().pinnedHiddenProviders.isEmpty());
+
+        QVERIFY(service.savePinnedHiddenProviders({"Claude:work", "Cursor"}).isEmpty());
+        SettingsService reopened(path, false);
+        QCOMPARE(reopened.value().pinnedHiddenProviders, (QStringList{"Claude:work", "Cursor"}));
+        QCOMPARE(reopened.value().hiddenProviders, legacyKeys);
+        QVERIFY(reopened.saveWindowSize(QSize(900, 700)).isEmpty());
+        QCOMPARE(SettingsService(path, false).value().pinnedHiddenProviders, (QStringList{"Claude:work", "Cursor"}));
+        QCOMPARE(readObject(path).value("schemaVersion").toInt(), 1);
+        QCOMPARE(readObject(path).value("custom").toObject().value("keep").toBool(), true);
+        QVERIFY(reopened.savePinnedHiddenProviders({}).isEmpty());
+        QVERIFY(!readObject(path).contains("pinnedHiddenProviders"));
+        QCOMPARE(SettingsService(path, false).value().hiddenProviders, legacyKeys);
+    }
+
+    void invalidHiddenProvidersAreIgnoredAndBounded_data() {
+        QTest::addColumn<bool>("pinned");
+        QTest::newRow("until sign-in") << false;
+        QTest::newRow("pinned") << true;
+    }
+
     void invalidHiddenProvidersAreIgnoredAndBounded() {
+        QFETCH(bool, pinned);
         QTemporaryDir dir; QVERIFY(dir.isValid());
         const QString path = dir.filePath(QStringLiteral("settings.json"));
+        const QString field = pinned ? "pinnedHiddenProviders" : "hiddenProviders";
+        const auto hidden = pinned ? &DesktopSettings::pinnedHiddenProviders : &DesktopSettings::hiddenProviders;
         QStringList values{QString(129, 'a'), "Bad\nKey", " Good ", "Good", "Good", ""};
-        for (int i = 0; i < 70; ++i) values.append(QString("Account %1").arg(i));
+        QStringList expected{"Good"};
+        for (int i = 0; i < 70; ++i) {
+            const QString key = QString("Account %1").arg(i);
+            values.append({key, key});
+            if (i < 63) expected.append(key);
+        }
         QVERIFY(writeFile(path, QJsonDocument(QJsonObject{{"connectionMode", "local"},
-            {"hiddenProviders", QJsonArray::fromStringList(values)}}).toJson()));
+            {field, QJsonArray::fromStringList(values)}}).toJson()));
         SettingsService service(path, false);
         QVERIFY(service.loadError().isEmpty());
-        QCOMPARE(service.value().hiddenProviders.size(), 64);
-        QCOMPARE(service.value().hiddenProviders.first(), QString("Good"));
-        QVERIFY(!service.value().hiddenProviders.contains(QString(129, 'a')));
-        QVERIFY(!service.value().hiddenProviders.contains("Bad\nKey"));
+        QCOMPARE(service.value().*hidden, expected);
         // Non-string entries and a non-array value never hide anything.
-        QVERIFY(writeFile(path, QByteArrayLiteral("{\"connectionMode\":\"local\",\"hiddenProviders\":[\"Claude\",7,null]}")));
+        QVERIFY(writeFile(path, QJsonDocument(QJsonObject{{field, QJsonArray{"Claude", 7, QJsonValue::Null}}}).toJson()));
         SettingsService mixed(path, false);
-        QCOMPARE(mixed.value().hiddenProviders, QStringList{"Claude"});
-        QVERIFY(writeFile(path, QByteArrayLiteral("{\"connectionMode\":\"local\",\"hiddenProviders\":\"Claude\"}")));
+        QCOMPARE(mixed.value().*hidden, QStringList{"Claude"});
+        QVERIFY(writeFile(path, QJsonDocument(QJsonObject{{field, "Claude"}}).toJson()));
         SettingsService malformed(path, false);
-        QVERIFY(malformed.value().hiddenProviders.isEmpty());
+        QVERIFY((malformed.value().*hidden).isEmpty());
     }
 };
 

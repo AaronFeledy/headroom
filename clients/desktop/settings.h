@@ -23,6 +23,7 @@ struct DesktopSettings {
     QStringList order;
     // Row keys whose card the user hid until that provider signs in again.
     QStringList hiddenProviders;
+    QStringList pinnedHiddenProviders;
     bool startup = false;
     bool startupMigrationPending = false;
     QSize windowSize;
@@ -47,6 +48,7 @@ public:
     QString save(const DesktopSettings &settings, bool explicitUserSave = false);
     QString saveOrder(const QStringList &order, const QString &primary);
     QString saveHiddenProviders(const QStringList &hidden);
+    QString savePinnedHiddenProviders(const QStringList &hidden);
     QString saveStartupPreference(bool enabled);
     QString completeStartupMigration();
     QString saveWindowSize(const QSize &size);

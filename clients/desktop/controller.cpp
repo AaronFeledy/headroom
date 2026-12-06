@@ -28,6 +28,15 @@ QString diagnosticRowName(const QVariantMap &row) {
     return Usage::displayName(Usage::providerType(row))
         + (account.isEmpty() ? QString() : ":" + account.value("id").toString());
 }
+bool needsSignIn(const QString &state) {
+    return state == QStringLiteral("signed_out") || state == QStringLiteral("expired");
+}
+
+QString hideModeFor(const DesktopSettings &settings, const QString &key) {
+    if (settings.pinnedHiddenProviders.contains(key)) return QStringLiteral("pinned");
+    if (settings.hiddenProviders.contains(key)) return QStringLiteral("until_sign_in");
+    return {};
+}
 }
 
 Controller::Controller(const QString &configPath, QObject *parent, bool allowAutomaticMigration,
@@ -454,15 +463,19 @@ void Controller::acceptSnapshot(const QVariantList &providers) {
     // whose every attempt time advanced proves the server finished the round.
     if (m_recovery.isActive() && refreshObserved(providers)) endRefreshWindow();
     observeResetUsage();
+    const auto pinned = m_settingsService.value().pinnedHiddenProviders;
+    QSet<QString> muted;
     for (const auto &value : m_providers) {
         const auto provider = value.toMap();
         const QString name = provider["provider_name"].toString();
+        const bool canNotify = !pinned.contains(Usage::rowKey(provider));
+        if (!canNotify) muted.insert(name);
         const QString type = Usage::providerType(provider);
         if ((type != "Codex" && type != "Claude") || !provider["is_success"].toBool()) continue;
         const auto credits = provider["rate_limit_reset_credits"].toMap();
         if (credits.contains("available_count"))
             m_notificationCenter.observeBankedResetCount(name, credits["available_count"].toLongLong(),
-                credits["account_fingerprint"].toString(), m_notifications);
+                credits["account_fingerprint"].toString(), m_notifications && canNotify);
     }
     for (const auto &value : m_providers) {
         const auto provider = value.toMap();
@@ -477,7 +490,7 @@ void Controller::acceptSnapshot(const QVariantList &providers) {
     // counter's events, and before early-reset detection, which a restored
     // session supersedes.
     const auto restored = updateMeterStates();
-    m_notificationCenter.observeUsage(m_providers, m_notifications, QDateTime::currentDateTimeUtc(), restored);
+    m_notificationCenter.observeUsage(m_providers, m_notifications, QDateTime::currentDateTimeUtc(), restored, muted);
     emit providersChanged(); emit settingsChanged(); emit changed();
     m_credentials.consider(m_providers);
 }
@@ -572,33 +585,56 @@ QVariantList Controller::providers() const {
 
 QVariantList Controller::visibleProviders() const {
     QVariantList result;
-    const auto hidden = m_settingsService.value().hiddenProviders;
+    const auto &settings = m_settingsService.value();
     for (const auto &value : providers()) {
         const auto row = value.toMap();
-        if (Usage::isAbsent(row) || hidden.contains(Usage::rowKey(row))) continue;
+        const QString key = Usage::rowKey(row);
+        if (Usage::isAbsent(row) || settings.hiddenProviders.contains(key) || settings.pinnedHiddenProviders.contains(key)) continue;
         result.append(value);
     }
     return result;
 }
 
 QVariantList Controller::providerStatus() const {
-    QVariantList result;
-    const auto hidden = m_settingsService.value().hiddenProviders;
-    for (const auto &value : providers()) {
+    QVariantList result, extraAccounts;
+    const auto &settings = m_settingsService.value();
+    for (const auto &value : m_providers) {
         const auto row = value.toMap();
         const QString name = row["provider_name"].toString();
         const QString key = Usage::rowKey(row);
         const QString state = row.value("auth").toMap().value("state").toString();
         QString status = QStringLiteral("connected"), text = QStringLiteral("Connected");
-        if (hidden.contains(key)) { status = QStringLiteral("hidden"); text = QStringLiteral("Hidden until you sign in"); }
-        else if (Usage::isAbsent(row)) { status = QStringLiteral("not_found"); text = QStringLiteral("Not found"); }
-        else if (state == QStringLiteral("signed_out") || state == QStringLiteral("expired")
-                 || (state.isEmpty() && row.value("needs_reauth").toBool())) {
+        const bool absent = Usage::isAbsent(row);
+        const QString hideMode = hideModeFor(settings, key);
+        const bool hidden = !hideMode.isEmpty();
+        if (absent) { status = QStringLiteral("not_found"); text = QStringLiteral("Not found"); }
+        else if (needsSignIn(state) || (state.isEmpty() && row.value("needs_reauth").toBool())) {
             status = QStringLiteral("needs_sign_in"); text = QStringLiteral("Needs sign-in");
         }
-        result.append(QVariantMap{{"provider_name", name}, {"display_name", Usage::displayName(name)},
+        auto &entries = row.value("account").isNull() ? result : extraAccounts;
+        entries.append(QVariantMap{{"provider_name", name}, {"display_name", Usage::displayName(name)},
             {"row_key", key}, {"status", status}, {"status_text", text},
+            {"hidden", hidden}, {"hide_mode", hideMode}, {"can_hide", !absent && !hidden},
             {"command", LoginCopy::command(row)}, {"url", LoginCopy::signInUrl(row)}, {"site", LoginCopy::site(row)}});
+    }
+    result.append(extraAccounts);
+    return result;
+}
+
+QVariantList Controller::hiddenWithoutRow() const {
+    QVariantList result;
+    const auto &settings = m_settingsService.value();
+    if (settings.hiddenProviders.isEmpty() && settings.pinnedHiddenProviders.isEmpty()) return result;
+    QSet<QString> seenKeys;
+    for (const auto &value : m_providers)
+        seenKeys.insert(Usage::rowKey(value.toMap()));
+    for (const auto &key : settings.hiddenProviders + settings.pinnedHiddenProviders) {
+        if (seenKeys.contains(key)) continue;
+        seenKeys.insert(key);
+        const auto separator = key.indexOf(':');
+        const QString label = separator < 0 ? Usage::displayName(key)
+            : Usage::displayName(key.left(separator)) + " (" + key.mid(separator + 1) + ")";
+        result.append(QVariantMap{{"row_key", key}, {"display_name", label}, {"hide_mode", hideModeFor(settings, key)}});
     }
     return result;
 }
@@ -608,58 +644,63 @@ QString Controller::primary() const {
         const auto visible = visibleProviders();
         return visible.isEmpty() ? QString() : visible.first().toMap()["provider_name"].toString();
     }
-    if (m_order.isEmpty()) return m_settingsService.value().primary;
     // Without rows an account key ("Claude:work") has no label; the tray shows its provider type.
-    return m_order.first().section(':', 0, 0);
+    const auto &settings = m_settingsService.value();
+    for (const auto &key : m_order) {
+        const QString type = key.section(':', 0, 0);
+        if (!settings.hiddenProviders.contains(key) && !settings.pinnedHiddenProviders.contains(key)
+            && !settings.pinnedHiddenProviders.contains(type)) return type;
+    }
+    return {};
 }
 
 bool Controller::hideProvider(const QString &name) {
     for (const auto &value : m_providers) {
         const auto row = value.toMap();
         if (row["provider_name"].toString() != name) continue;
+        if (Usage::isAbsent(row)) return false;
         const QString state = row.value("auth").toMap().value("state").toString();
-        if (state != QStringLiteral("signed_out") && state != QStringLiteral("expired")) return false;
+        const bool untilSignIn = needsSignIn(state);
         const QString key = Usage::rowKey(row);
-        auto hidden = m_settingsService.value().hiddenProviders;
-        if (hidden.contains(key)) return true;
+        const auto &settings = m_settingsService.value();
+        if (settings.hiddenProviders.contains(key) || settings.pinnedHiddenProviders.contains(key)) return true;
+        auto hidden = untilSignIn ? settings.hiddenProviders : settings.pinnedHiddenProviders;
         if (hidden.size() >= 64) return false;
         hidden.append(key);
-        const QString error = m_settingsService.saveHiddenProviders(hidden);
+        const QString error = untilSignIn ? m_settingsService.saveHiddenProviders(hidden)
+            : m_settingsService.savePinnedHiddenProviders(hidden);
         if (!error.isEmpty()) {
             log(QStringLiteral("Settings"), QStringLiteral("Could not save the hidden card: ") + error);
             return false;
         }
-        log(QStringLiteral("Settings"), diagnosticRowName(row) + QStringLiteral(" card hidden until sign-in."));
+        log(QStringLiteral("Settings"), diagnosticRowName(row) + (untilSignIn
+            ? QStringLiteral(" card hidden until sign-in.") : QStringLiteral(" card hidden until shown from Settings.")));
         // Never leave the tray pointing at a card the user just hid, even offline.
         if (m_tray.key == key) m_tray = {};
         updateTrayProvider();
         m_notificationCenter.post("providerVisibility_" + key, Usage::displayName(name) + " hidden",
-            "It comes back when you sign in again. You can show it from Settings.");
+            untilSignIn ? "It comes back when you sign in again. You can show it from Settings."
+                : "Its usage alerts and reminders are off. You can show it from Settings.");
         emit settingsChanged(); emit providersChanged(); emit changed();
         return true;
     }
     return false;
 }
 
-bool Controller::showProvider(const QString &name) {
-    for (const auto &value : providers()) {
-        const auto row = value.toMap();
-        if (row["provider_name"].toString() != name) continue;
-        const QString key = Usage::rowKey(row);
-        auto hidden = m_settingsService.value().hiddenProviders;
-        if (!hidden.contains(key)) return true;
-        hidden.removeAll(key);
-        const QString error = m_settingsService.saveHiddenProviders(hidden);
-        if (!error.isEmpty()) {
-            log(QStringLiteral("Settings"), QStringLiteral("Could not show the hidden card: ") + error);
-            return false;
-        }
-        log(QStringLiteral("Settings"), diagnosticRowName(row) + QStringLiteral(" card shown from Settings."));
-        updateTrayProvider();
-        emit settingsChanged(); emit providersChanged(); emit changed();
-        return true;
+bool Controller::showProvider(const QString &rowKey) {
+    auto settings = m_settingsService.value();
+    const auto untilSignIn = settings.hiddenProviders.removeAll(rowKey);
+    const auto pinned = settings.pinnedHiddenProviders.removeAll(rowKey);
+    if (!untilSignIn && !pinned) return true;
+    const QString error = m_settingsService.save(settings);
+    if (!error.isEmpty()) {
+        log(QStringLiteral("Settings"), QStringLiteral("Could not show the hidden card: ") + error);
+        return false;
     }
-    return false;
+    log(QStringLiteral("Settings"), QStringLiteral("A hidden card was shown from Settings."));
+    updateTrayProvider();
+    emit settingsChanged(); emit providersChanged(); emit changed();
+    return true;
 }
 
 void Controller::restoreSignedInProviders() {
@@ -735,10 +776,13 @@ QSet<QString> Controller::updateMeterStates() {
     const auto now = QDateTime::currentDateTimeUtc();
     QSet<MeterKey> present;
     QSet<QString> failedProviders;
+    const auto &settings = m_settingsService.value();
+    const auto pinned = settings.pinnedHiddenProviders;
     for (const auto &value : m_providers) {
         const auto provider = value.toMap();
         const auto name = provider["provider_name"].toString();
         if (!provider["is_success"].toBool()) { failedProviders.insert(name); continue; }
+        const bool notify = m_notifications && !pinned.contains(Usage::rowKey(provider));
         for (const auto &item : provider["buckets"].toList()) {
             const auto bucket = item.toMap();
             const MeterKey key(name, bucket["id"].toString());
@@ -772,7 +816,7 @@ QSet<QString> Controller::updateMeterStates() {
             m_concerns.insert(key, assessment);
             if (transition.changed)
                 log("Warning", "Meter transitioned from " + Usage::warningName(transition.from) + " to " + Usage::warningName(transition.to) + ".");
-            if (transition.notify && m_notifications) {
+            if (transition.notify && notify) {
                 const QString title = Usage::displayName(name) + " · " + bucket["label"].toString()
                     + " · " + Usage::warningName(transition.to);
                 const QString message = QString("%1: %2% used, %3% remaining. %4")
@@ -790,7 +834,7 @@ QSet<QString> Controller::updateMeterStates() {
     }
     updateTrayProvider();
     // Reminders are recorded before anything is shown, so a restart never repeats them.
-    const auto reminders = m_reminders.evaluate(m_providers, now, m_notifications, m_settingsService.value().unusedReminders);
+    const auto reminders = m_reminders.evaluate(m_providers, now, m_notifications, settings.unusedReminders, pinned);
     if (m_reminders.error() != m_reminderError) {
         m_reminderError = m_reminders.error();
         if (!m_reminderError.isEmpty()) log(QStringLiteral("Notifications"), m_reminderError);

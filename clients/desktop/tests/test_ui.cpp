@@ -2298,6 +2298,10 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         QTRY_COMPARE(controller.providers().size(), 4);
         QCOMPARE(controller.visibleProviders().size(), 0);
+        const auto statuses = controller.providerStatus();
+        QCOMPARE(statuses.size(), 4);
+        QCOMPARE(statuses[0].toMap()["status"].toString(), QString("not_found"));
+        QCOMPARE(statuses[1].toMap()["status"].toString(), QString("needs_sign_in"));
         auto panelItem = findItem(window->contentItem(), "emptyAccountsPanel"); QVERIFY(panelItem);
         QTRY_VERIFY(panelItem->isVisible());
         QVERIFY(!findItem(window->contentItem(), "providerCard_Codex"));
@@ -2328,10 +2332,12 @@ private slots:
         QVERIFY(!findItem(window->contentItem(), "providersConnectHint")->isVisible());
         auto claudeStatus = findItem(window->contentItem(), "providerSettingStatus_Claude"); QVERIFY(claudeStatus);
         QCOMPARE(claudeStatus->property("text").toString(), QStringLiteral("Not found"));
+        QVERIFY(!findItem(window->contentItem(), "providerSettingHide_Claude")->isVisible());
+        QVERIFY(!controller.hideProvider("Claude"));
         QCOMPARE(findItem(window->contentItem(), "providerSettingCommand_Claude")->property("text").toString(),
                  QStringLiteral("claude auth login"));
         auto codexStatus = findItem(window->contentItem(), "providerSettingStatus_Codex"); QVERIFY(codexStatus);
-        QCOMPARE(codexStatus->property("text").toString(), QStringLiteral("Hidden until you sign in"));
+        QCOMPARE(codexStatus->property("text").toString(), QStringLiteral("Needs sign-in\nHidden until you sign in"));
         auto show = findItem(window->contentItem(), "providerSettingShow_Codex"); QVERIFY(show);
         QVERIFY(show->isVisible());
         QVERIFY(findItem(window->contentItem(), "providerSettingOpen_Cursor")->isVisible());
@@ -2348,7 +2354,129 @@ private slots:
         QTRY_VERIFY(findItem(window->contentItem(), "providerSettingStatus_Codex"));
         QCOMPARE(findItem(window->contentItem(), "providerSettingStatus_Codex")->property("text").toString(),
                  QStringLiteral("Needs sign-in"));
+        QVERIFY(findItem(window->contentItem(), "providerSettingHide_Codex")->isVisible());
         QVERIFY(QMetaObject::invokeMethod(panel, "close"));
+    }
+
+    void signedInCardStaysHiddenUntilShownFromSettings() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto path = dir.filePath("settings.json");
+        const auto signedIn = payloadWith({{QStringLiteral("Claude"), {"present", "signed_in", {}, {}}}});
+        {
+            ControllerFixture controller(path, signedIn);
+            StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+            AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+            QQmlApplicationEngine engine;
+            loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, false);
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+            window->resize(900, 860);
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            QTRY_VERIFY(findItem(window->contentItem(), "providerCard_Claude"));
+            auto header = findItem(window->contentItem(), "providerHeader_Claude"); QVERIFY(header);
+            auto menu = header->findChild<QObject *>("providerMenu_Claude"); QVERIFY(menu);
+            QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
+                              header->mapToScene(QPointF(header->width() / 2, header->height() / 2)).toPoint());
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QQuickItem *hide = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, hide), Q_ARG(int, 1)));
+            QVERIFY(hide); QCOMPARE(hide->objectName(), QString("providerMenuHide_Claude"));
+
+            QSignalSpy notices(controller.notifications(), &Notifications::desktopNotification);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              hide->mapToScene(QPointF(hide->width() / 2, hide->height() / 2)).toPoint());
+            QTRY_VERIFY(!findItem(window->contentItem(), "providerCard_Claude"));
+            QCOMPARE(notices.size(), 1);
+            QVERIFY(notices.first()[1].toString().contains("usage alerts and reminders are off"));
+            SettingsService saved(path, false);
+            QCOMPARE(saved.value().pinnedHiddenProviders, QStringList{"Claude"});
+            QVERIFY(saved.value().hiddenProviders.isEmpty());
+            controller.replaceSnapshot(signedIn);
+            QVERIFY(!findItem(window->contentItem(), "providerCard_Claude"));
+        }
+        ControllerFixture restarted(path, signedIn);
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        loadDashboard(engine, restarted, startup, appInfo, updateService, remoteUpdate, false);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(900, 860);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(restarted.visibleProviders().size(), 3);
+        QVERIFY(!findItem(window->contentItem(), "providerCard_Claude"));
+        auto panel = window->findChild<QObject *>("settingsPanel"); QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "open"));
+        QTRY_VERIFY(panel->property("opened").toBool());
+        auto status = findItem(window->contentItem(), "providerSettingStatus_Claude"); QVERIFY(status);
+        QCOMPARE(status->property("text").toString(), QString("Connected\nHidden"));
+        auto show = findItem(window->contentItem(), "providerSettingShow_Claude"); QVERIFY(show);
+        QVERIFY(show->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(show, "clicked"));
+        QTRY_VERIFY(findItem(window->contentItem(), "providerCard_Claude"));
+        QVERIFY(SettingsService(path, false).value().pinnedHiddenProviders.isEmpty());
+
+        auto hide = findItem(window->contentItem(), "providerSettingHide_Claude"); QVERIFY(hide);
+        QVERIFY(hide->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(hide, "clicked"));
+        QTRY_VERIFY(!findItem(window->contentItem(), "providerCard_Claude"));
+    }
+
+    void showClearsBothHidesByKeyAfterRowVanishes() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto path = dir.filePath("settings.json");
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(R"({"schemaVersion":1,"hiddenProviders":["Claude:work","Claude:old"],"pinnedHiddenProviders":["Claude:work","Muse"]})") > 0);
+        file.close();
+        auto snapshot = QJsonDocument::fromJson(TestUsage::snapshot()).array();
+        auto account = snapshot[0].toObject();
+        account["provider_name"] = "Claude (Work)";
+        account["provider_type"] = "Claude";
+        account["account"] = QJsonObject{{"id", "work"}, {"label", "Work"}};
+        snapshot.append(account);
+        const auto present = QJsonDocument(snapshot).toJson();
+        ControllerFixture controller(path, present);
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, false);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(900, 860);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 5);
+        const auto checkStatuses = [&](const QStringList &keys) {
+            const auto entries = controller.providerStatus();
+            QCOMPARE(entries.size(), keys.size());
+            for (qsizetype i = 0; i < keys.size(); ++i) {
+                const auto entry = entries[i].toMap();
+                QCOMPARE(entry["row_key"].toString(), keys[i]);
+                QCOMPARE(entry["status"].toString(), QString("connected"));
+            }
+        };
+        checkStatuses({"Claude", "Codex", "Cursor", "Grok", "Claude:work"});
+        QCOMPARE(controller.visibleProviders().size(), 4);
+
+        controller.replaceSnapshot(TestUsage::snapshot());
+        QCOMPARE(controller.providers().size(), 4);
+        checkStatuses({"Claude", "Codex", "Cursor", "Grok"});
+        auto panel = window->findChild<QObject *>("settingsPanel"); QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "open"));
+        QTRY_VERIFY(panel->property("opened").toBool());
+        auto missing = findItem(window->contentItem(), "providerSettingsMissingList"); QVERIFY(missing);
+        QVERIFY(missing->isVisible());
+        for (const QString key : {"Claude:work", "Claude:old", "Muse"}) {
+            auto show = findItem(window->contentItem(), "providerSettingShow_" + key); QVERIFY(show);
+            QVERIFY(show->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(show, "clicked"));
+            QTRY_VERIFY(!findItem(window->contentItem(), "providerSettingShow_" + key));
+        }
+        QTRY_VERIFY(!missing->isVisible());
+        SettingsService saved(path, false);
+        QVERIFY(saved.value().pinnedHiddenProviders.isEmpty());
+        QVERIFY(saved.value().hiddenProviders.isEmpty());
+        controller.replaceSnapshot(present);
+        QCOMPARE(controller.visibleProviders().size(), 5);
     }
 
     void hideCardPersistsNotifiesAndReturnsWhenSignedInAgain() {
@@ -2400,9 +2528,17 @@ private slots:
         QVERIFY(controller.diagnosticText().contains(QStringLiteral("signed in again")));
     }
 
+    void settingsProvidersAskForAConnectionUntilReady_data() {
+        QTest::addColumn<bool>("savedHide");
+        QTest::newRow("no saved hides") << false;
+        QTest::newRow("saved hide without a connection") << true;
+    }
     void settingsProvidersAskForAConnectionUntilReady() {
+        QFETCH(bool, savedHide);
         QTemporaryDir dir; QVERIFY(dir.isValid());
-        Controller controller(dir.filePath("settings.json"), nullptr, false, {},
+        const auto path = dir.filePath("settings.json");
+        if (savedHide) QVERIFY(SettingsService(path, false).savePinnedHiddenProviders({"Claude"}).isEmpty());
+        Controller controller(path, nullptr, false, {},
                               TestUsage::disabledCredentials(), {}, false);
         StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
         AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
@@ -2418,7 +2554,18 @@ private slots:
         auto connectHint = findItem(window->contentItem(), "providersConnectHint"); QVERIFY(connectHint);
         QVERIFY(connectHint->isVisible());
         QCOMPARE(connectHint->property("text").toString(), QStringLiteral("Connect to a server to see its providers."));
-        QVERIFY(!findItem(window->contentItem(), "providerSettingsList")->isVisible());
+        auto reported = findItem(window->contentItem(), "providerSettingsList"); QVERIFY(reported);
+        QVERIFY(!reported->isVisible());
+        QVERIFY(controller.providerStatus().isEmpty());
+        auto list = findItem(window->contentItem(), "providerSettingsMissingList"); QVERIFY(list);
+        QCOMPARE(list->isVisible(), savedHide);
+        if (savedHide) {
+            auto show = findItem(window->contentItem(), "providerSettingShow_Claude"); QVERIFY(show);
+            QVERIFY(show->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(show, "clicked"));
+            QTRY_VERIFY(!list->isVisible());
+            QVERIFY(SettingsService(path, false).value().pinnedHiddenProviders.isEmpty());
+        }
         QVERIFY(QMetaObject::invokeMethod(panel, "close"));
     }
 

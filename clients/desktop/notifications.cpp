@@ -196,7 +196,7 @@ void Notifications::resetUsageBaseline(const QString &provider) {
 }
 
 void Notifications::observeUsage(const QVariantList &providers, bool enabled, const QDateTime &now,
-                                 const QSet<QString> &superseded) {
+                                 const QSet<QString> &superseded, const QSet<QString> &mutedProviders) {
     if (!now.isValid()) return;
     // Use the OLD deadline: a provider can restart the whole window when it
     // clears usage. Ignore routine rollovers, clock drift, and resets so close
@@ -206,6 +206,7 @@ void Notifications::observeUsage(const QVariantList &providers, bool enabled, co
     for (const auto &value : providers) {
         const auto provider = value.toMap();
         const auto name = provider.value("provider_name").toString();
+        const bool notify = enabled && !mutedProviders.contains(name);
         present.insert(name);
         if (!provider.value("is_success").toBool()) {
             // Temporary failures are not zero readings. Reauthentication may
@@ -235,7 +236,7 @@ void Notifications::observeUsage(const QVariantList &providers, bool enabled, co
             const auto before = baseline.buckets.constFind(id);
             if (before != baseline.buckets.cend() && before->utilization > 0 && used == 0
                 && before->resetsAt.isValid() && now < before->resetsAt.addSecs(-resetGraceSeconds)
-                && enabled && !superseded.contains("meter_" + name + "_" + id)) {
+                && notify && !superseded.contains("meter_" + name + "_" + id)) {
                 const auto label = bucket.value("label").toString();
                 post("meter_" + name + "_" + id, Usage::displayName(name) + " · " + label + " · Usage reset early",
                     QString("%1 usage dropped from %2% to 0% before its scheduled reset.")

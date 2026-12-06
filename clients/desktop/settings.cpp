@@ -303,6 +303,7 @@ bool SettingsService::loadHeadroom()
     // Hidden cards are row keys, not provider names: extra account rows keep
     // their exact key. Invalid or excess entries never hide anything.
     m_value.hiddenProviders = normalizeHiddenProviders(readOrder(m_document.value("hiddenProviders")));
+    m_value.pinnedHiddenProviders = normalizeHiddenProviders(readOrder(m_document.value("pinnedHiddenProviders")));
     m_value.startup = readBool(m_document, "startup", false);
     m_value.startupMigrationPending = readBool(m_document, "startupMigrationPending", false);
     const int windowWidth = readInt(m_document, "windowWidth", 0);
@@ -414,6 +415,8 @@ QJsonObject SettingsService::serialized(const DesktopSettings &settings) const
     result["order"] = QJsonArray::fromStringList(settings.order);
     if (settings.hiddenProviders.isEmpty()) result.remove("hiddenProviders");
     else result["hiddenProviders"] = QJsonArray::fromStringList(settings.hiddenProviders);
+    if (settings.pinnedHiddenProviders.isEmpty()) result.remove("pinnedHiddenProviders");
+    else result["pinnedHiddenProviders"] = QJsonArray::fromStringList(settings.pinnedHiddenProviders);
     result["startup"] = settings.startup;
     result["startupMigrationPending"] = settings.startupMigrationPending;
     if (settings.windowSize.isValid()) {
@@ -468,6 +471,7 @@ QString SettingsService::save(const DesktopSettings &settings, bool explicitUser
     normalized.order = normalizeOrder(normalized.order, normalized.primary);
     normalized.primary = normalized.order.first();
     normalized.hiddenProviders = normalizeHiddenProviders(normalized.hiddenProviders);
+    normalized.pinnedHiddenProviders = normalizeHiddenProviders(normalized.pinnedHiddenProviders);
     const QString error = write(normalized);
     if (error.isEmpty()) {
         m_value = normalized;
@@ -489,6 +493,13 @@ QString SettingsService::saveHiddenProviders(const QStringList &hidden)
 {
     DesktopSettings updated = m_value;
     updated.hiddenProviders = normalizeHiddenProviders(hidden);
+    return save(updated);
+}
+
+QString SettingsService::savePinnedHiddenProviders(const QStringList &hidden)
+{
+    DesktopSettings updated = m_value;
+    updated.pinnedHiddenProviders = hidden;
     return save(updated);
 }
 

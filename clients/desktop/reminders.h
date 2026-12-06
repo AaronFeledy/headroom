@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 
 struct Reminder {
@@ -20,7 +21,8 @@ public:
     explicit Reminders(QString path = {}); // Empty path keeps the ledger in memory only.
     // Returns due reminders after recording them as handled. Disabled reminders
     // are recorded silently so enabling them later never replays an old boundary.
-    QList<Reminder> evaluate(const QVariantList &providers, const QDateTime &now, bool notify, bool unused);
+    QList<Reminder> evaluate(const QVariantList &providers, const QDateTime &now, bool enabled, bool unused,
+                             const QStringList &mutedRows = {});
     QString error() const { return m_ledger.error(); }
 private:
     // 0 not due, 1 hour lead, 2 day lead. Marks the phase bits before returning.
