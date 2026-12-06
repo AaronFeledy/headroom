@@ -65,10 +65,18 @@ func parseSSH(value string) (sshDestination, error) {
 	return sshDestination{host: parsed.Hostname(), user: user, port: port}, nil
 }
 
-func fetchSSH(ctx context.Context, options Options, destination string) ([]byte, error) {
+type sshCall struct {
+	destination, method, path string
+}
+
+func fetchSSH(ctx context.Context, runner SSHFunc, destination string) ([]byte, error) {
+	return requestSSH(ctx, runner, sshCall{destination, http.MethodGet, usagePath})
+}
+
+func requestSSH(ctx context.Context, runner SSHFunc, call sshCall) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	target, err := parseSSH(destination)
+	target, err := parseSSH(call.destination)
 	if err != nil {
 		return nil, err
 	}
@@ -88,9 +96,8 @@ func fetchSSH(ctx context.Context, options Options, destination string) ([]byte,
 		Method string `json:"method"`
 		Path   string `json:"path"`
 		Body   []byte `json:"body"`
-	}{1, http.MethodGet, "/api/v1/usage", []byte{}})
+	}{1, call.method, call.path, []byte{}})
 	frame = append(frame, '\n')
-	runner := options.RunSSH
 	if runner == nil {
 		runner = runSSH
 	}
@@ -124,7 +131,7 @@ func fetchSSH(ctx context.Context, options Options, destination string) ([]byte,
 	if err != nil || len(body) > maximumResponseBytes || base64.StdEncoding.EncodeToString(body) != response.Body {
 		return nil, errors.New("SSH usage response was invalid")
 	}
-	if response.Status != http.StatusOK {
+	if call.method == http.MethodGet && response.Status != http.StatusOK {
 		return nil, fmt.Errorf("SSH usage server returned HTTP %d", response.Status)
 	}
 	return body, nil
@@ -136,6 +143,8 @@ func runSSH(ctx context.Context, program string, arguments []string, input []byt
 		return nil, nil, errors.New("system OpenSSH client was not found")
 	}
 	command := exec.CommandContext(ctx, path, arguments...)
+	// SSH helpers can inherit the pipes even after the SSH process exits.
+	command.WaitDelay = 500 * time.Millisecond
 	// OpenSSH can forward environment variables through user SendEnv settings.
 	// HTTP credentials are never part of the SSH transport.
 	command.Env = make([]string, 0, len(os.Environ()))

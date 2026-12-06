@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,16 @@ import (
 
 	"golang.org/x/term"
 )
+
+type desktopLookKey struct{}
+
+// DesktopUsageRequest encodes the snapshot request for the desktop bridge.
+func DesktopUsageRequest(ctx context.Context) []byte {
+	if ctx.Value(desktopLookKey{}) == true {
+		return []byte(`{"schema":1,"product":"Headroom","command":"usage","look":true}`)
+	}
+	return []byte(`{"schema":1,"product":"Headroom","command":"usage"}`)
+}
 
 func (options Options) defaults() Options {
 	if options.tlsSession == nil {

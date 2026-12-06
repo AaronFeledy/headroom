@@ -35,6 +35,17 @@ type tlsEntry struct {
 	lastUpgrade time.Time
 }
 
+func (session *tlsSession) usageEntry(endpoint, token string) (tlsEntry, bool) {
+	hash := sha256.Sum256([]byte(token))
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	entry := session.entries[endpoint+hex.EncodeToString(hash[:])]
+	if entry == nil {
+		return tlsEntry{}, false
+	}
+	return *entry, true
+}
+
 func proofMessage(token, nonce, fingerprint string) []byte {
 	mac := hmac.New(sha256.New, []byte(token))
 	mac.Write([]byte("headroom-tls-proof-v1\n" + nonce + "\n" + fingerprint))
