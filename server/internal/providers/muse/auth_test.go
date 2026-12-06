@@ -52,7 +52,7 @@ func Test_Fetch_refused_cookie_moves_to_next_candidate(t *testing.T) {
 			site := newSite(t)
 			site.signedIn = map[string]bool{browserValue: true, pushedValue: true}
 			site.page, site.action = tt.page, tt.action
-			provider := newProvider(t, site, providerSetup{home: firefoxHome(t, cookieRow{".muse.ai", "hatch_sess", browserValue}), browsers: true})
+			provider := newProvider(t, site, providerSetup{home: firefoxHome(t, cookieRow{host: ".muse.ai", name: "hatch_sess", value: browserValue}), browsers: true})
 			provider.SetDesktopCookie(pushedValue, "Chrome")
 
 			// When
@@ -106,7 +106,7 @@ func Test_Fetch_sends_a_refused_cookie_only_once_when_two_sources_have_it(t *tes
 	site := newSite(t)
 	site.signedIn = map[string]bool{browserValue: true}
 	site.action = refuse(http.StatusUnauthorized, "")
-	provider := newProvider(t, site, providerSetup{home: firefoxHome(t, cookieRow{".muse.ai", "hatch_sess", browserValue}), browsers: true})
+	provider := newProvider(t, site, providerSetup{home: firefoxHome(t, cookieRow{host: ".muse.ai", name: "hatch_sess", value: browserValue}), browsers: true})
 	provider.SetDesktopCookie(browserValue, "Chrome")
 
 	// When

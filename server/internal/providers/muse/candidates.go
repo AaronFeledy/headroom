@@ -20,7 +20,11 @@ const (
 )
 
 // browserQuery reads only the session cookie set for muse.ai itself.
-var browserQuery = browsercookie.Query{Hosts: []string{"muse.ai", ".muse.ai"}, Names: []string{cookieName}}
+var browserQuery = browsercookie.Query{
+	Hosts:            []string{"muse.ai", ".muse.ai"},
+	Names:            []string{cookieName},
+	UniqueRootValues: true,
+}
 
 // candidate is one place a hatch_sess value may come from. value is a secret:
 // it is sent only to muse.ai and never logged, returned, or persisted.
