@@ -173,8 +173,8 @@ func applyProviderEnv(env map[string]string, cfg *Config) error {
 			current.BrowserCredentials = enabled
 			cfg.Providers[name] = current
 		}
-		if strings.HasPrefix(key, "USAGE_PROVIDER_") && strings.HasSuffix(key, "_ENABLED") {
-			name := providerNameFromEnv(key, "USAGE_PROVIDER_", "_ENABLED")
+		if providerEnabledEnv(key) {
+			name := providerNameFromEnv(key, providerEnvPrefix, providerEnabledSuffix)
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {
 				return fmt.Errorf("%s %q: %w", key, value, errors.Join(ErrInvalidConfig, err))

@@ -46,7 +46,7 @@ func main() {
 	}
 	err := cli.Run(ctx, cli.Options{
 		Args: os.Args[1:], Env: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
-		Version: version, Serve: managedServe, Update: coordinatedUpdate, Desktop: desktopCommand, Pair: pairCommand, Accounts: accountsCommand, FetchLocal: fetchLocalDesktop,
+		Version: version, Serve: managedServe, Update: coordinatedUpdate, Desktop: desktopCommand, Pair: pairCommand, Accounts: accountsCommand, Providers: providersCommand, FetchLocal: fetchLocalDesktop,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "headroom:", err)

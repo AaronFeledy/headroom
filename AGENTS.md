@@ -56,7 +56,8 @@ before the peer is system-trusted or pinned, and never replace a pin without a
 new proof.
 
 The public `headroom` command displays usage, `headroom serve` runs the server,
-`headroom update` updates the managed installation, and `headroom accounts`
+`headroom update` updates the managed installation, `headroom providers`
+lists and turns built-in providers on or off, and `headroom accounts`
 lists, adds, signs in, changes, and removes extra Claude accounts in the server
 config (`list --json` is a stable machine format).
 `headroom serve --check-config` validates the configuration and exits without listening. Bare
@@ -125,6 +126,20 @@ login, Keychain, or systemctl. In a managed installation (nonempty
 `headroom accounts login claude <id>` as their sign-in command; elsewhere the
 `CLAUDE_CONFIG_DIR=... claude auth login` form remains. The desktop-session
 identity includes the child's `config_path`.
+
+`headroom providers` uses the same target selection and restart policy as
+`headroom accounts`. Only `server/accountconfig` edits
+`providers.<id>.enabled`: it keeps existing YAML nodes and comments, adds the
+key only when changing a default, and refuses ambiguous layouts. Antigravity
+and Muse require the current notice ID when enabling would change the file or
+runtime; the acknowledgement is not persisted. Hand edits and environment
+overrides still apply at startup. A true no-op doesn't lock or replace the
+file. A visible write with unconfirmed durability still takes effect;
+`credstore.UpdateFileOutcome` reports this independently of credential
+refresh, whose replacement results and retries remain unchanged. Before
+disabling Claude or ChatGPT, the CLI makes one best-effort, read-only check
+of its own environment's automatic-reset store. It never arms, cancels, or
+redeems, and always warns after a permitted disable.
 
 Claude credentials are discovered unless `providers.claude.credentials_path`
 names a file (then only that file is read): Claude Code's macOS Keychain item

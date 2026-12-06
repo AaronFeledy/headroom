@@ -62,9 +62,9 @@ func buildConfig(data []byte, opts LoadOptions, source buildContext) (Config, er
 	if defaultPath, err := DefaultPath(source.goos, opts.Env); err == nil {
 		cfg.TLSDir = tlsDirectory(defaultPath)
 		cfg.ResetStateDir = filepath.Join(filepath.Dir(defaultPath), "claude-reset-state")
-		cfg.ResetAutomationDir = filepath.Join(filepath.Dir(defaultPath), "reset-automation")
 		cfg.ProviderPresenceDir = filepath.Join(filepath.Dir(defaultPath), "provider-presence")
 	}
+	cfg.ResetAutomationDir = ResetAutomationDirectory(source.goos, opts.Env)
 	if err := validateAccounts(cfg, source.goos, opts); err != nil {
 		return Config{}, err
 	}

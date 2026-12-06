@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -89,6 +90,23 @@ func New(opts Options) *Automation {
 		newID = newRequestID
 	}
 	return &Automation{store: NewStore(opts.Dir), executor: opts.Executor, lifetime: lifetime, now: now, newID: newID, logger: opts.Logger}
+}
+
+// Pending reports whether turning the provider off would strand an authorization.
+func (a *Automation) Pending(provider string) (bool, error) {
+	if a == nil {
+		return false, nil
+	}
+	return a.store.Pending(provider)
+}
+
+// Hold excludes store mutations until the returned lock is closed.
+// A disabled store has no lock to release.
+func (a *Automation) Hold(ctx context.Context) (io.Closer, error) {
+	if a == nil || !a.store.Available() {
+		return nil, nil
+	}
+	return a.store.lock(ctx)
 }
 
 // Observe runs after a completed poll, with the provider's fetch lock already
