@@ -77,26 +77,30 @@ func Run(ctx context.Context, options Options) (runErr error) {
 		if err != nil {
 			return knownAccountError(ctx, target, err)
 		}
-		outcome, err := o.restart(ctx, selection{target: target, record: record}, change)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(o.Stdout, "Updated Claude (%s) in %s.\n%s\n", change.Account.Label, change.Path, renderRestart(outcome, record, change.Path))
-		return err
+		return o.finishAccountChange(ctx, selection{target: target, record: record}, change,
+			fmt.Sprintf("Updated Claude (%s) in %s.", change.Account.Label, change.Path))
 	case "remove":
 		change, err := accountconfig.Remove(ctx, target, c.id)
 		if err != nil {
 			return knownAccountError(ctx, target, err)
 		}
-		outcome, err := o.restart(ctx, selection{target: target, record: record}, change)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(o.Stdout, "Removed Claude (%s) from %s. Its Claude Code sign-in in %s was not changed.\n%s\n", change.Account.Label, change.Path, change.Account.ConfigDir, renderRestart(outcome, record, change.Path))
-		return err
+		return o.finishAccountChange(ctx, selection{target: target, record: record}, change,
+			fmt.Sprintf("Removed Claude (%s) from %s. Its Claude Code sign-in in %s was not changed.", change.Account.Label, change.Path, change.Account.ConfigDir))
 	default:
 		return errUnknownCommand
 	}
+}
+
+func (o Options) finishAccountChange(ctx context.Context, selected selection, change accountconfig.Change, summary string) error {
+	if !change.Durable {
+		fmt.Fprintln(o.Stderr, "Warning: saved the server config, but could not confirm it is safely on disk.")
+	}
+	outcome, err := o.restart(ctx, selected, change)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(o.Stdout, "%s\n%s\n", summary, renderRestart(outcome, selected.record, change.Path))
+	return err
 }
 
 func (o Options) defaults() Options {

@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/config"
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/credstore"
 )
+
+type fileWriter func(context.Context, string, os.FileMode, credstore.Mutator, func(bool, bool)) (bool, error)
 
 // ResolvePath returns the path the server would load, including legacy migration.
 func ResolvePath(args, env []string) (string, error) {

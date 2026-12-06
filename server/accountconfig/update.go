@@ -12,6 +12,10 @@ import (
 // It validates current bytes under the file lock and returns the effective account
 // and exact before/after bytes for Restore. Enabling removes the enabled key.
 func Update(ctx context.Context, target Target, id string, changes AccountChanges) (Change, error) {
+	return updateAccountFields(ctx, target, id, changes, credstore.UpdateFileOutcome)
+}
+
+func updateAccountFields(ctx context.Context, target Target, id string, changes AccountChanges, updateFile fileWriter) (Change, error) {
 	if changes.Label == nil && changes.Enabled == nil {
 		return Change{}, ErrNoChanges
 	}
@@ -20,7 +24,7 @@ func Update(ctx context.Context, target Target, id string, changes AccountChange
 		return Change{}, err
 	}
 	change := Change{Path: target.Path}
-	err = credstore.UpdateFile(ctx, target.Path, 0o600, func(current []byte) ([]byte, error) {
+	written, err := updateFile(ctx, target.Path, 0o600, func(current []byte) ([]byte, error) {
 		doc, sequence, keys, err := accountDocument(current)
 		if err != nil {
 			return nil, err
@@ -75,11 +79,16 @@ func Update(ctx context.Context, target Target, id string, changes AccountChange
 		}
 		change.Before, change.After, change.Account = bytes.Clone(current), bytes.Clone(after), effective
 		return after, nil
+	}, func(_, durable bool) {
+		change.Durable = durable
 	})
-	if err != nil {
-		return Change{}, err
+	if written {
+		return change, nil
 	}
-	return change, nil
+	if err == nil {
+		err = ErrConfigUnwritable
+	}
+	return Change{}, err
 }
 
 func setAccountScalar(item *yaml.Node, key string, value *yaml.Node) {

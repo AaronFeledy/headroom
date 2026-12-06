@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/config"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/credstore"
@@ -93,9 +92,7 @@ func SetProviderEnabled(ctx context.Context, target Target, request ProviderRequ
 	return setProviderEnabled(ctx, target, request, credstore.UpdateFileOutcome)
 }
 
-type providerFileWriter func(context.Context, string, os.FileMode, credstore.Mutator, func(bool, bool)) (bool, error)
-
-func setProviderEnabled(ctx context.Context, target Target, request ProviderRequest, updateFile providerFileWriter) (ProviderEdit, error) {
+func setProviderEnabled(ctx context.Context, target Target, request ProviderRequest, updateFile fileWriter) (ProviderEdit, error) {
 	edit, err := inspectProviderEdit(ctx, target, request)
 	if err != nil {
 		return ProviderEdit{}, err
@@ -122,7 +119,7 @@ func setProviderEnabled(ctx context.Context, target Target, request ProviderRequ
 		edit.Provider.Enabled = request.Enabled
 		return edit.Change.After, nil
 	}, func(written, durable bool) {
-		edit.Written, edit.Durable = written, durable
+		edit.Written, edit.Durable, edit.Change.Durable = written, durable, durable
 		if request.Apply != nil {
 			request.Apply(edit)
 		}

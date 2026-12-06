@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/AaronFeledy/claude-usage-widget/packaging/headroom-manager/contract"
@@ -156,5 +157,41 @@ func TestDesktopUnknownOutcomeKeepsChangeWithoutRetry(t *testing.T) {
 	}
 	if d.calls != 1 || contents(t, path) == before || out.Len() != 0 {
 		t.Fatalf("desktop calls %d; config restored %v; output %s", d.calls, contents(t, path) == before, out)
+	}
+}
+
+func TestDesktopRollbackUnconfirmedDurabilityWarnsAndRelaunches(t *testing.T) {
+	previous := restoreAccountConfig
+	restoreAccountConfig = func(ctx context.Context, target accountconfig.Target, before, after []byte) (bool, error) {
+		_, err := previous(ctx, target, before, after)
+		return false, err
+	}
+	t.Cleanup(func() { restoreAccountConfig = previous })
+
+	o, stdout, path := fixture(t)
+	stderr := &strings.Builder{}
+	o.Stderr = stderr
+	savedAccount(t, o, path)
+	before := contents(t, path)
+	launchErr := &os.PathError{Op: "launch", Path: "synthetic server", Err: os.ErrPermission}
+	d := &fakeDesktop{result: DesktopRestarted}
+	d.restart = func(context.Context) error {
+		if d.calls == 1 {
+			return launchErr
+		}
+		if contents(t, path) != before {
+			t.Fatal("restarted before restoring config")
+		}
+		return nil
+	}
+	o.Desktop = d
+	o.Args = []string{"set", "claude", "work", "--disable", "--config", path}
+	err := Run(t.Context(), o)
+	var failure *restartError
+	if !errors.As(err, &failure) || failure.kind != rolledBack || !failure.desktop || d.calls != 2 || contents(t, path) != before {
+		t.Fatalf("err=%v calls=%d config=%q", err, d.calls, contents(t, path))
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "restored the server config, but could not confirm it is safely on disk") {
+		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }

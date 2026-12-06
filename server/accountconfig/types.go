@@ -35,10 +35,12 @@ type Target struct {
 
 // Change is the committed edit and the exact bytes required for a CAS rollback.
 // Before is nil when the config did not exist; Restore then writes an empty config.
+// Durable is false when the file was replaced visibly but durability was unconfirmed.
 type Change struct {
 	Path          string
 	Before, After []byte
 	Account       Account
+	Durable       bool
 }
 
 var (

@@ -121,15 +121,15 @@ func Test_Remove_unknown_account_and_Restore_CAS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountconfig.Restore(context.Background(), target, change.Before, change.After); err != nil {
-		t.Fatal(err)
+	durable, err := accountconfig.Restore(context.Background(), target, change.Before, change.After)
+	if err != nil || !durable {
+		t.Fatalf("restore durable=%v err=%v", durable, err)
 	}
 	if !bytes.Equal(fileBytes(t, target.Path), change.Before) {
 		t.Fatal("rollback did not restore exact bytes")
 	}
-	err = accountconfig.Restore(context.Background(), target, change.Before, change.After)
-	if !errors.Is(err, accountconfig.ErrConfigChanged) {
-		t.Fatalf("CAS err=%v", err)
+	if durable, err = accountconfig.Restore(context.Background(), target, change.Before, change.After); !errors.Is(err, accountconfig.ErrConfigChanged) || durable {
+		t.Fatalf("CAS durable=%v err=%v", durable, err)
 	}
 }
 
