@@ -27,7 +27,7 @@ func CheckAdd(ctx context.Context, target Target, account Account) error {
 // Add appends an account using the current bytes under the config file lock.
 // Its Change contains the effective account and exact bytes for Restore.
 func Add(ctx context.Context, target Target, account Account) (Change, error) {
-	return update(ctx, target, account, "")
+	return updateAccount(ctx, target, account, "", credstore.UpdateFileOutcome)
 }
 
 // Remove deletes the account with id, leaving its credentials untouched.
@@ -36,42 +36,63 @@ func Remove(ctx context.Context, target Target, id string) (Change, error) {
 	if id == "" {
 		return Change{}, ErrAccountNotFound
 	}
-	return update(ctx, target, Account{}, id)
+	return updateAccount(ctx, target, Account{}, id, credstore.UpdateFileOutcome)
 }
 
-func update(ctx context.Context, target Target, account Account, removeID string) (Change, error) {
+func updateAccount(ctx context.Context, target Target, account Account, removeID string, updateFile fileWriter) (Change, error) {
 	target, err := target.resolve()
 	if err != nil {
 		return Change{}, err
 	}
 	change := Change{Path: target.Path}
-	err = credstore.UpdateFile(ctx, target.Path, 0o600, func(current []byte) ([]byte, error) {
+	written, err := updateFile(ctx, target.Path, 0o600, func(current []byte) ([]byte, error) {
 		after, effective, err := edit(current, target, account, removeID)
 		if err != nil {
 			return nil, err
 		}
 		change.Before, change.After, change.Account = bytes.Clone(current), bytes.Clone(after), effective
 		return after, nil
+	}, func(_, durable bool) {
+		change.Durable = durable
 	})
-	if err != nil {
-		return Change{}, err
+	if written {
+		return change, nil
 	}
-	return change, nil
+	if err == nil {
+		err = ErrConfigUnwritable
+	}
+	return Change{}, err
 }
 
 // Restore replaces written with previous only if the current bytes still equal written.
 // A nil previous value restores an empty file, equivalent to a missing server config.
-func Restore(ctx context.Context, target Target, previous, written []byte) error {
+// Durable is false when the previous bytes replaced the file visibly but durability
+// could not be confirmed.
+func Restore(ctx context.Context, target Target, previous, written []byte) (durable bool, err error) {
+	return restoreConfig(ctx, target, previous, written, credstore.UpdateFileOutcome)
+}
+
+func restoreConfig(ctx context.Context, target Target, previous, written []byte, updateFile fileWriter) (bool, error) {
 	target, err := target.resolve()
 	if err != nil {
-		return err
+		return false, err
 	}
-	return credstore.UpdateFile(ctx, target.Path, 0o600, func(current []byte) ([]byte, error) {
+	durable := false
+	replaced, err := updateFile(ctx, target.Path, 0o600, func(current []byte) ([]byte, error) {
 		if !bytes.Equal(current, written) {
 			return nil, ErrConfigChanged
 		}
 		return bytes.Clone(previous), nil
+	}, func(_, confirmed bool) {
+		durable = confirmed
 	})
+	if replaced {
+		return durable, nil
+	}
+	if err == nil {
+		err = ErrConfigUnwritable
+	}
+	return false, err
 }
 
 func edit(data []byte, target Target, account Account, removeID string) ([]byte, Account, error) {

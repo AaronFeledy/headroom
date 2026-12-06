@@ -51,12 +51,7 @@ func (o Options) add(ctx context.Context, c command, selected selection) error {
 	if err != nil {
 		return err
 	}
-	outcome, err := o.restart(ctx, selected, change)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(o.Stdout, "Added Claude (%s) to %s.\n%s\n", change.Account.Label, change.Path, renderRestart(outcome, selected.record, change.Path))
-	return err
+	return o.finishAccountChange(ctx, selected, change, fmt.Sprintf("Added Claude (%s) to %s.", change.Account.Label, change.Path))
 }
 
 func signInWhere(dir, kind string) string {

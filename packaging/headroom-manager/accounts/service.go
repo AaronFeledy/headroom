@@ -73,6 +73,17 @@ func sameFile(a, b string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
+var restoreAccountConfig = accountconfig.Restore
+
+func (o Options) restoreConfig(ctx context.Context, target accountconfig.Target, change accountconfig.Change) error {
+	target.Path = change.Path
+	durable, err := restoreAccountConfig(ctx, target, change.Before, change.After)
+	if err == nil && !durable {
+		fmt.Fprintln(o.Stderr, "Warning: restored the server config, but could not confirm it is safely on disk.")
+	}
+	return err
+}
+
 func (o Options) restart(ctx context.Context, selected selection, change accountconfig.Change) (restartOutcomeKind, error) {
 	r := selected.record
 	if r == nil {
@@ -88,9 +99,7 @@ func (o Options) restart(ctx context.Context, selected selection, change account
 	var restoreErr error
 	_, err := o.Service.Restart(ctx, *r, func() error {
 		rollbackInvoked = true
-		target := selected.target
-		target.Path = change.Path
-		restoreErr = accountconfig.Restore(context.WithoutCancel(ctx), target, change.Before, change.After)
+		restoreErr = o.restoreConfig(context.WithoutCancel(ctx), selected.target, change)
 		return restoreErr
 	})
 	switch {

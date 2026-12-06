@@ -152,3 +152,35 @@ func TestSameFileRecognizesConfigSymlink(t *testing.T) {
 		t.Fatalf("restarts %d; output %s", s.restarts, out)
 	}
 }
+
+func TestServiceRollbackUnconfirmedDurabilityWarnsAndRelaunches(t *testing.T) {
+	previous := restoreAccountConfig
+	restoreAccountConfig = func(ctx context.Context, target accountconfig.Target, before, after []byte) (bool, error) {
+		_, err := previous(ctx, target, before, after)
+		return false, err
+	}
+	t.Cleanup(func() { restoreAccountConfig = previous })
+
+	o, stdout, path := fixture(t)
+	stderr := &strings.Builder{}
+	o.Stderr = stderr
+	savedAccount(t, o, path)
+	before := contents(t, path)
+	s := &fakeService{record: contract.ManagedServiceRecord{Ready: true, Supervisor: "systemd-user", ConfigPath: path}}
+	s.restart = func(_ context.Context, rollback func() error) error {
+		if err := rollback(); err != nil {
+			t.Fatalf("unconfirmed restore aborted relaunch: %v", err)
+		}
+		return contract.ErrRestartRolledBack
+	}
+	o.Service = s
+	o.Args = []string{"set", "claude", "work", "--disable", "--config", path}
+	err := Run(t.Context(), o)
+	var failure *restartError
+	if !errors.As(err, &failure) || failure.kind != rolledBack || s.rollbacks != 1 || contents(t, path) != before {
+		t.Fatalf("err=%v rollbacks=%d config=%q", err, s.rollbacks, contents(t, path))
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "restored the server config, but could not confirm it is safely on disk") {
+		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}

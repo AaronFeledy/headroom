@@ -250,11 +250,11 @@ func Test_ProviderEdit_claude_toggle_keeps_extra_account_in_released_configs_and
 			if err != nil || !bytes.Contains(on.Change.After, []byte("enabled: true")) || !fixtureProvider(t, target, "claude").Enabled {
 				t.Fatalf("enable Claude: %+v, %v", on, err)
 			}
-			if err := Restore(t.Context(), target, off.Change.Before, off.Change.After); !errors.Is(err, ErrConfigChanged) {
-				t.Fatalf("stale restore: %v", err)
+			if durable, err := Restore(t.Context(), target, off.Change.Before, off.Change.After); !errors.Is(err, ErrConfigChanged) || durable {
+				t.Fatalf("stale restore: durable=%v err=%v", durable, err)
 			}
-			if err := Restore(t.Context(), target, on.Change.Before, on.Change.After); err != nil || readProviderFixture(t, target) != string(off.Change.After) {
-				t.Fatalf("restore from actual successor: %v", err)
+			if durable, err := Restore(t.Context(), target, on.Change.Before, on.Change.After); err != nil || !durable || readProviderFixture(t, target) != string(off.Change.After) {
+				t.Fatalf("restore from actual successor: durable=%v err=%v", durable, err)
 			}
 		})
 	}
@@ -376,18 +376,7 @@ func Test_ProviderEdit_apply_runs_under_the_file_lock(t *testing.T) {
 					t.Errorf("another edit committed before Apply returned: %v", err)
 				}
 			}}
-			writer := func(ctx context.Context, path string, mode os.FileMode, mutate credstore.Mutator, apply func(bool, bool)) (bool, error) {
-				switch state {
-				case "failed write":
-					return false, os.ErrPermission
-				case "unconfirmed":
-					written, err := credstore.UpdateFileOutcome(ctx, path, mode, mutate, func(written, _ bool) { apply(written, false) })
-					return written, errors.Join(err, credstore.ErrDurabilityUnconfirmed)
-				default:
-					return credstore.UpdateFileOutcome(ctx, path, mode, mutate, apply)
-				}
-			}
-			edit, err := setProviderEnabled(t.Context(), target, req, writer)
+			edit, err := setProviderEnabled(t.Context(), target, req, outcomeWriter(state))
 			if state == "failed write" {
 				if !errors.Is(err, ErrConfigUnwritable) || count != 0 || readProviderFixture(t, target) != initial {
 					t.Fatalf("failed replacement: callbacks=%d err=%v", count, err)

@@ -232,3 +232,55 @@ func TestRemoveLeavesSignInUntouchedAndNamesKnownIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountUnconfirmedDurabilityWarnsAndRestarts(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		restartErr error
+	}{
+		{"restarted", nil},
+		{"restart failed", ErrDesktopOutcomeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, stdout, path := fixture(t)
+			stderr := &strings.Builder{}
+			o.Stderr = stderr
+			d := &fakeDesktop{result: DesktopRestarted}
+			if tc.restartErr != nil {
+				d.restart = func(context.Context) error { return tc.restartErr }
+			}
+			o.Desktop = d
+			target := accountconfig.Target{Path: path, Env: o.Env}
+			change, err := accountconfig.Add(t.Context(), target, accountconfig.Account{
+				ID:        "work",
+				Label:     "Work",
+				ConfigDir: filepath.Join(filepath.Dir(path), ".claude-work"),
+				Enabled:   true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			change.Durable = false
+			err = o.finishAccountChange(t.Context(), selection{target: target}, change, "Added Claude (Work).")
+			if d.calls != 1 {
+				t.Fatalf("desktop restart calls = %d, want 1", d.calls)
+			}
+			if !strings.Contains(stderr.String(), "could not confirm it is safely on disk") {
+				t.Fatalf("stderr missing durability warning: %q", stderr.String())
+			}
+			if tc.restartErr != nil {
+				var failure *restartError
+				if !errors.As(err, &failure) || failure.kind != notRestarted || !errors.Is(err, tc.restartErr) || stdout.Len() != 0 {
+					t.Fatalf("err=%v stdout=%q", err, stdout.String())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("finishAccountChange: %v", err)
+			}
+			if strings.Contains(stdout.String(), "could not confirm it is safely on disk") || !strings.Contains(stdout.String(), "Added Claude (Work).") {
+				t.Fatalf("unexpected stdout: %q", stdout.String())
+			}
+		})
+	}
+}

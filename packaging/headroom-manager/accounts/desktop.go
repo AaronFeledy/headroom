@@ -52,8 +52,7 @@ func (o Options) restartDesktop(ctx context.Context, target accountconfig.Target
 	}
 	if err != nil {
 		recoveryCtx := context.WithoutCancel(ctx)
-		target.Path = change.Path
-		if restoreErr := accountconfig.Restore(recoveryCtx, target, change.Before, change.After); restoreErr != nil {
+		if restoreErr := o.restoreConfig(recoveryCtx, target, change); restoreErr != nil {
 			return 0, &restartError{kind: notUndone, Path: change.Path, desktop: true, cause: errors.Join(err, restoreErr)}
 		}
 		result, restartErr := o.Desktop.RestartServer(recoveryCtx, change.Path)
