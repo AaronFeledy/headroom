@@ -69,7 +69,12 @@ type Provider struct {
 }
 
 func NewProvider(opts Options) (*Provider, error) {
-	path, err := resolveCredentialsPath(opts.CredentialsPath)
+	return NewProviderContext(context.Background(), opts)
+}
+
+// NewProviderContext bounds credential-path discovery with the caller's context.
+func NewProviderContext(ctx context.Context, opts Options) (*Provider, error) {
+	path, err := resolveCredentialsPath(ctx, opts.CredentialsPath)
 	if err != nil {
 		return nil, err
 	}

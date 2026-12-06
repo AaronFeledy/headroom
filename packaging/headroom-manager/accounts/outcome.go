@@ -52,6 +52,7 @@ type restartError struct {
 	Path    string
 	cause   error
 	desktop bool
+	card    string
 }
 
 func (e *restartError) Error() string {
@@ -64,7 +65,11 @@ func (e *restartError) Error() string {
 		case notUndone:
 			return fmt.Sprintf("The Headroom desktop's local server did not start with the change, and the change could not be undone: %v. Check %s and quit and reopen Headroom.", e.cause, e.Path)
 		case notRestarted:
-			return fmt.Sprintf("The change was saved to %s, but Headroom did not confirm that its local server restarted: %v. If the account's card does not update, quit and reopen Headroom.", e.Path, e.cause)
+			card := e.card
+			if card == "" {
+				card = "the account's card"
+			}
+			return fmt.Sprintf("The change was saved to %s, but Headroom did not confirm that its local server restarted: %v. If %s does not update, quit and reopen Headroom.", e.Path, e.cause, card)
 		}
 	}
 	switch e.kind {

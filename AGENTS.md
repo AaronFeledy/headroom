@@ -56,7 +56,8 @@ before the peer is system-trusted or pinned, and never replace a pin without a
 new proof.
 
 The public `headroom` command displays usage, `headroom serve` runs the server,
-`headroom update` updates the managed installation, and `headroom accounts`
+`headroom update` updates the managed installation, `headroom providers`
+lists and turns built-in providers on or off, and `headroom accounts`
 lists, adds, signs in, changes, and removes extra Claude accounts in the server
 config (`list --json` is a stable machine format).
 `headroom serve --check-config` validates the configuration and exits without listening. Bare
@@ -90,7 +91,10 @@ or expose cookies in arguments. Linux/WSL standalone servers opt in with
 owner-only per-account Unix socket and validates the peer UID. It never creates
 another provider poller or falls back to TCP. Native Windows receivers are not
 supported; Windows, macOS, and Linux desktop clients can use Linux/WSL receivers.
-Keep usage, version, and credential requests on the same selected transport.
+The fixed receiver list includes the provider directory and literal on/off paths
+for all eight built-ins; existing restricted keys gain these requests on upgrade.
+Keep usage, version, credential, and provider settings requests on the same
+selected transport.
 
 An explicit desktop **Update server** action uses the selected SSH connection
 to run only `headroom update --this-install-only`. The remote managed CLI owns
@@ -125,6 +129,46 @@ login, Keychain, or systemctl. In a managed installation (nonempty
 `headroom accounts login claude <id>` as their sign-in command; elsewhere the
 `CLAUDE_CONFIG_DIR=... claude auth login` form remains. The desktop-session
 identity includes the child's `config_path`.
+
+`headroom providers` uses the same target selection and restart policy as
+`headroom accounts`. Only `server/accountconfig` edits
+`providers.<id>.enabled`: it keeps existing YAML nodes and comments, adds the
+key only when changing a default, and refuses ambiguous layouts. Antigravity
+and Muse require the current notice ID when enabling would change the file or
+runtime; the acknowledgement is not persisted. Hand edits and environment
+overrides still apply at startup. A true no-op doesn't lock or replace the
+file. A visible write with unconfirmed durability still takes effect;
+`credstore.UpdateFileOutcome` reports this independently of credential
+refresh, whose replacement results and retries remain unchanged. Before
+disabling Claude or ChatGPT, the CLI makes one best-effort, read-only check
+of its own environment's automatic-reset store. It never arms, cancels, or
+redeems, and always warns after a permitted disable.
+
+The server changes provider settings only through `server/accountconfig`. Its
+`GET /api/v1/providers` reports all built-ins; `PUT /api/v1/providers/<id>/enabled`
+changes a built-in, never an extra Claude account. Both reject `Origin` or
+`Sec-Fetch-Site` and, after bearer authentication, answer `403 tls_required`
+over plain TCP when a token is configured. HTTPS and the trusted SSH Unix socket
+are allowed; only the socket handler sets the private context marker, never a
+request header. PUT accepts strict JSON up to 1 KiB and uses one five-second
+context created before the provider mutex. Lock order is provider mutex,
+shared/exclusive arm admission, automatic-reset store lock, config file lock,
+then poller lock. The disable guard for default Claude and ChatGPT reads pending
+authorization with the store lock held; armed, in-progress, or unverifiable
+state refuses the change. The arm handler shares admission; the disable owns it
+exclusively. The server applies the runtime change inside the config file lock
+after validation and any visible replacement.
+
+Constructors for built-ins registered while off do no I/O; Claude resolves the
+system Keychain account on its first read. Grok is constructed only when enabled,
+at startup or on its first toggle, and the toggle bounds Windows WSL discovery
+and read-only construction probes with the PUT context. A stalled filesystem
+syscall may finish independently. Runtime edits use the startup-resolved config
+path and never invoke migration. Enabling checks the built client's effective
+config fingerprint under the file lock; a mismatch requires a restart. The poller
+captures and validates a generation at every reservation. A toggle never waits
+for a fetch, clears credentials, discards spacing or presence, or announces a
+completion from a superseded generation to the after-poll observer.
 
 Claude credentials are discovered unless `providers.claude.credentials_path`
 names a file (then only that file is read): Claude Code's macOS Keychain item
@@ -181,7 +225,8 @@ upstream.
 WSL servers also check the Windows side. Discovery does not depend on a loopback bind.
 Cursor and Muse share the browser profile list and cookie reader in
 `server/internal/browsercookie`; a change there must leave Cursor's candidate
-names and order unchanged.
+names and order unchanged. Firefox stores cookie expiry in milliseconds from
+schema 16 onward, and in seconds in older schemas.
 
 OpenCode Go reads the OpenCode CLI's credential store read-only and rereads it
 every poll without a cache; never write, refresh, or rotate it, including console
@@ -203,7 +248,8 @@ redirect to another origin, and reported percentages are already 0-100 and never
 scaled. The `session` (`5-Hour`), `weekly`, and `monthly` meters carry no
 reported window start, so clients assume five hours, seven days, and the calendar
 month ending at the reset. It has no browser-credential push, credential route,
-SSH forward, usage details, or resets; do not add them without an explicit task.
+SSH forward other than the shared on/off route, usage details, or resets;
+do not add them without an explicit task.
 Full rules, source names, sign-in guidance, and the upstream contract test are
 in `server/internal/providers/opencodego/doc.go`.
 
@@ -216,8 +262,9 @@ five to thirty minutes apart and report every failure as `FailureOther`, so a
 failed run is never retried within seconds; a failure after the process started
 sets `FetchFailure.Responded`, so a manual refresh cannot start another run
 inside the spacing. Neither has a browser-credential
-push, credential route, SSH forward, usage details, or resets; do not add them
-without an explicit task. Tests never execute a real `muse` or `agy`; they
+push, credential route, SSH forward other than the shared on/off route, usage
+details, or resets; do not add them without an explicit task. Tests never
+execute a real `muse` or `agy`; they
 inject a `clirun.Runner`. Full rules are in each package's `doc.go`.
 
 Muse Code is enabled by default and runs `muse usage --json` (30-second bound)
@@ -259,6 +306,9 @@ profiles from WSL (only with `browser_credentials`, default true; Chromium
 profiles are detected, never decrypted), then a value a desktop pushed through
 `PUT /api/v1/providers/muse/credentials` (memory only, SSH-allowlisted, sent by
 the Windows credential helper's `muse` request under the Cursor sharing rules).
+For Muse, ignore partitioned and first-party-isolated Firefox cookies. A profile
+with distinct unexpired `hatch_sess` values for path `/` after that filter is
+`unreadable`: send neither and try the next source.
 The action ID lives in memory only after a reply parses; a 400, 404, or 409
 permits one rediscovery and one retry, then the reading reports that muse.ai
 changed. Polls are five to thirty minutes apart and discovery is bounded
@@ -275,7 +325,8 @@ never print cookie values. Full rules are in
 Provider rows keep the fixed order in the poller's `providerRank` (`Claude`,
 `Codex`, `Cursor`, `Grok`, `OpenCodeGo`, `MuseCode`, `Antigravity`, `Muse`), then
 extra Claude accounts, because Home Assistant sensors address rows by index. Append a
-new provider; never sort it between existing ones.
+new provider; never sort it between existing ones. Runtime toggles add or remove
+rows in that order and can shift indexes immediately.
 
 Keep these compatibility contracts unless the task explicitly changes them: Go
 modules/imports, `usage-server` binary, legacy service names/paths, API provider

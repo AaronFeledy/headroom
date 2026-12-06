@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"regexp"
 	"runtime"
+	"sync"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -26,9 +27,10 @@ type Keychain interface {
 type commandRunner func(context.Context, string, ...string) ([]byte, int, error)
 
 type systemKeychain struct {
-	run     commandRunner
-	account string
-	file    string
+	run            commandRunner
+	account        string
+	file           string
+	resolveAccount func() string
 }
 
 // SystemKeychain returns the read-only macOS adapter. Other platforms have none.
@@ -36,7 +38,13 @@ func SystemKeychain() Keychain {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
-	return systemKeychain{run: runSecurity, account: keychainAccount(os.Getenv("USER"), user.Current)}
+	return newSystemKeychain(runSecurity, user.Current)
+}
+
+func newSystemKeychain(run commandRunner, current func() (*user.User, error)) systemKeychain {
+	return systemKeychain{run: run, resolveAccount: sync.OnceValue(func() string {
+		return keychainAccount(os.Getenv("USER"), current)
+	})}
 }
 
 func runSecurity(ctx context.Context, path string, args ...string) ([]byte, int, error) {
@@ -83,7 +91,11 @@ func accountKeychainService(configDir string) string {
 func (k systemKeychain) Read(ctx context.Context, service string) ([]byte, error) {
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	args := []string{"find-generic-password", "-a", k.account, "-w", "-s", service}
+	account := k.account
+	if k.resolveAccount != nil {
+		account = k.resolveAccount()
+	}
+	args := []string{"find-generic-password", "-a", account, "-w", "-s", service}
 	if k.file != "" {
 		args = append(args, k.file)
 	}

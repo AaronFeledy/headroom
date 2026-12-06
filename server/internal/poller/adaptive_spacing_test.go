@@ -73,7 +73,7 @@ func policyState(t *testing.T, p *Poller) *providerState {
 	if len(states) != 1 {
 		t.Fatalf("states = %d, want 1", len(states))
 	}
-	return states[0]
+	return states[0].providerState
 }
 
 func stateDurations(t *testing.T, p *Poller) (spacing, idle time.Duration, cleanStreak int) {

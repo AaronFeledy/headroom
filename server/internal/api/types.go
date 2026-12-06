@@ -65,6 +65,9 @@ type Options struct {
 	TLSCertificateSHA256 string
 	Version              string
 	ProviderNames        []string
+	Enablement           ProviderEnablement
+	ProviderControl      ProviderControl
+	Admission            *ProviderAdmission
 	// Reset is the process-wide reset gate. Nil builds one for this handler.
 	Reset *ResetCore
 	// Automation owns automatic-reset state. Nil reports a null key.

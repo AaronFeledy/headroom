@@ -29,44 +29,20 @@ type Options struct {
 }
 
 type Poller struct {
-	logger       *slog.Logger
-	clock        Clock
-	newTicker    func(time.Duration) Ticker
-	mu           sync.RWMutex
-	providers    map[string]*providerState
-	presence     *presence.Store
-	afterPoll    func(string, Entry)
-	serviceCtx   context.Context
-	refreshUntil time.Time
-	round        map[*providerState]bool
-	workers      sync.WaitGroup
-}
-
-type providerState struct {
-	name             string
-	providerType     string
-	account          *usage.Account
-	provider         usage.Provider
-	enabled          bool
-	fetchMu          sync.Mutex
-	mu               sync.RWMutex
-	entry            Entry
-	hasEntry         bool
-	lastGood         usage.UsageData
-	hasLastGood      bool
-	owner            *Poller
-	interval         time.Duration
-	policy           usage.PollPolicy
-	spacing          time.Duration
-	idle             time.Duration
-	cleanStreak      int
-	lastReading      reading
-	hasReading       bool
-	nextDue          time.Time
-	rateUntil        time.Time
-	responseAt       time.Time
-	transientRetries int
-	rateDelay        time.Duration
+	logger         *slog.Logger
+	clock          Clock
+	newTicker      func(time.Duration) Ticker
+	mu             sync.RWMutex
+	providers      map[string]*providerState
+	presence       *presence.Store
+	afterPoll      func(string, Entry)
+	serviceCtx     context.Context
+	interval       time.Duration
+	refreshUntil   time.Time
+	round          map[*providerState]bool
+	workers        sync.WaitGroup
+	beforeReserve  func()
+	launchObserver func(func())
 }
 
 func New(opts Options) *Poller {
@@ -104,47 +80,11 @@ func (p *Poller) Register(provider usage.Provider, enabled bool) error {
 		}
 		account = ap.Account().Clone()
 	}
-	state := &providerState{name: name, providerType: providerType, account: account, provider: provider, enabled: enabled, owner: p}
+	state := &providerState{name: name, providerType: providerType, account: account, provider: provider, enabled: enabled, owner: p, interval: p.interval}
 	state.policy = providerPolicy(provider)
 	state.spacing = state.policy.MinSpacing
 	p.providers[key] = state
 	return nil
-}
-
-func (p *Poller) PollAll(ctx context.Context) []Entry {
-	states := p.enabledStates()
-	entries := make([]Entry, len(states))
-	var wg sync.WaitGroup
-	var busy []int
-	for i, state := range states {
-		if !state.fetchMu.TryLock() {
-			busy = append(busy, i)
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			entry, fetched := state.pollAndRelease(ctx, p.clock.Now)
-			entries[i] = entry
-			if fetched {
-				p.notifyAfterPoll(state.name, entry)
-			}
-		}()
-	}
-	for _, i := range busy {
-		entries[i] = states[i].poll(ctx, p.clock.Now)
-	}
-	wg.Wait()
-	sortEntries(entries)
-	return entries
-}
-
-func (p *Poller) PollProvider(ctx context.Context, name string) (Entry, bool, error) {
-	state, ok := p.enabledState(name)
-	if !ok {
-		return Entry{}, false, nil
-	}
-	return state.poll(ctx, p.clock.Now), true, nil
 }
 
 // SetAfterPoll installs the post-poll observer. Install it before Run so a
@@ -156,18 +96,36 @@ func (p *Poller) SetAfterPoll(observer func(string, Entry)) {
 	p.mu.Unlock()
 }
 
-func (p *Poller) notifyAfterPoll(name string, entry Entry) {
+func (p *Poller) notifyAfterPoll(state enabledSnapshot, entry Entry) {
 	p.mu.RLock()
 	observer := p.afterPoll
+	admitted := state.currentLocked()
 	p.mu.RUnlock()
-	if observer == nil {
+	if observer == nil || !admitted {
 		return
 	}
-	go observer(name, copyEntry(entry))
+	reading := copyEntry(entry)
+	// The check at delivery is the announcement boundary: a toggle while the
+	// delivery was queued supersedes the reading.
+	deliver := func() {
+		p.mu.RLock()
+		current := state.currentLocked()
+		p.mu.RUnlock()
+		if current {
+			observer(state.name, reading)
+		}
+	}
+	if p.launchObserver != nil {
+		p.launchObserver(deliver)
+		return
+	}
+	go deliver()
 }
 
 func (p *Poller) Snapshot() []Entry {
-	states := p.enabledStates()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	states := p.enabledStatesLocked()
 	entries := make([]Entry, 0, len(states))
 	for _, state := range states {
 		state.mu.RLock()
@@ -181,7 +139,9 @@ func (p *Poller) Snapshot() []Entry {
 }
 
 func (p *Poller) Get(name string) (Entry, bool) {
-	state, ok := p.enabledState(name)
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	state, ok := p.enabledStateLocked(name)
 	if !ok {
 		return Entry{}, false
 	}
@@ -193,38 +153,72 @@ func (p *Poller) Get(name string) (Entry, bool) {
 	return copyEntry(state.entry), true
 }
 
-func (p *Poller) enabledState(name string) (*providerState, bool) {
+func (p *Poller) enabledState(name string) (enabledSnapshot, bool) {
 	p.mu.RLock()
-	state, ok := p.providers[providerKey(name)]
-	p.mu.RUnlock()
-	if !ok || !state.enabled {
-		return nil, false
-	}
-	return state, true
+	defer p.mu.RUnlock()
+	return p.enabledStateLocked(name)
 }
 
-func (p *Poller) enabledStates() []*providerState {
+func (p *Poller) enabledStateLocked(name string) (enabledSnapshot, bool) {
+	state, ok := p.providers[providerKey(name)]
+	if !ok || !state.enabled {
+		return enabledSnapshot{}, false
+	}
+	return enabledSnapshot{state, state.generation}, true
+}
+
+func (p *Poller) enabledStates() []enabledSnapshot {
 	p.mu.RLock()
-	states := make([]*providerState, 0, len(p.providers))
+	defer p.mu.RUnlock()
+	return p.enabledStatesLocked()
+}
+
+func (p *Poller) enabledStatesLocked() []enabledSnapshot {
+	states := make([]enabledSnapshot, 0, len(p.providers))
 	for _, state := range p.providers {
 		if state.enabled {
-			states = append(states, state)
+			states = append(states, enabledSnapshot{state, state.generation})
 		}
 	}
-	p.mu.RUnlock()
 	sort.Slice(states, func(i int, j int) bool {
 		return strings.ToLower(states[i].name) < strings.ToLower(states[j].name)
 	})
 	return states
 }
 
-func (s *providerState) poll(ctx context.Context, now func() time.Time) Entry {
-	s.fetchMu.Lock()
-	entry, fetched := s.pollAndRelease(ctx, now)
-	if fetched {
-		s.owner.notifyAfterPoll(s.name, entry)
+func (p *Poller) Enabled(name string) bool {
+	_, enabled := p.enabledState(name)
+	return enabled
+}
+
+func (p *Poller) EnabledNames() []string {
+	states := p.enabledStates()
+	names := make([]string, 0, len(states))
+	for _, state := range states {
+		names = append(names, state.name)
 	}
-	return entry
+	return names
+}
+
+func (p *Poller) SetEnabled(name string, enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	state := p.providers[providerKey(name)]
+	if state == nil || state.enabled == enabled {
+		return
+	}
+	state.enabled = enabled
+	state.generation++
+	delete(p.round, state)
+	if enabled {
+		now := p.clock.Now()
+		state.mu.Lock()
+		if !now.Before(state.nextDue) && !now.Before(state.rateUntil) && !state.insideSpacingWindow(now) {
+			state.entry = Entry{}
+			state.hasEntry = false
+		}
+		state.mu.Unlock()
+	}
 }
 
 func fetchProvider(ctx context.Context, name string, provider usage.Provider) (data usage.UsageData, err error) {

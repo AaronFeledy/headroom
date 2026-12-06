@@ -34,9 +34,9 @@ are unchanged.
 Upgrading from a server without Muse Code moves every extra Claude account row
 down one place, or two with Antigravity enabled. Enabling Muse moves them down
 one more, and enabling or disabling Antigravity afterwards moves `Muse` between
-index 6 and index 7. Update those sensors' indexes,
-or switch them to the per-provider endpoint described below, which never
-depends on position. Use that endpoint for Muse.
+index 6 and index 7. Turning any provider on or off on a running server can
+shift subsequent indexes without a restart. Prefer the per-provider endpoint
+described below, which never depends on position.
 Rows still exist for every enabled provider, so indexes stay unchanged even
 when a provider is not signed in. The additive `account_presence` field is
 `present` when Headroom found an account for that row and `absent` when it did
@@ -213,7 +213,13 @@ sensor:
       - is_success
 ```
 
-If you enable only some providers, adjust the array indexes to match the returned `/api/v1/usage` order. To avoid index dependence, which is recommended for extra Claude accounts, create one REST sensor per provider endpoint, `/api/v1/usage/<name>`, such as `/api/v1/usage/Claude`, `/api/v1/usage/MuseCode`, `/api/v1/usage/Muse`, or `/api/v1/usage/Claude%20(Work)`; the JSON paths then start at `value_json.current.utilization` instead of `value_json[0].current.utilization`.
+If you use array indexes, adjust them whenever enabled providers change. To
+avoid index dependence, create one REST sensor per provider endpoint,
+`/api/v1/usage/<name>`, such as `/api/v1/usage/Claude`, `/api/v1/usage/MuseCode`,
+`/api/v1/usage/Muse`, or `/api/v1/usage/Claude%20(Work)`. The JSON paths then start
+at `value_json.current.utilization` instead of `value_json[0].current.utilization`.
+The named endpoint returns `404` while its provider is off or before its first
+reading.
 
 Muse is [opt-in on the server](../server/README.md#muse); read its terms note
 before enabling it. Once enabled, read it by name so its position never matters.

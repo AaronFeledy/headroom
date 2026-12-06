@@ -1,4 +1,5 @@
-// Package accountconfig provides validated, atomic edits to extra Claude accounts.
+// Package accountconfig provides validated, atomic edits to extra Claude
+// accounts and built-in provider enablement.
 package accountconfig
 
 import (
@@ -28,6 +29,8 @@ type Target struct {
 	Path      string
 	Args, Env []string
 	Dir       string
+	// ExactPath uses the server's startup-resolved absolute Path without migration.
+	ExactPath bool
 }
 
 // Change is the committed edit and the exact bytes required for a CAS rollback.
@@ -51,6 +54,16 @@ var (
 	ErrAccountNotFound    = errors.New("Claude account not found")
 	ErrUnsupportedLayout  = errors.New("unsupported config layout; edit providers.claude.accounts manually")
 	ErrConfigChanged      = errors.New("config changed since account edit; rollback refused")
+
+	ErrUnknownProvider           = errors.New("unknown built-in provider")
+	ErrLockedByEnvironment       = errors.New("provider state is set by the server environment")
+	ErrConfigUnreadable          = errors.New("could not read the server config")
+	ErrConfigUnwritable          = errors.New("could not save the server config")
+	ErrConfigBusy                = errors.New("the server config is busy")
+	ErrRestartRequired           = errors.New("the provider configuration changed; restart the server first")
+	ErrAutomaticResetArmed       = errors.New("an automatic reset is armed")
+	ErrAutomaticResetUnverified  = errors.New("could not verify automatic-reset state")
+	ErrUnsupportedProviderLayout = errors.New("unsupported config layout; set the provider's enabled value manually")
 )
 
 // ValidationError reports a rejected effective config. Its message is authored

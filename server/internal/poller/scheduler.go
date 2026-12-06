@@ -21,14 +21,14 @@ func (p *Poller) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		return invalidIntervalError{interval: interval.String()}
 	}
-	states := p.enabledStates()
 	p.mu.Lock()
 	if p.serviceCtx != nil {
 		p.mu.Unlock()
 		return ErrRefreshUnavailable
 	}
 	p.serviceCtx = ctx
-	for _, state := range states {
+	p.interval = interval
+	for _, state := range p.providers {
 		state.mu.Lock()
 		state.interval = interval
 		state.mu.Unlock()
@@ -42,18 +42,18 @@ func (p *Poller) Run(ctx context.Context, interval time.Duration) error {
 	}()
 	ticker := p.newTicker(min(interval, time.Second))
 	defer ticker.Stop()
-	p.dispatchDue(states)
+	p.dispatchDue(p.enabledStates())
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C():
-			p.dispatchDue(states)
+			p.dispatchDue(p.enabledStates())
 		}
 	}
 }
 
-func (p *Poller) dispatchDue(states []*providerState) {
+func (p *Poller) dispatchDue(states []enabledSnapshot) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.serviceCtx == nil || p.serviceCtx.Err() != nil {
@@ -64,16 +64,16 @@ func (p *Poller) dispatchDue(states []*providerState) {
 		s.mu.RLock()
 		due := !now.Before(s.nextDue) && !now.Before(s.rateUntil)
 		s.mu.RUnlock()
-		if due && s.fetchMu.TryLock() {
+		if due && s.tryReserveLocked() == reservationGranted {
 			p.launch(s)
 		}
 	}
 }
 
 func (p *Poller) RequestRefresh() (RefreshResult, error) {
-	states := p.enabledStates()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	states := p.enabledStatesLocked()
 	if p.serviceCtx == nil || p.serviceCtx.Err() != nil || len(states) == 0 {
 		return RefreshResult{}, ErrRefreshUnavailable
 	}
@@ -109,33 +109,52 @@ func (p *Poller) RequestRefresh() (RefreshResult, error) {
 		if limited || spaced {
 			continue
 		}
-		p.round[s] = true
-		if s.fetchMu.TryLock() {
+		switch s.tryReserveLocked() {
+		case reservationGranted:
+			p.round[s.providerState] = true
 			p.launch(s)
+		case reservationBusy:
+			p.round[s.providerState] = true
+		case reservationStale:
 		}
 	}
 	return RefreshResult{Status: "accepted", RetryAfterSeconds: 15}, nil
 }
 
 // The caller reserves fetchMu before spawning: no async worker queues behind it.
-func (p *Poller) launch(s *providerState) {
+func (p *Poller) launch(s enabledSnapshot) {
 	ctx, cancel := context.WithTimeout(p.serviceCtx, max(30*time.Second, s.policy.FetchTimeout))
 	p.workers.Add(1)
 	go func() {
 		defer p.workers.Done()
 		defer cancel()
-		entry, fetched := s.pollAndRelease(ctx, p.clock.Now)
-		if fetched {
-			p.notifyAfterPoll(s.name, entry)
-		}
+		s.complete(ctx)
 	}()
 }
 
-func (s *providerState) release() {
+func (s enabledSnapshot) release() {
 	s.owner.mu.Lock()
+	defer s.owner.mu.Unlock()
+	s.releaseLocked()
+}
+
+func (s enabledSnapshot) releaseLocked() {
+	p := s.owner
 	s.fetchMu.Unlock()
-	delete(s.owner.round, s)
-	s.owner.mu.Unlock()
+	if !p.round[s.providerState] {
+		return
+	}
+	if s.currentLocked() || !s.enabled || p.serviceCtx == nil || p.serviceCtx.Err() != nil {
+		delete(p.round, s.providerState)
+		return
+	}
+	// A refresh joined an older generation's fetch (or an unvalidated
+	// blocking reservation). Hand the round to the current generation.
+	// If a blocking caller acquired the lock first, its release handles it.
+	current := enabledSnapshot{s.providerState, s.providerState.generation}
+	if current.tryReserveLocked() == reservationGranted {
+		p.launch(current)
+	}
 }
 
 func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usage.FetchFailure, responded bool) {

@@ -11,6 +11,31 @@ import (
 	"time"
 )
 
+func Test_SystemKeychain_resolves_account_only_on_first_read(t *testing.T) {
+	t.Setenv("USER", "")
+	lookups := 0
+	keychain := newSystemKeychain(func(_ context.Context, _ string, args ...string) ([]byte, int, error) {
+		if args[2] != "fixture-user" {
+			t.Errorf("security account = %q", args[2])
+		}
+		return []byte(`{}`), 0, nil
+	}, func() (*user.User, error) {
+		lookups++
+		return &user.User{Username: "fixture-user"}, nil
+	})
+	if lookups != 0 {
+		t.Fatalf("constructor resolved the account %d times", lookups)
+	}
+	for range 2 {
+		if _, err := keychain.Read(t.Context(), defaultKeychainService); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lookups != 1 {
+		t.Fatalf("two reads resolved the account %d times, want 1", lookups)
+	}
+}
+
 func Test_keychainService_matches_Claude_Code_identity(t *testing.T) {
 	// Given: independently computed Claude Code service names, including raw spellings.
 	for _, tt := range []struct{ dir, want string }{

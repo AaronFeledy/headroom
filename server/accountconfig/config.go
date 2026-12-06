@@ -16,6 +16,9 @@ func ResolvePath(args, env []string) (string, error) {
 }
 
 func (t Target) options() config.LoadOptions {
+	if t.ExactPath {
+		return config.LoadOptions{Args: t.Args, Env: t.Env, Dir: t.Dir, ExactPath: t.Path}
+	}
 	args := append([]string(nil), t.Args...)
 	if t.Path != "" {
 		args = append(args, "--config", t.Path)
@@ -24,6 +27,12 @@ func (t Target) options() config.LoadOptions {
 }
 
 func (t Target) resolve() (Target, error) {
+	if t.ExactPath {
+		if !filepath.IsAbs(t.Path) {
+			return Target{}, validationError(config.ErrInvalidConfig)
+		}
+		return t, nil
+	}
 	path, err := config.ResolvePath(t.options())
 	if err != nil {
 		return Target{}, validationError(err)
@@ -35,7 +44,9 @@ func read(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	// Reject pipes/devices before opening. A regular file on an unresponsive
+	// filesystem can still stall; cancellation cannot interrupt that syscall.
+	data, err := config.ReadRegularFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

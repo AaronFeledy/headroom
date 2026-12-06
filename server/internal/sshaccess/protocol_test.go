@@ -28,6 +28,35 @@ func validFrame(method, path string, body []byte) []byte {
 	return []byte(`{"schema":1,"method":"` + method + `","path":"` + path + `","body":"` + base64.StdEncoding.EncodeToString(body) + `"}` + "\n")
 }
 
+func Test_ProviderRoutes_allowlist_uses_only_exact_methods_and_paths(t *testing.T) {
+	const directory = "/api/v1/providers"
+	if _, err := decodeRequest(validFrame("GET", directory, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"} {
+		path := directory + "/" + id + "/enabled"
+		if _, err := decodeRequest(validFrame("PUT", path, []byte(`{"enabled":false}`))); err != nil {
+			t.Errorf("valid PUT %s rejected: %v", path, err)
+		}
+		if _, err := decodeRequest(validFrame("GET", path, nil)); !errors.Is(err, errInvalidProtocol) {
+			t.Errorf("GET %s accepted", path)
+		}
+	}
+	for _, frame := range [][]byte{
+		validFrame("GET", directory, []byte(`{}`)),
+		validFrame("PUT", directory, nil),
+		validFrame("GET", directory+"/", nil),
+		validFrame("PUT", directory+"/Muse/enabled", nil),
+		validFrame("PUT", directory+"/unknown/enabled", nil),
+		validFrame("PUT", directory+"/muse/enabled?x=y", nil),
+		validFrame("PUT", directory+"/muse/enabled/extra", nil),
+	} {
+		if _, err := decodeRequest(frame); !errors.Is(err, errInvalidProtocol) {
+			t.Errorf("invalid frame accepted: %s", frame)
+		}
+	}
+}
+
 func TestDecodeRequestAllowsMuseCredentialPutOnly(t *testing.T) {
 	request, err := decodeRequest(validFrame(http.MethodPut, "/api/v1/providers/muse/credentials", []byte(`{"cookie":"secret"}`)))
 	if err != nil || request.Path != "/api/v1/providers/muse/credentials" {
