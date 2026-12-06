@@ -29,6 +29,8 @@ type Target struct {
 	Path      string
 	Args, Env []string
 	Dir       string
+	// ExactPath uses the server's startup-resolved absolute Path without migration.
+	ExactPath bool
 }
 
 // Change is the committed edit and the exact bytes required for a CAS rollback.

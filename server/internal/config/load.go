@@ -40,7 +40,30 @@ type flagValues struct {
 }
 
 func Load(ctx context.Context, opts LoadOptions) (Config, error) {
-	return loadForOS(ctx, opts, runtime.GOOS, migrationOps{rename: os.Rename, symlink: os.Symlink, link: os.Link})
+	ops := migrationOps{rename: os.Rename, symlink: os.Symlink, link: os.Link}
+	if opts.ExactPath == "" || ctx.Done() == nil {
+		return loadForOS(ctx, opts, runtime.GOOS, ops)
+	}
+	// An exact load cannot migrate or write. If a filesystem probe stalls,
+	// its goroutine may finish independently of the caller's deadline.
+	type result struct {
+		cfg Config
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		cfg, err := loadForOS(ctx, opts, runtime.GOOS, ops)
+		done <- result{cfg, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return Config{}, ctx.Err()
+	case loaded := <-done:
+		if err := ctx.Err(); err != nil {
+			return Config{}, err
+		}
+		return loaded.cfg, loaded.err
+	}
 }
 
 func loadForOS(ctx context.Context, opts LoadOptions, goos string, ops migrationOps) (Config, error) {
@@ -59,11 +82,29 @@ func loadForOS(ctx context.Context, opts LoadOptions, goos string, ops migration
 		return Config{}, err
 	}
 
-	data, err := os.ReadFile(path)
+	var data []byte
+	if opts.ExactPath != "" {
+		data, err = ReadRegularFile(path)
+	} else {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
 	return buildConfig(data, opts, buildContext{goos: goos, path: path, flags: flags})
+}
+
+// ReadRegularFile follows config symlinks but rejects non-regular targets
+// before opening them. The check cannot interrupt a stalled filesystem syscall.
+func ReadRegularFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, &os.PathError{Op: "read config", Path: path, Err: os.ErrInvalid}
+	}
+	return os.ReadFile(path)
 }
 
 func parseFlags(args []string) (flagValues, error) {

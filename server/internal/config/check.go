@@ -21,6 +21,12 @@ func systemMigration(opts LoadOptions) configMigration {
 }
 
 func resolvePath(opts LoadOptions, flags flagValues, migration configMigration) (string, error) {
+	if opts.ExactPath != "" {
+		if !filepath.IsAbs(opts.ExactPath) {
+			return "", fmt.Errorf("exact config path must be absolute: %w", ErrInvalidConfig)
+		}
+		return opts.ExactPath, nil
+	}
 	path, err := migration.resolve(flags, opts.Env)
 	if err != nil {
 		return "", err

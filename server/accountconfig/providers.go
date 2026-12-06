@@ -142,6 +142,32 @@ func setProviderEnabled(ctx context.Context, target Target, request ProviderRequ
 }
 
 func inspectProviderEdit(ctx context.Context, target Target, request ProviderRequest) (ProviderEdit, error) {
+	if !target.ExactPath || ctx.Done() == nil {
+		return readProviderEdit(ctx, target, request)
+	}
+	// Exact preflight cannot migrate or mutate anything. Don't hold the
+	// runtime gate while a stalled read-only filesystem syscall finishes.
+	type result struct {
+		edit ProviderEdit
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		edit, err := readProviderEdit(ctx, target, request)
+		done <- result{edit, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return ProviderEdit{}, ErrConfigBusy
+	case inspected := <-done:
+		if ctx.Err() != nil {
+			return ProviderEdit{}, ErrConfigBusy
+		}
+		return inspected.edit, inspected.err
+	}
+}
+
+func readProviderEdit(ctx context.Context, target Target, request ProviderRequest) (ProviderEdit, error) {
 	if _, ok := providercatalog.Lookup(request.ID); !ok {
 		return ProviderEdit{}, ErrUnknownProvider
 	}

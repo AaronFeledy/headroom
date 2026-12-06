@@ -15,10 +15,11 @@ import (
 // in one process must share the same core, so a manual reset and an automatic
 // reset can never spend at the same time.
 type ResetCore struct {
-	codex  ProviderResetter
-	claude ProviderResetter
-	poller ProviderPoller
-	names  []string
+	codex   ProviderResetter
+	claude  ProviderResetter
+	poller  ProviderPoller
+	names   []string
+	enabled func(string) bool
 
 	mu                   sync.Mutex
 	refreshMu            sync.Mutex
@@ -31,10 +32,11 @@ type ResetCoreOptions struct {
 	Claude        ProviderResetter
 	Poller        ProviderPoller
 	ProviderNames []string
+	Enabled       func(string) bool
 }
 
 func NewResetCore(opts ResetCoreOptions) *ResetCore {
-	return &ResetCore{codex: opts.Codex, claude: opts.Claude, poller: opts.Poller, names: opts.ProviderNames}
+	return &ResetCore{codex: opts.Codex, claude: opts.Claude, poller: opts.Poller, names: opts.ProviderNames, enabled: opts.Enabled}
 }
 
 // ResetRequest is a validated, confirmed reset. Callers never retry it.
@@ -132,6 +134,9 @@ func (c *ResetCore) resetter(provider string) (ProviderResetter, string, func(po
 }
 
 func (c *ResetCore) hasProvider(name string) bool {
+	if c.enabled != nil {
+		return c.enabled(name)
+	}
 	for _, providerName := range c.names {
 		if strings.EqualFold(providerName, name) {
 			return true

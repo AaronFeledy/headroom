@@ -77,12 +77,26 @@ preserving its HTTP configuration. See the [SSH setup guide](../docs/ssh.md).
   Browser-origin headers are rejected; normal bearer/SSH authorization applies.
 - `GET /api/v1/usage/{provider}` - one cached provider entry, for example `Claude`, `codex`, or URL-encoded `Claude%20(Work)`.
 - `GET /api/v1/health` - server status, version, and provider health.
+- `GET /api/v1/providers` - running state for all eight built-in providers in usage order,
+  including disabled providers, configuration locks, and current terms notices.
+- `PUT /api/v1/providers/<id>/enabled` - save and apply `{"enabled":true}` or
+  `{"enabled":false}` without restarting. Antigravity and Muse require the current notice
+  ID in `terms_accepted` when enabling. The reply reports `changed` for runtime and
+  `config_saved` as `confirmed`, `unconfirmed`, or `unchanged`. Extra Claude accounts
+  are not listed and are not affected by toggling the default Claude provider.
 - `PUT /api/v1/providers/cursor/credentials` - memory-only Cursor credential push with exactly one of `cookie` or `access_token`. Cookies may include `source_name` (trimmed, 1–40 characters, no controls); access tokens may not.
 - `GET /api/v1/tls/proof?nonce=<64 hex>` - unauthenticated TLS identity proof; available only over HTTPS when a bearer token is configured.
 - `PUT /api/v1/providers/grok/credentials` - memory-only Grok browser credential push with exactly one JSON field: `cookie`.
 - `PUT /api/v1/providers/muse/credentials` - memory-only [Muse](#muse) browser sign-in push: `cookie` holds the `hatch_sess` value, bare or as `hatch_sess=<value>` (at most 4096 bytes), with an optional `source_name` as for Cursor. Returns `404` unless Muse is enabled.
 - `POST /api/v1/providers/codex/reset` - explicitly confirmed banked reset for ChatGPT. Requires JSON fields `request_id` (UUID), `confirmed` (`true`), and the 64-character lowercase `account_fingerprint` from the latest successful usage response. New requests require fresh weekly usage of at least 90% and an available banked reset. Browser-origin requests are rejected.
 - `POST /api/v1/providers/claude/reset` - explicitly confirmed banked reset for Claude. Uses the same three JSON fields and browser-origin rejection as the Codex route, plus an optional `kind`. A kind identifies exactly which banked reset to redeem; without it, the request is refused with `409` when more than one kind has resets available. New requests require fresh successful Claude usage, a positive available count, `usable_now: true`, and a matching account fingerprint.
+
+The provider directory and on/off routes reject browser-origin requests; the PUT
+requires `application/json` and a strict JSON body of at most 1 KiB. Both routes
+require HTTPS or the trusted SSH socket when the server has a bearer token.
+Plain HTTP then returns `403 tls_required` even with a valid token. A reverse
+proxy that terminates TLS and forwards plain HTTP is refused; forwarding headers
+do not establish trust. Tokenless loopback requests are allowed.
 
 ChatGPT (`Codex`) meters follow the windows returned by OpenAI. A weekly-only
 allowance produces one `weekly` bucket; an absent five-hour window does not
@@ -606,8 +620,16 @@ reads only that file. For OpenCode Go, `credentials_path` may point at either th
 OpenCode SQLite database or an `auth.json`-format file; an empty path uses
 discovery. Use [`headroom providers list`](../docs/cli.md#providers) to see
 the effective config, and `headroom providers disable <id>` or
-`headroom providers enable <id>` to change it. An environment override locks
-that provider's setting against CLI edits. You can also disable unwanted
+`headroom providers enable <id>` to change it. The provider API can instead make
+the change on a running server. An environment override locks that provider's
+setting against both CLI and API edits. If the server cannot save its config,
+the API refuses the change and leaves runtime state alone; if it cannot
+read the config, it answers `config_unreadable` and changes nothing. If options used to
+construct a provider have changed since its client was built, the API refuses
+to turn it on with `restart_required`; restart the server first. An armed
+automatic reset (or a spend still in progress) blocks disabling Claude or
+ChatGPT; the API also refuses if it cannot verify the authorization state.
+You can also disable unwanted
 providers with `enabled: false` or
 `USAGE_PROVIDER_<NAME>_ENABLED=false`. The API name `Codex` is intentionally
 retained while Headroom displays it as ChatGPT. Muse Code and Antigravity run
@@ -814,7 +836,8 @@ with fixed arguments, without a terminal, and reads the usage it prints. A run
 is killed with its child processes when it times out, runs start at least five
 minutes apart, and a failed run is not retried within seconds. CLI error output
 is never logged or returned. Neither provider has a browser-credential push,
-credential route, SSH forward, usage details, or resets.
+credential route, provider-specific SSH forward other than the shared on/off
+route, usage details, or resets.
 
 **Muse Code** (`MuseCode` in the API, `musecode` in configuration) is enabled by
 default. Meta's Model API Terms (section 3.2) limit the Muse Code subscription
@@ -1055,6 +1078,11 @@ ReadWritePaths=/var/lib/claude-usage-widget
 WantedBy=multi-user.target
 ```
 
+This service keeps its config in `/etc` and permits writes only under
+`/var/lib/claude-usage-widget`. The provider API therefore cannot save
+on/off edits with this sample as written. Edit the config as an administrator
+and restart the service, or use a config directory writable by the service.
+
 Setup sketch:
 
 ```bash
@@ -1122,5 +1150,10 @@ docker run --rm -p 7823:7823 --user "$(id -u):$(id -g)" \
 
 On macOS, `claude auth login` keeps that sign-in in the Keychain instead of a
 file, so use the read-only mount.
+
+Provider API edits inside a container are lost when the container is removed.
+To keep them, mount a writable config directory and pass the file inside it
+with `--config`. Mount the directory, not just the file: config edits replace
+the file atomically.
 
 Add read-only credential mounts as needed. Every provider except Antigravity and Muse is enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path. Muse Code and Antigravity run a CLI on the server's computer, and the image contains neither `muse` nor `agy`, so they report no usage there.

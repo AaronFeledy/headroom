@@ -116,6 +116,15 @@ func UpdateFileOutcome(ctx context.Context, path string, newMode os.FileMode, mu
 	if err := ensureSameTarget(path, target, "while locking"); err != nil {
 		return false, err
 	}
+	// The file may have changed type while we waited for its lock. In
+	// particular, opening a FIFO here would block instead of checking ctx.
+	info, err := os.Stat(target)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("%w: %w", ErrUpdateRead, err)
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		return false, fmt.Errorf("%w: config target must be a regular file: %w", ErrUpdateRead, os.ErrInvalid)
+	}
 	snapshot, err := LoadSnapshot(ctx, target)
 	if errors.Is(err, os.ErrNotExist) {
 		snapshot = Snapshot{Mode: newMode}
