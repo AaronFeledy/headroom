@@ -36,6 +36,9 @@ ApplicationWindow {
     // A ready server that lists providers but has no card to show.
     readonly property bool accountsEmpty: window.state.status === "ready"
         && providers.length === 0 && providerDirectory.length > 0
+    // A ready server with no rows that hasn't answered yet for its provider list.
+    readonly property bool providersPending: window.state.status === "ready"
+        && providers.length === 0 && providerDirectory.length === 0 && backend.providersCapability === "unknown"
     readonly property var absentProviders: providerDirectory.filter(row => row.status === "not_found" && !row.hidden)
     readonly property int hiddenProviderCount: providerDirectory.filter(row => row.hidden).length
     readonly property int offProviderCount: providerDirectory.filter(row => row.status === "off").length
@@ -273,15 +276,15 @@ ApplicationWindow {
                             anchors.centerIn: parent; width: parent.width - 50; spacing: 18
                             AnimatedImage {
                                 objectName: "connectingIndicator"
-                                visible: window.state.status === "connecting"
+                                visible: window.state.status === "connecting" || window.providersPending
                                 Layout.preferredWidth: 28; Layout.preferredHeight: 28; Layout.alignment: Qt.AlignHCenter
                                 source: "loading.svg"; sourceSize: Qt.size(28, 28)
                                 playing: visible && !Theme.reducedMotion && !captureMode
                                 loops: AnimatedImage.Infinite; finishBehavior: AnimatedImage.FinishAtInitialFrame
                             }
-                            Text { objectName: "connectionTitle"; text: window.state.status === "ready" ? "No providers enabled" : window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing your local server" : "Connecting to your server") : "Connect your usage server"; color: Theme.foreground; font.pixelSize: 24; font.weight: Font.Medium; Layout.alignment: Qt.AlignHCenter }
-                            Text { text: window.state.status === "ready" ? "Enable providers on your backend to see their usage here." : window.state.status === "connecting" || window.state.status === "offline" ? window.state.message : "Bring Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, Antigravity, and Muse into view."; color: Theme.muted; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                            ActionButton { text: window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing…" : "Connecting…") : window.state.status === "offline" ? "Connection settings →" : "Connect your backend →"; accent: true; Layout.alignment: Qt.AlignHCenter; onClicked: settings.open() }
+                            Text { objectName: "connectionTitle"; text: window.providersPending ? "Checking your providers" : window.state.status === "ready" ? "No providers enabled" : window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing your local server" : "Connecting to your server") : "Connect your usage server"; color: Theme.foreground; font.pixelSize: 24; font.weight: Font.Medium; Layout.alignment: Qt.AlignHCenter }
+                            Text { text: window.providersPending ? "Headroom is asking the server which providers are turned on." : window.state.status === "ready" ? "Enable providers on your backend to see their usage here." : window.state.status === "connecting" || window.state.status === "offline" ? window.state.message : "Bring Claude, ChatGPT, Cursor, Grok, OpenCode Go, Muse Code, Antigravity, and Muse into view."; color: Theme.muted; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            ActionButton { objectName: "connectionAction"; visible: !window.providersPending; text: window.state.status === "connecting" ? (backend.settings.mode === "local" ? "Preparing…" : "Connecting…") : window.state.status === "offline" ? "Connection settings →" : "Connect your backend →"; accent: true; Layout.alignment: Qt.AlignHCenter; onClicked: settings.open() }
                         }
                     }
                     Rectangle {

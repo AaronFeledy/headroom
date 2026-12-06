@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using ClaudeUsageWidget.Services;
 using Headroom.CredentialHelper;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -265,6 +266,83 @@ internal sealed class BrowserCookieSnapshotTests
         return Task.CompletedTask;
     }
 
+    public Task Test_FirefoxExpiryUsesTheSchemaUnits(int version)
+    {
+        using var fixture = BrowserFixture.Create();
+        var scale = version >= 16 ? 1000L : 1L;
+        fixture.AddFirefoxProfile("Default", version,
+            new FirefoxCookie("cursor.com", "WorkosCursorSessionToken", "expired-fixture", (fixture.FutureUnix - 7200) * scale),
+            new FirefoxCookie("grok.com", "sso", "active-fixture", fixture.FutureUnix * scale),
+            new FirefoxCookie("muse.ai", "hatch_sess", "session-fixture", 0));
+        var reader = fixture.Reader();
+        var expired = reader.ReadCursorCookies();
+        AssertEqual<string?>(null, expired.Cookie);
+        AssertEqual("expired", expired.Checked.Single(check => check.Name == "Firefox").Status);
+        AssertEqual("sso=active-fixture", reader.ReadGrokCookieHeader());
+        AssertEqual("hatch_sess=session-fixture", reader.ReadMuseCookies().Cookie);
+        return Task.CompletedTask;
+    }
+
+    public Task Test_ChromiumIgnoresEmptyEncryptedValue()
+    {
+        using var fixture = BrowserFixture.Create();
+        fixture.AddChromiumProfileWithMeta("24",
+            new ChromiumCookie("cursor.com", "WorkosCursorSessionToken", [], fixture.FutureChromium));
+        var result = fixture.Reader().ReadCursorCookies();
+        AssertEqual<string?>(null, result.Cookie);
+        AssertEqual("signed_out", result.Checked.Single().Status);
+        return Task.CompletedTask;
+    }
+
+    public Task Test_ChromiumReadsCookieForKnownFormat(string? version, bool aes)
+    {
+        using var fixture = BrowserFixture.Create();
+        const string host = ".cursor.com";
+        const string name = "WorkosCursorSessionToken";
+        const string value = "fixture-known-format";
+        var plaintext = Encoding.UTF8.GetBytes(value);
+        if (version == "24" || version == "25")
+            plaintext = SHA256.HashData(Encoding.UTF8.GetBytes(host)).Concat(plaintext).ToArray();
+        var cookie = new ChromiumCookie(host, name, aes ? fixture.EncryptAes(plaintext) : plaintext, fixture.FutureChromium);
+        if (version == null) fixture.AddChromiumProfile("Default", cookie);
+        else fixture.AddChromiumProfileWithMeta(version, cookie);
+        var result = fixture.Reader().ReadCursorCookies();
+        AssertEqual($"{name}={value}", result.Cookie);
+        AssertEqual("signed_in", result.Checked.Single().Status);
+        return Task.CompletedTask;
+    }
+
+    public Task Test_ChromiumRejectsCookieForUnverifiedFormat(string? version, bool mismatchedHost, bool aes)
+    {
+        using var fixture = BrowserFixture.Create();
+        const string marker = "fixture-rejected-format";
+        var plaintext = Encoding.UTF8.GetBytes(marker);
+        if (mismatchedHost)
+            plaintext = SHA256.HashData("unrelated.example"u8).Concat(plaintext).ToArray();
+        var encrypted = aes ? fixture.EncryptAes(plaintext) : plaintext;
+        fixture.AddChromiumProfileWithMeta(version,
+            new ChromiumCookie("cursor.com", "WorkosCursorSessionToken", encrypted, fixture.FutureChromium),
+            new ChromiumCookie("grok.com", "sso", encrypted, fixture.FutureChromium),
+            new ChromiumCookie("muse.ai", "hatch_sess", encrypted, fixture.FutureChromium));
+        var reader = fixture.Reader();
+        foreach (var (provider, result) in new (string, BrowserCookieReadResult)[]
+        {
+            ("cursor", reader.ReadCursorCookies()), ("grok", reader.ReadGrokCookies()), ("muse", reader.ReadMuseCookies())
+        })
+        {
+            AssertEqual<string?>(null, result.Cookie);
+            AssertEqual<string?>(null, result.Source);
+            AssertEqual("Chrome", result.Checked.Single().Name);
+            if (version == "24") AssertEqual("encrypted", result.Checked.Single().Status);
+            using var output = new StringWriter();
+            AssertEqual(0, CredentialHelperProtocol.Run([provider], reader, output));
+            AssertEqual(false, output.ToString().Contains(marker, StringComparison.Ordinal));
+            using var document = JsonDocument.Parse(output.ToString());
+            AssertEqual(JsonValueKind.Null, document.RootElement.GetProperty("cookie").ValueKind);
+        }
+        return Task.CompletedTask;
+    }
+
     public Task Test_ReaderDecryptsNativeDpapiAndAesFixturesOnWindows()
     {
 #if WINDOWS
@@ -288,10 +366,12 @@ internal sealed class BrowserCookieSnapshotTests
 
     private static int SnapshotRoots() => Directory.GetDirectories(Path.GetTempPath(), "claude-usage-cookies-*").Length;
 
-    private static void AssertEqual<T>(T expected, T actual)
+    private static void AssertEqual<T>(T expected, T actual, [CallerLineNumber] int line = 0)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual))
         {
+            if (typeof(T) == typeof(string) || expected is string || actual is string)
+                throw new InvalidOperationException($"String mismatch at line {line}: expected length {(expected is string e ? e.Length.ToString() : "null")}, actual length {(actual is string a ? a.Length.ToString() : "null")}");
             throw new InvalidOperationException($"Expected {expected}, got {actual}");
         }
     }
@@ -357,10 +437,11 @@ internal sealed class BrowserFixture : IDisposable
         if (count != 0) throw new InvalidOperationException($"Expected no browser snapshot artifacts, got {count}");
     }
 
-    public byte[] EncryptAes(string value)
+    public byte[] EncryptAes(string value) => EncryptAes(Encoding.UTF8.GetBytes(value));
+
+    public byte[] EncryptAes(byte[] plain)
     {
         var nonce = Enumerable.Range(20, 12).Select(i => (byte)i).ToArray();
-        var plain = Encoding.UTF8.GetBytes(value);
         var cipher = new byte[plain.Length];
         var tag = new byte[16];
         using var aes = new AesGcm(_key, 16);
@@ -372,13 +453,31 @@ internal sealed class BrowserFixture : IDisposable
         => AddChromiumProfileAt(ChromiumRoot, profileName, cookies);
 
     public void AddChromiumProfileAt(string root, string profileName, params ChromiumCookie[] cookies)
+        => WriteChromiumProfile(Path.Combine(root, profileName), cookies, null);
+
+    public void AddChromiumProfileWithMeta(string? version, params ChromiumCookie[] cookies)
+        => WriteChromiumProfile(Path.Combine(ChromiumRoot, "Default"), cookies, new ChromiumMeta(version));
+
+    private void WriteChromiumProfile(string profilePath, ChromiumCookie[] cookies, ChromiumMeta? meta)
     {
-        var network = Directory.CreateDirectory(Path.Combine(root, profileName, "Network")).FullName;
+        var network = Directory.CreateDirectory(Path.Combine(profilePath, "Network")).FullName;
         var connection = OpenWal(Path.Combine(network, "Cookies"));
         using (var create = connection.CreateCommand())
         {
             create.CommandText = "CREATE TABLE cookies (host_key TEXT, name TEXT, encrypted_value BLOB, expires_utc INTEGER)";
             create.ExecuteNonQuery();
+        }
+        if (meta != null)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR)";
+            command.ExecuteNonQuery();
+            if (meta.Version != null)
+            {
+                command.CommandText = "INSERT INTO meta VALUES('version', $version)";
+                command.Parameters.AddWithValue("$version", meta.Version);
+                command.ExecuteNonQuery();
+            }
         }
         foreach (var cookie in cookies)
         {
@@ -392,13 +491,18 @@ internal sealed class BrowserFixture : IDisposable
         }
     }
 
+    private sealed record ChromiumMeta(string? Version);
+
     public void AddFirefoxProfile(string profileName, params FirefoxCookie[] cookies)
+        => AddFirefoxProfile(profileName, 0, cookies);
+
+    public void AddFirefoxProfile(string profileName, int version, params FirefoxCookie[] cookies)
     {
         var profile = Directory.CreateDirectory(Path.Combine(FirefoxRoot, profileName)).FullName;
         var connection = OpenWal(Path.Combine(profile, "cookies.sqlite"));
         using (var create = connection.CreateCommand())
         {
-            create.CommandText = "CREATE TABLE moz_cookies (host TEXT, name TEXT, value TEXT, expiry INTEGER, lastAccessed INTEGER)";
+            create.CommandText = $"PRAGMA user_version = {version}; CREATE TABLE moz_cookies (host TEXT, name TEXT, value TEXT, expiry INTEGER, lastAccessed INTEGER)";
             create.ExecuteNonQuery();
         }
         foreach (var cookie in cookies)

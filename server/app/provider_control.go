@@ -135,7 +135,7 @@ func (c *providerControl) SetEnabled(ctx context.Context, input api.ProviderRequ
 			case ctx.Err() != nil:
 				return api.ProviderChange{}, api.ErrProviderUnavailable
 			case errors.As(err, &fileErr):
-				return api.ProviderChange{}, accountconfig.ErrConfigUnwritable
+				return api.ProviderChange{}, accountconfig.ErrConfigUnreadable
 			default:
 				return api.ProviderChange{}, config.ErrInvalidConfig
 			}
