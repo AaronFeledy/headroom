@@ -98,12 +98,7 @@ func HTTPFailure(response *http.Response) *FetchFailure {
 	switch {
 	case response.StatusCode == http.StatusTooManyRequests:
 		f.Kind = FailureRateLimited
-		value := response.Header.Get("Retry-After")
-		if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds >= 0 {
-			f.RetryAfter = time.Now().Add(time.Duration(seconds) * time.Second)
-		} else if date, err := http.ParseTime(value); err == nil {
-			f.RetryAfter = date
-		}
+		f.RetryAfter = ParseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		f.RateLimitFallback = f.RetryAfter.IsZero()
 	case response.StatusCode == http.StatusRequestTimeout, response.StatusCode >= 500:
 		f.Kind = FailureTransient
@@ -111,6 +106,18 @@ func HTTPFailure(response *http.Response) *FetchFailure {
 		f.Kind = FailureAuth
 	}
 	return f
+}
+
+// ParseRetryAfter accepts an HTTP-date or a nonnegative delay in seconds.
+// An absent or invalid value returns the zero time.
+func ParseRetryAfter(value string, now time.Time) time.Time {
+	if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds >= 0 {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	if date, err := http.ParseTime(value); err == nil {
+		return date
+	}
+	return time.Time{}
 }
 
 var epochSecret = rand.Text()

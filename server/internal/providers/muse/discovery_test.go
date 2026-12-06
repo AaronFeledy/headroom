@@ -55,7 +55,8 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 		}
 	}
 	if post.method != http.MethodPost || post.body != `[{"includeAgreement":false}]` || !strings.HasPrefix(post.header.Get("User-Agent"), "Mozilla/5.0") {
-		t.Fatalf("method=%s body_len=%d body_match=%t", post.method, len(post.body), post.body == `[{"includeAgreement":false}]`)
+		t.Fatalf("action is POST=%v, body length=%d, browser user-agent=%v",
+			post.method == http.MethodPost, len(post.body), strings.HasPrefix(post.header.Get("User-Agent"), "Mozilla/5.0"))
 	}
 }
 

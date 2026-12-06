@@ -3,6 +3,7 @@ package muse
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"runtime"
@@ -20,11 +21,11 @@ const (
 	defaultBaseURL = "https://muse.ai"
 	requestTimeout = 20 * time.Second
 	minPollSpacing = 5 * time.Minute
-	maxPollSpacing = 30 * time.Minute
-	idlePollSpace  = 15 * time.Minute
-	// fetchTimeout covers a rediscovery: one page and up to 160 sequential
-	// chunk requests, each normally far below requestTimeout.
-	fetchTimeout = 60 * time.Second
+	scheduledMin   = 30 * time.Minute
+	scheduledMax   = 60 * time.Minute
+	minRetryWait   = 800 * time.Millisecond
+	maxRetryWait   = 1200 * time.Millisecond
+	fetchTimeout   = 90 * time.Second
 )
 
 // Options configures the Muse provider. Transport replaces the network for
@@ -35,6 +36,9 @@ type Options struct {
 	Environment        winprofile.Environment
 	BrowserCredentials bool
 	Now                func() time.Time
+	// Nil uses a uniform draw from the inclusive bounds and a context-aware wait.
+	DrawRetryDelay func(minimum, maximum time.Duration) time.Duration
+	WaitRetry      func(context.Context, time.Duration) error
 }
 
 type Provider struct {
@@ -44,6 +48,8 @@ type Provider struct {
 	environment        winprofile.Environment
 	browserCredentials bool
 	now                func() time.Time
+	drawRetryDelay     func(time.Duration, time.Duration) time.Duration
+	waitRetry          func(context.Context, time.Duration) error
 	// actionID is the last ID that returned usage; it lives only in memory.
 	actionID string
 	pushed   candidate
@@ -74,6 +80,16 @@ func NewProvider(opts Options) *Provider {
 	if now == nil {
 		now = time.Now
 	}
+	drawRetryDelay := opts.DrawRetryDelay
+	if drawRetryDelay == nil {
+		drawRetryDelay = func(minimum, maximum time.Duration) time.Duration {
+			return minimum + rand.N(maximum-minimum+1)
+		}
+	}
+	waitRetry := opts.WaitRetry
+	if waitRetry == nil {
+		waitRetry = waitForRetry
+	}
 	client := &http.Client{
 		Transport:     opts.Transport,
 		Timeout:       requestTimeout,
@@ -85,6 +101,8 @@ func NewProvider(opts Options) *Provider {
 		environment:        environment,
 		browserCredentials: opts.BrowserCredentials,
 		now:                now,
+		drawRetryDelay:     drawRetryDelay,
+		waitRetry:          waitRetry,
 		stamps:             map[string]browsercookie.Stamp{},
 	}
 }
@@ -93,7 +111,10 @@ func (p *Provider) Name() string { return providerName }
 
 // PollPolicy spaces requests: every discovery downloads the site's scripts.
 func (p *Provider) PollPolicy() usage.PollPolicy {
-	return usage.PollPolicy{MinSpacing: minPollSpacing, MaxSpacing: maxPollSpacing, IdleSpacing: idlePollSpace, FetchTimeout: fetchTimeout}
+	return usage.PollPolicy{
+		MinSpacing: minPollSpacing, MaxSpacing: scheduledMax,
+		ScheduledMin: scheduledMin, ScheduledMax: scheduledMax, FetchTimeout: fetchTimeout,
+	}
 }
 
 // SetDesktopCookie keeps a hatch_sess value pushed by a desktop in memory
@@ -111,12 +132,20 @@ func (p *Provider) SetDesktopCookie(value, sourceName string) {
 	p.pushed = candidate{source: usage.AuthSource{Kind: "desktop", Name: sourceName}, value: value, status: "signed_in"}
 }
 
-func (p *Provider) Fetch(ctx context.Context) (usage.UsageData, error) {
+func (p *Provider) Fetch(ctx context.Context) (data usage.UsageData, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	data := usage.UsageData{ProviderName: providerName, PrimaryLabel: "Weekly"}
+	data = usage.UsageData{ProviderName: providerName, PrimaryLabel: "Weekly"}
 	candidates := p.candidates(ctx)
 	s := &session{provider: p}
+	if usage.IsScheduledFetch(ctx) {
+		s.retry = retryReady
+	}
+	defer func() {
+		if data.FetchFailure != nil {
+			data.FetchFailure.Responded = s.contacted.Load()
+		}
+	}()
 	var refused *signedOutError
 	for index := range candidates {
 		current := &candidates[index]
@@ -145,7 +174,7 @@ func (p *Provider) Fetch(ctx context.Context) (usage.UsageData, error) {
 	}
 	data = attachAuth(data, candidates, nil)
 	if refused != nil {
-		data.FetchFailure = &usage.FetchFailure{Kind: usage.FailureAuth, Operation: usage.OperationUsage, HTTPStatus: refused.status, Responded: true}
+		data.FetchFailure = &usage.FetchFailure{Kind: usage.FailureAuth, Operation: usage.OperationUsage, HTTPStatus: refused.status}
 		return data, nil
 	}
 	for _, checked := range candidates {

@@ -8,7 +8,7 @@
 // Terms (effective 2026-11-17) forbid reverse engineering and bulk scraping,
 // and https://muse.ai/robots.txt prohibits collecting data through automated
 // means without express written permission. A user who enables it reads only
-// their own account, with scheduled polls at least five minutes apart.
+// their own account.
 //
 // # Credential
 //
@@ -57,7 +57,32 @@
 // 401, 403, a redirect to https://auth.muse.ai/, or a page served as
 // /oidc/logged-out refuse the cookie: the next candidate is tried within the
 // same poll, and with none left the row is expired (a cookie existed) or
-// signed_out. 429 is rate limited and 408 or 5xx transient. The poll policy
-// spaces attempts five to thirty minutes apart, and any reply from muse.ai
-// during a failed attempt holds that spacing.
+// signed_out. 429 is rate limited and 408 or 5xx transient.
+//
+// # Cadence
+//
+// The first scheduled reading starts immediately. The following settings
+// apply to readings that succeeded or failed, even if nothing connected:
+//
+//	Setting                    Value                         Basis
+//	ScheduledMin, ScheduledMax Uniform 30 to 60 minutes       Headroom's background timer
+//	Configured interval wins   Above ScheduledMax             Fewer requests
+//	MinSpacing                 5 minutes                      Manual and pushed reading floor
+//	Prompt-retry wait          Uniform 0.8 to 1.2 seconds      About one second, as on the site
+//	Prompt retries per reading 1                             As on the site
+//
+// The next scheduled reading is due one draw after completion. Learned spacing
+// and rate-limit cooldowns may move it later. A manual refresh or credential
+// push can read sooner, but not within five minutes of the last reading that
+// connected to muse.ai, even if the connection timed out before a reply.
+//
+// A scheduled reading repeats the same request once after a transient error
+// (no answer, 408, or 5xx), unless the reading is canceled or the response
+// carries a valid Retry-After. The retry never restarts discovery. Go's HTTP
+// transport can independently replay a request on a reused connection,
+// outside this one-repeat budget. A refused sign-in,
+// 429, certificate error, or stale-action rediscovery gets no extra retry.
+// Manual refreshes, credential pushes, and direct reads never get a prompt
+// retry. The poller allows up to 90 seconds for an asynchronous reading,
+// including any repeat.
 package muse

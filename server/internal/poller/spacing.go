@@ -17,9 +17,13 @@ func providerPolicy(provider usage.Provider) usage.PollPolicy {
 		return usage.PollPolicy{}
 	}
 	policy := policied.PollPolicy()
-	if policy.MinSpacing <= 0 {
+	if policy.ScheduledMin <= 0 || policy.ScheduledMax < policy.ScheduledMin {
+		policy.ScheduledMin, policy.ScheduledMax = 0, 0
+	}
+	if policy.MinSpacing <= 0 && policy.ScheduledMin == 0 {
 		return usage.PollPolicy{}
 	}
+	policy.MinSpacing = max(0, policy.MinSpacing)
 	if policy.MaxSpacing < policy.MinSpacing {
 		policy.MaxSpacing = policy.MinSpacing
 	}
@@ -31,14 +35,22 @@ func providerPolicy(provider usage.Provider) usage.PollPolicy {
 
 func (s *providerState) hasPolicy() bool { return s.policy.MinSpacing > 0 }
 
-// scheduledDelay is the configured interval raised to the learned spacing and
-// idle delay.
+// scheduledDelay raises the configured or drawn base to the provider's
+// learned spacing and idle delay.
 func (s *providerState) scheduledDelay() time.Duration {
-	return max(s.interval, s.spacing, s.idle)
+	base := s.interval
+	low, high := s.policy.ScheduledMin, s.policy.ScheduledMax
+	if low > 0 && base <= high {
+		base = low
+		if low < high {
+			base = s.owner.drawDelay(low, high)
+		}
+	}
+	return max(base, s.spacing, s.idle)
 }
 
-// insideSpacingWindow reports whether the last attempt that received an HTTP
-// response is still younger than the provider's learned spacing.
+// insideSpacingWindow reports whether the last attempt that reached the
+// source is still younger than the provider's learned spacing.
 func (s *providerState) insideSpacingWindow(now time.Time) bool {
 	return s.spacing > 0 && !s.responseAt.IsZero() && now.Before(s.responseAt.Add(s.spacing))
 }

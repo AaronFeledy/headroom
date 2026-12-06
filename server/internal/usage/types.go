@@ -20,17 +20,21 @@ type AccountProvider interface {
 
 // PollPolicy bounds a provider's adaptive spacing between upstream attempts.
 type PollPolicy struct {
-	MinSpacing  time.Duration // never fetch sooner than this after an attempt that received an HTTP response
+	MinSpacing  time.Duration // never fetch sooner than this after an attempt that reached the source
 	MaxSpacing  time.Duration // ceiling for spacing learned from rate limits
 	IdleSpacing time.Duration // ceiling for the delay while successive readings are unchanged
-	// FetchTimeout raises the poller's 30-second bound on one scheduled Fetch
-	// for providers that wait on a slow local process. Shorter values are ignored.
+	// ScheduledMin and ScheduledMax opt into a fresh delay drawn after each
+	// attempt, unless the configured interval is longer than ScheduledMax.
+	ScheduledMin time.Duration
+	ScheduledMax time.Duration
+	// FetchTimeout raises the poller's 30-second bound on one asynchronous
+	// Fetch. Shorter values are ignored.
 	FetchTimeout time.Duration
 }
 
 // PollPolicyProvider is implemented by providers whose poll cadence adapts to
 // upstream rate limits and idle readings. The poller never fetches sooner than
-// MinSpacing after an attempt that received an HTTP response.
+// MinSpacing after an attempt that reached the source.
 type PollPolicyProvider interface {
 	PollPolicy() PollPolicy
 }
