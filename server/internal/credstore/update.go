@@ -76,6 +76,8 @@ func UpdateFile(ctx context.Context, path string, newMode os.FileMode, mutator M
 var (
 	// ErrSkipUpdate accepts the current file without creating or replacing it.
 	ErrSkipUpdate = errors.New("skip file update")
+	// ErrUpdateRead means the current file could not be read under the update lock.
+	ErrUpdateRead = errors.New("read current file for update")
 	// ErrDurabilityUnconfirmed means replacement was visible but not confirmed durable.
 	ErrDurabilityUnconfirmed = errors.New("file was replaced but durability is unconfirmed")
 )
@@ -118,7 +120,7 @@ func UpdateFileOutcome(ctx context.Context, path string, newMode os.FileMode, mu
 	if errors.Is(err, os.ErrNotExist) {
 		snapshot = Snapshot{Mode: newMode}
 	} else if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", ErrUpdateRead, err)
 	}
 	updated, err := mutator(snapshot.Data)
 	skip := errors.Is(err, ErrSkipUpdate)
