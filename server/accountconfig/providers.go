@@ -52,7 +52,7 @@ func Providers(ctx context.Context, target Target) ([]Provider, error) {
 	}
 	data, err := read(ctx, target.Path)
 	if err != nil {
-		return nil, providerFileError(err)
+		return nil, providerFileError(err, ErrConfigUnreadable)
 	}
 	cfg, err := config.Check(data, target.options())
 	if err != nil {
@@ -133,7 +133,10 @@ func setProviderEnabled(ctx context.Context, target Target, request ProviderRequ
 		return ProviderEdit{}, refusal
 	}
 	if err != nil {
-		return ProviderEdit{}, providerFileError(err)
+		if errors.Is(err, credstore.ErrUpdateRead) {
+			return ProviderEdit{}, providerFileError(err, ErrConfigUnreadable)
+		}
+		return ProviderEdit{}, providerFileError(err, ErrConfigUnwritable)
 	}
 	return edit, nil
 }
@@ -174,7 +177,7 @@ func readProviderEdit(ctx context.Context, target Target, request ProviderReques
 	}
 	data, err := read(ctx, target.Path)
 	if err != nil {
-		return ProviderEdit{}, providerFileError(err)
+		return ProviderEdit{}, providerFileError(err, ErrConfigUnreadable)
 	}
 	return prepareProviderEdit(data, target, request)
 }
@@ -223,9 +226,9 @@ func checkProviderOff(request ProviderRequest, id string) error {
 	return nil
 }
 
-func providerFileError(err error) error {
+func providerFileError(err, fallback error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return ErrConfigBusy
 	}
-	return ErrConfigUnwritable
+	return fallback
 }

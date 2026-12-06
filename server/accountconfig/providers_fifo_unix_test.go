@@ -70,8 +70,8 @@ func Test_ProviderEdit_rejects_FIFO_installed_while_waiting_for_file_lock(t *tes
 	release()
 	select {
 	case err := <-result:
-		if !errors.Is(err, ErrConfigUnwritable) {
-			t.Fatalf("FIFO substitution returned %v; want invalid input", err)
+		if !errors.Is(err, ErrConfigUnreadable) {
+			t.Fatalf("FIFO substitution returned %v; want an unreadable config", err)
 		}
 	case <-time.After(time.Second):
 		// Free a regressed reader so the fixture does not leave a blocked open.

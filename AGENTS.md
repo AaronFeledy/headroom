@@ -225,7 +225,8 @@ upstream.
 WSL servers also check the Windows side. Discovery does not depend on a loopback bind.
 Cursor and Muse share the browser profile list and cookie reader in
 `server/internal/browsercookie`; a change there must leave Cursor's candidate
-names and order unchanged.
+names and order unchanged. Firefox stores cookie expiry in milliseconds from
+schema 16 onward, and in seconds in older schemas.
 
 OpenCode Go reads the OpenCode CLI's credential store read-only and rereads it
 every poll without a cache; never write, refresh, or rotate it, including console
@@ -305,6 +306,9 @@ profiles from WSL (only with `browser_credentials`, default true; Chromium
 profiles are detected, never decrypted), then a value a desktop pushed through
 `PUT /api/v1/providers/muse/credentials` (memory only, SSH-allowlisted, sent by
 the Windows credential helper's `muse` request under the Cursor sharing rules).
+For Muse, ignore partitioned and first-party-isolated Firefox cookies. A profile
+with distinct unexpired `hatch_sess` values for path `/` after that filter is
+`unreadable`: send neither and try the next source.
 The action ID lives in memory only after a reply parses; a 400, 404, or 409
 permits one rediscovery and one retry, then the reading reports that muse.ai
 changed. Polls are five to thirty minutes apart and discovery is bounded

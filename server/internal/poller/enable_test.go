@@ -177,6 +177,28 @@ func Test_Enable_stale_inflight_reading_is_cached_but_not_observed_after_off_and
 	}
 }
 
+func Test_Enable_queued_observer_delivery_is_dropped_after_off_and_on(t *testing.T) {
+	provider := newEnableBlockingProvider()
+	p, _, _ := recoveryPoller(t, provider)
+	queued := make(chan func(), 1)
+	p.launchObserver = func(deliver func()) { queued <- deliver }
+	observed := make(chan Entry, 1)
+	p.SetAfterPoll(func(_ string, entry Entry) { observed <- entry })
+	p.dispatchDue(p.enabledStates())
+	enableAwait(t, provider.started)
+	close(provider.release)
+	p.workers.Wait()
+	deliver := enableAwait(t, queued)
+	p.SetEnabled("Muse", false)
+	p.SetEnabled("Muse", true)
+	deliver()
+	select {
+	case <-observed:
+		t.Fatal("a reading queued before the toggle reached the observer")
+	default:
+	}
+}
+
 func Test_Enable_PollAll_parked_before_reservation_fetches_nothing(t *testing.T) {
 	provider := newEnableBlockingProvider()
 	p, _, _ := recoveryPoller(t, provider)

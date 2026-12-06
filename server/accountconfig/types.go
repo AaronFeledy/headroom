@@ -57,6 +57,7 @@ var (
 
 	ErrUnknownProvider           = errors.New("unknown built-in provider")
 	ErrLockedByEnvironment       = errors.New("provider state is set by the server environment")
+	ErrConfigUnreadable          = errors.New("could not read the server config")
 	ErrConfigUnwritable          = errors.New("could not save the server config")
 	ErrConfigBusy                = errors.New("the server config is busy")
 	ErrRestartRequired           = errors.New("the provider configuration changed; restart the server first")
