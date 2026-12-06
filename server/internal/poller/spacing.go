@@ -20,7 +20,7 @@ func providerPolicy(provider usage.Provider) usage.PollPolicy {
 	if policy.ScheduledMin <= 0 || policy.ScheduledMax < policy.ScheduledMin {
 		policy.ScheduledMin, policy.ScheduledMax = 0, 0
 	}
-	if policy.MinSpacing <= 0 && policy.ScheduledMin == 0 {
+	if policy.MinSpacing <= 0 && policy.ScheduledMin == 0 && !policy.ReadsOnLook {
 		return usage.PollPolicy{}
 	}
 	policy.MinSpacing = max(0, policy.MinSpacing)

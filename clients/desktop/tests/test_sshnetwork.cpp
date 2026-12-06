@@ -73,6 +73,21 @@ private slots:
         QVERIFY(!SshTransport::allowsRequest("PUT", "/api/v1/providers/Cursor/enabled"));
     }
 
+    void allowlistAcceptsOnlyAnEmptyLookPost()
+    {
+        const QString path = QStringLiteral("/api/v1/usage/look");
+        QVERIFY(SshTransport::allowsRequest("POST", path));
+        QVERIFY(!SshTransport::allowsBody("POST", path));
+        QVERIFY(!SshTransport::allowsRequest("GET", path));
+        QVERIFY(!SshTransport::allowsRequest("PUT", path));
+        QVERIFY(!SshTransport::allowsRequest("POST", path + QStringLiteral("/extra")));
+        QVERIFY(!SshTransport::allowsRequest("POST", path + QStringLiteral("?x=1")));
+        QVERIFY(SshTransport::allowsRequest("POST", "/api/v1/usage/refresh"));
+        QVERIFY(!SshTransport::allowsBody("POST", "/api/v1/usage/refresh"));
+        QVERIFY(SshTransport::allowsRequest("PUT", "/api/v1/providers/muse/credentials"));
+        QVERIFY(SshTransport::allowsBody("PUT", "/api/v1/providers/muse/credentials"));
+    }
+
     void acceptsGoFieldOrderAfterEof()
     {
         SshNetworkAccessManager network(SshOptions{QStringLiteral(SSH_FIXTURE_PATH), 1000});

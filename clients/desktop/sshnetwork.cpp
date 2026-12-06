@@ -274,7 +274,8 @@ bool SshTransport::allowsRequest(const QByteArray &method, const QString &path)
     // This prohibition also covers Claude forwarding, even with fixtures or fakes.
     if (method == "POST") return path == QStringLiteral("/api/v1/providers/codex/reset")
         || path == QStringLiteral("/api/v1/providers/claude/reset")
-        || path == QStringLiteral("/api/v1/usage/refresh");
+        || path == QStringLiteral("/api/v1/usage/refresh")
+        || path == QStringLiteral("/api/v1/usage/look");
     if (method == "DELETE") return path == QStringLiteral("/api/v1/providers/codex/reset/automatic")
         || path == QStringLiteral("/api/v1/providers/claude/reset/automatic");
     return false;
@@ -283,7 +284,8 @@ bool SshTransport::allowsRequest(const QByteArray &method, const QString &path)
 bool SshTransport::allowsBody(const QByteArray &method, const QString &path)
 {
     if (method == "GET") return false;
-    if (method == "POST" && path == QStringLiteral("/api/v1/usage/refresh")) return false;
+    if (method == "POST" && (path == QStringLiteral("/api/v1/usage/refresh")
+        || path == QStringLiteral("/api/v1/usage/look"))) return false;
     if (method == "DELETE" && (path == QStringLiteral("/api/v1/providers/codex/reset/automatic")
         || path == QStringLiteral("/api/v1/providers/claude/reset/automatic"))) return false;
     return true;

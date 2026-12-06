@@ -67,7 +67,7 @@
 //	Setting                    Value                         Basis
 //	ScheduledMin, ScheduledMax Uniform 30 to 60 minutes       Headroom's background timer
 //	Configured interval wins   Above ScheduledMax             Fewer requests
-//	MinSpacing                 5 minutes                      Manual and pushed reading floor
+//	MinSpacing                 5 minutes                      Manual, pushed, and look reading floor
 //	Prompt-retry wait          Uniform 0.8 to 1.2 seconds      About one second, as on the site
 //	Prompt retries per reading 1                             As on the site
 //
@@ -75,9 +75,12 @@
 // and rate-limit cooldowns may move it later. A manual refresh or credential
 // push can read sooner, but not within five minutes of the last reading that
 // connected to muse.ai, even if the connection timed out before a reply.
+// A look can read sooner only if no fetch is running, spacing and cooldown
+// allow it, and five minutes have passed since the last attempt completed,
+// even if it never connected. Its completion starts a fresh scheduled delay.
 //
-// A scheduled reading repeats the same request once after a transient error
-// (no answer, 408, or 5xx), unless the reading is canceled or the response
+// A scheduled or look reading repeats the same request once after a transient
+// error (no answer, 408, or 5xx), unless the reading is canceled or the response
 // carries a valid Retry-After. The retry never restarts discovery. Go's HTTP
 // transport can independently replay a request on a reused connection,
 // outside this one-repeat budget. A refused sign-in,

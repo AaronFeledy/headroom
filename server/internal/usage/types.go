@@ -27,6 +27,9 @@ type PollPolicy struct {
 	// attempt, unless the configured interval is longer than ScheduledMax.
 	ScheduledMin time.Duration
 	ScheduledMax time.Duration
+	// ReadsOnLook uses MinSpacing after any completed attempt, not just one
+	// that reached the source.
+	ReadsOnLook bool
 	// FetchTimeout raises the poller's 30-second bound on one asynchronous
 	// Fetch. Shorter values are ignored.
 	FetchTimeout time.Duration

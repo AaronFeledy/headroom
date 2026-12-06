@@ -97,7 +97,7 @@ already supplying your usage data. It does not write a credential exchange file
 or pass cookies in command arguments.
 
 The receiver accepts only a fixed list of requests: usage and health reads,
-the usage refresh, listing providers, turning any of the eight built-in providers
+the usage refresh, the empty-body `POST /api/v1/usage/look`, listing providers, turning any of the eight built-in providers
 on or off, Cursor/Grok/Muse credential updates, the confirmed manual reset
 routes, and the automatic-reset routes
 `PUT`/`DELETE /api/v1/providers/{claude|codex}/reset/automatic`, so the desktop
@@ -118,7 +118,7 @@ restrict,command="/usr/local/bin/usage-server --ssh-stdio" ssh-ed25519 <public-k
 Verify host trust before restricting the key. This key then supports Headroom's
 receiver protocol rather than an interactive shell. The forced-key command is
 unchanged. When the server is upgraded, an existing restricted key gains the
-ability to list and toggle providers; toggles apply to everyone using that server.
+ability to list and toggle providers and send the look request; toggles apply to everyone using that server.
 
 ## Update the remote server
 
