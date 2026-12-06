@@ -137,13 +137,14 @@ identity includes the child's `config_path`.
 `headroom providers` uses the same target selection and restart policy as
 `headroom accounts`. Only `server/accountconfig` edits
 `providers.<id>.enabled`: it keeps existing YAML nodes and comments, adds the
-key only when changing a default, and refuses ambiguous layouts. Antigravity
-and Muse require the current notice ID when enabling would change the file or
-runtime; the acknowledgement is not persisted. Hand edits and environment
-overrides still apply at startup. A true no-op doesn't lock or replace the
-file. A visible write with unconfirmed durability still takes effect;
-`credstore.UpdateFileOutcome` reports this independently of credential
-refresh, whose replacement results and retries remain unchanged. Before
+key only when changing a default, and refuses ambiguous layouts. Muse requires
+the current notice ID when enabling would change the file or runtime; the
+acknowledgement is not persisted. Antigravity has no notice and
+`headroom providers enable antigravity` does not require `--accept-terms`.
+Hand edits and environment overrides still apply at startup. A true no-op
+doesn't lock or replace the file. A visible write with unconfirmed durability
+still takes effect; `credstore.UpdateFileOutcome` reports this independently
+of credential refresh, whose replacement results and retries remain unchanged. Before
 disabling Claude or ChatGPT, the CLI makes one best-effort, read-only check
 of its own environment's automatic-reset store. It never arms, cancels, or
 redeems, and always warns after a permitted disable.
@@ -284,10 +285,11 @@ process. The child drops `META_API_KEY` and sets `MUSE_NO_AUTO_UPDATE=1`,
 five-hour window is omitted, not zero.
 
 Antigravity is disabled by default and stays opt-in
-(`providers.antigravity.enabled`): Google's Antigravity Terms section 6(a) ban
-its OAuth tokens in third-party software, and Google's guidance on other
-applications wrapping `agy -p` has varied. Keep the terms note beside the enable
-instructions in `server/README.md`. Each poll runs
+(`providers.antigravity.enabled`). Its notice was removed because section 6
+of Google's Antigravity Terms permits running the unmodified CLI headlessly
+and Headroom never reads Antigravity credentials. It stays opt-in because it
+runs `agy` every five to thirty minutes, and on Windows a failed sign-in can
+open a browser. Each poll runs
 `agy -p /usage --output-format json --log-file <null device>` with
 `AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound) and ignores
 `credentials_path`. On Unix, failing `open` and `xdg-open` shims lead `PATH` and
@@ -440,9 +442,10 @@ helps. The row's note shows `error` (a refused change) and `toggle_note`
 checkbox, while `config_unwritable` and `config_busy` leave it enabled so the
 next click retries. While the capability is `supported` the list says a change
 applies right away, because the checkboxes don't wait for **Save & connect**.
-Turning Antigravity or Muse on opens the server's notice inline as plain text
-and sends `terms_accepted` only after the acknowledgement, which is asked for
-every time. The acknowledgement is bound to the notice ID it was given to: a
+Turning Muse on opens the server's notice inline as plain text and sends
+`terms_accepted` only after the acknowledgement, which is asked for every time.
+Antigravity has no notice, so its checkbox turns it on like any other
+provider's. The acknowledgement is bound to the notice ID it was given to: a
 notice replaced by a directory refresh or a `terms_required` reply shows the new
 text and clears it, and the PUT carries the acknowledged ID, never a newer one.
 Notice links are kept only when `https` with a host and no user info. In SSH and

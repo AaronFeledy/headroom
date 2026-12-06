@@ -18,8 +18,7 @@ inline QJsonObject directory() {
         {"id":"grok","name":"Grok","enabled":true,"locked_by":null,"terms":null},
         {"id":"opencodego","name":"OpenCodeGo","enabled":true,"locked_by":null,"terms":null},
         {"id":"musecode","name":"MuseCode","enabled":true,"locked_by":null,"terms":null},
-        {"id":"antigravity","name":"Antigravity","enabled":false,"locked_by":null,
-         "terms":{"id":"notice-one","text":"Original notice","links":[{"label":"Terms","url":"https://example.test/terms"}]}},
+        {"id":"antigravity","name":"Antigravity","enabled":false,"locked_by":null,"terms":null},
         {"id":"muse","name":"Muse","enabled":false,"locked_by":null,
          "terms":{"id":"notice-one","text":"Original notice","links":[{"label":"Terms","url":"https://example.test/terms"}]}}
     ]})").object();

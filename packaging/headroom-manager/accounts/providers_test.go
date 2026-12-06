@@ -55,6 +55,7 @@ func Test_Providers_list_uses_managed_file_and_effective_environment(t *testing.
 	if len(lines) != 10 || lines[0] != "Config: "+path ||
 		strings.Join(strings.Fields(lines[3]), " ") != "codex ChatGPT off set by USAGE_PROVIDER_CODEX_ENABLED" ||
 		strings.Join(strings.Fields(lines[5]), " ") != "grok Grok on set by USAGE_PROVIDER_GROK_ENABLED" ||
+		strings.Join(strings.Fields(lines[8]), " ") != "antigravity Antigravity off opt-in" ||
 		!strings.Contains(lines[9], "opt-in; needs --accept-terms") {
 		t.Fatalf("list output:\n%s", out)
 	}
@@ -79,41 +80,37 @@ func Test_Providers_list_uses_managed_file_and_effective_environment(t *testing.
 }
 
 func Test_Providers_enable_requires_terms_before_edit_or_restart(t *testing.T) {
-	for _, id := range []string{"antigravity", "muse"} {
-		t.Run(id, func(t *testing.T) {
-			o, out, path := fixture(t)
-			d := &fakeDesktop{result: DesktopRestarted}
-			o.Desktop = d
-			o.Args = []string{"enable", id, "--config", path}
-			entries, err := accountconfig.Providers(t.Context(), accountconfig.Target{Path: path, Env: o.Env})
-			if err != nil {
-				t.Fatal(err)
+	o, out, path := fixture(t)
+	d := &fakeDesktop{result: DesktopRestarted}
+	o.Desktop = d
+	o.Args = []string{"enable", "muse", "--config", path}
+	entries, err := accountconfig.Providers(t.Context(), accountconfig.Target{Path: path, Env: o.Env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RunProviders(t.Context(), o)
+	if err == nil || err.Error() != "Re-run with --accept-terms to turn it on." || d.calls != 0 {
+		t.Fatalf("without acceptance: %v, calls=%d", err, d.calls)
+	}
+	for _, p := range entries {
+		if p.ID != "muse" {
+			continue
+		}
+		if !strings.Contains(out.String(), p.Terms.Text) {
+			t.Fatal("missing terms text")
+		}
+		for _, link := range p.Terms.Links {
+			if !strings.Contains(out.String(), link.URL) {
+				t.Errorf("missing terms link %q", link.URL)
 			}
-			err = RunProviders(t.Context(), o)
-			if err == nil || err.Error() != "Re-run with --accept-terms to turn it on." || d.calls != 0 {
-				t.Fatalf("without acceptance: %v, calls=%d", err, d.calls)
-			}
-			for _, p := range entries {
-				if p.ID != id {
-					continue
-				}
-				if !strings.Contains(out.String(), p.Terms.Text) {
-					t.Fatal("missing terms text")
-				}
-				for _, link := range p.Terms.Links {
-					if !strings.Contains(out.String(), link.URL) {
-						t.Errorf("missing terms link %q", link.URL)
-					}
-				}
-			}
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("notice refusal created config: %v", err)
-			}
-			o.Args = append([]string{"--accept-terms"}, o.Args...)
-			if err := RunProviders(t.Context(), o); err != nil || d.calls != 1 || !strings.Contains(contents(t, path), "enabled: true") {
-				t.Fatalf("accepted enable: %v, calls=%d", err, d.calls)
-			}
-		})
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("notice refusal created config: %v", err)
+	}
+	o.Args = append([]string{"--accept-terms"}, o.Args...)
+	if err := RunProviders(t.Context(), o); err != nil || d.calls != 1 || !strings.Contains(contents(t, path), "enabled: true") {
+		t.Fatalf("accepted enable: %v, calls=%d", err, d.calls)
 	}
 }
 

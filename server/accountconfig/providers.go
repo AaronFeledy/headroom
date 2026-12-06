@@ -17,6 +17,7 @@ type Link = providercatalog.Link
 type Provider struct {
 	ID, Name, Label string
 	Enabled         bool
+	DefaultEnabled  bool
 	LockedBy        string
 	Construction    string
 	Terms           *Terms
@@ -68,7 +69,7 @@ func Providers(ctx context.Context, target Target) ([]Provider, error) {
 
 func effectiveProvider(cfg config.Config, entry providercatalog.Entry, env []string) Provider {
 	p := Provider{
-		ID: entry.ID, Name: entry.Name, Label: entry.Label, Terms: entry.Terms,
+		ID: entry.ID, Name: entry.Name, Label: entry.Label, Terms: entry.Terms, DefaultEnabled: entry.DefaultEnabled,
 		Enabled: cfg.Providers[entry.ID].Enabled, Construction: config.ProviderConstruction(cfg, entry.ID),
 	}
 	if config.ProviderEnabledOverride(env, p.ID) {

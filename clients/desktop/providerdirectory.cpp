@@ -37,7 +37,7 @@ std::optional<Entry> parseEntry(const QJsonValue &value) {
     if (!catalog.contains({id, name}) || !enabled.isBool()) return std::nullopt;
     const auto termsValue = object.value("terms");
     const auto terms = parseTerms(termsValue);
-    if ((id == "muse" || id == "antigravity" || termsValue.isObject()) && terms.isEmpty()) return std::nullopt;
+    if ((id == "muse" || termsValue.isObject()) && terms.isEmpty()) return std::nullopt;
     return Entry{id, name, enabled.toBool(), object.value("locked_by").toString(), terms};
 }
 

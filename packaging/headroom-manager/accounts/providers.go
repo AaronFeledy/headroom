@@ -42,8 +42,11 @@ func (o Options) listProviders(ctx context.Context, target accountconfig.Target)
 	fmt.Fprintf(table, "Config: %s\nID\tPROVIDER\tSTATE\tNOTE\n", target.Path)
 	for _, provider := range providers {
 		var notes []string
+		if !provider.DefaultEnabled {
+			notes = append(notes, "opt-in")
+		}
 		if provider.Terms != nil {
-			notes = append(notes, "opt-in; needs --accept-terms")
+			notes = append(notes, "needs --accept-terms")
 		}
 		if provider.LockedBy == "environment" {
 			notes = append(notes, "set by "+providerEnabledVariable(provider.ID))

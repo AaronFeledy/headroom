@@ -3,14 +3,16 @@
 //
 // # Why the CLI, and why opt-in
 //
-// Google's Antigravity Terms (section 6(a)) ban using its OAuth tokens in
-// third-party software, so Headroom never opens, decodes, refreshes, or sends
-// them and never calls Google's private APIs. Each poll runs
+// Headroom never opens, decodes, refreshes, or sends Antigravity credentials
+// and never calls Google's private APIs. Each poll runs
 // `agy -p /usage --output-format json --log-file <null device>` with these
-// fixed arguments only. The same section permits headless CLI use, but Google's
-// FAQ has called wrapping `agy -p` in third-party apps unsupported under
-// consumer plans, so the provider is disabled by default and runs only after
-// providers.antigravity.enabled is set. credentials_path is ignored.
+// fixed arguments only. Section 6 of Google's Antigravity Terms explicitly
+// permits running the unmodified CLI in headless mode, and Google's FAQ says
+// the same, so enabling the provider needs no terms acknowledgement. It is
+// still disabled by default and runs only after providers.antigravity.enabled
+// is set, because it then starts agy every five to thirty minutes and Windows
+// has no shim to stop a failed sign-in from opening a browser.
+// credentials_path is ignored.
 //
 // # Running the CLI
 //
