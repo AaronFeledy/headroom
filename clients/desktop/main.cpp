@@ -34,7 +34,6 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSystemTrayIcon>
-#include <QJsonArray>
 #include <cstdio>
 #include <cstring>
 
@@ -132,9 +131,7 @@ int main(int argc, char **argv) {
         const auto command = object.value(QStringLiteral("command")).toString();
         QJsonObject response;
         if (command == QStringLiteral("usage")) {
-            response = {{"ok", true}, {"result", QJsonArray::fromVariantList(controller.providers())},
-                        {"status", controller.state().value(QStringLiteral("status")).toString()},
-                        {"last_good", controller.state().value(QStringLiteral("lastGood")).toLongLong()}};
+            response = controller.usageIPCResponse(object);
         } else if (command == QStringLiteral("info")) {
             response = {{"ok", true}, {"schema", 1}, {"product", "Headroom"},
                         {"request_nonce", object.value(QStringLiteral("request_nonce"))},
@@ -270,6 +267,7 @@ int main(int argc, char **argv) {
     QObject::connect(window, &QWindow::visibleChanged, &attention, [&](bool visible) {
         if (visible) attention.acknowledge();
     });
+    controller.watchWindowForLooks(*window, capture);
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &attention, [&](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive && window->isVisible()) attention.acknowledge();
     });

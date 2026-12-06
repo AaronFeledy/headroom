@@ -71,7 +71,7 @@ if(MSVC)
 endif()
 
 qt_add_library(headroom-core STATIC
-    controller.cpp controllerrefresh.cpp controllerreadings.cpp controllerproviders.cpp providerdirectory.cpp notifications.cpp reminderledger.cpp reminders.cpp resetaction.cpp resetpolicy.cpp usage.cpp warning.cpp trayvisual.cpp trayicon.cpp trayattention.cpp stabletray.cpp startup.cpp appinfo.cpp updateservice.cpp remoteupdate.cpp popup.cpp displayplatform.cpp tlssmoke.cpp
+    controller.cpp controllerrefresh.cpp controllerreadings.cpp controllerlook.cpp controllerproviders.cpp providerdirectory.cpp notifications.cpp reminderledger.cpp reminders.cpp resetaction.cpp resetpolicy.cpp usage.cpp warning.cpp trayvisual.cpp trayicon.cpp trayattention.cpp stabletray.cpp startup.cpp appinfo.cpp updateservice.cpp remoteupdate.cpp popup.cpp displayplatform.cpp tlssmoke.cpp
     settings.cpp instance.cpp managedserver.cpp serverrestart.cpp jobobject.cpp credentialservice.cpp sshnetwork.cpp tlsproof.cpp logincopy.cpp usagedetails.cpp usagedetailssummary.cpp)
 target_link_libraries(headroom-core PUBLIC Qt6::Quick Qt6::Network Qt6::Svg)
 target_include_directories(headroom-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -243,7 +243,7 @@ if(BUILD_TESTING)
         SSH_FIXTURE_PATH="$<TARGET_FILE:headroom-ssh-fixture>")
     add_dependencies(headroom-tests headroom-managed-server-fixture headroom-credential-helper-fixture headroom-ssh-fixture)
     set(outage_test_targets)
-    foreach(subject IN ITEMS connectionrecovery providerreadings readingidentity refreshschedule refreshtransport providercontrol)
+    foreach(subject IN ITEMS connectionrecovery providerreadings readingidentity refreshschedule refreshtransport providercontrol look)
         set(target headroom-${subject}-tests)
         list(APPEND outage_test_targets ${target})
         qt_add_executable(${target} tests/test_${subject}.cpp)

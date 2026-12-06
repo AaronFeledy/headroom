@@ -246,6 +246,11 @@ the configured interval if longer). Normal polling resumes after success. While
 the server reports a provider as transiently failed, the cache is reread every
 15 seconds (or the configured interval if shorter) for up to five minutes.
 
+Opening the window or tray popup may send a single look signal if the server
+reports Muse, at most once every five minutes per connection. This is not a
+refresh: it never polls other providers, and the next regular cache read picks
+up any new Muse reading.
+
 **Refresh** (the footer button, Ctrl+R, and the tray menu) asks the server to
 refetch every provider with an empty-body `POST /api/v1/usage/refresh` over the
 selected Local, HTTP(S), or SSH connection, using the same address, token, and

@@ -503,6 +503,7 @@ Controller::~Controller() {
     // disconnected and aborted before the members its handler touches are destroyed.
     cancel();
     cancelProviderRequest();
+    cancelLook();
     cancelResetRequest();
     cancelAutomationRequest();
 }
