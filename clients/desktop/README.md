@@ -385,7 +385,8 @@ from another desktop or the CLI appears the next time Settings opens.
 
 | Dashboard says | When | Action |
 | --- | --- | --- |
-| No providers enabled | An older server reports no providers | Opens Settings |
+| Checking your providers | The server reports no providers and hasn't answered yet for its provider settings | None |
+| No providers enabled | The server reports no providers and its provider settings can't be read, as with an older server | Opens Settings |
 | No providers are turned on | Every built-in provider is off | **Manage providers** |
 | Getting the first reading | Every provider that is on is still waiting for its first reading | **Manage providers** |
 | No AI accounts found yet | At least one **Not found** row isn't hidden. Each is listed with its sign-in command when it has one, and with **Open cursor.com** or **Open muse.ai** when signing in on this computer helps. A row with neither says where to sign in (`on this computer`, or `on the server` when you are not using Local mode). **N more are off** and **N hidden · Show in Settings** appear when they apply | **Manage providers** |

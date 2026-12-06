@@ -447,8 +447,9 @@ dashboard with no card names the reason: every provider off, first reading
 pending, no account found (at least one `not_found` row that isn't hidden,
 listed with its command and **Open** link, or with the where-to-sign-in lines
 only when it has neither), or every card hidden, each with an action that opens
-Settings at Providers. An older server with no rows keeps the "No providers
-enabled" copy.
+Settings at Providers. With no rows at all, the dashboard shows "Checking your
+providers" and no action while the capability is `unknown`; `unsupported`,
+`insecure`, and `unavailable` keep the "No providers enabled" copy.
 
 The directory GET and the on/off PUT are sent only over a verified transport,
 checked before a request is built: Ready on the current connection generation
