@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +86,7 @@ func envValue(env []string, key string) (string, bool) {
 
 func Test_Fetch_maps_groups_to_session_weekly_and_claude_gpt_meters(t *testing.T) {
 	// Given
+	t.Setenv("USAGE_AUTH_TOKEN", "fixture")
 	provider, runner, binary := newProvider(t, true, clirun.Result{Stdout: []byte(sampleUsage)})
 
 	// When
@@ -121,18 +121,24 @@ func Test_Fetch_maps_groups_to_session_weekly_and_claude_gpt_meters(t *testing.T
 		t.Fatalf("auth = %#v epoch %v", data.Auth, data.CredentialEpoch)
 	}
 	command := runner.commands[0]
-	if command.Path != binary || !slices.Equal(command.Args, []string{"-p", "/usage", "--output-format", "json", "--log-file", os.DevNull}) || command.Timeout != 90*time.Second {
-		t.Fatalf("command = %#v", command)
+	if command.Path != binary || !slices.Equal(command.Args, []string{"usage", "--json"}) || command.Timeout != 90*time.Second {
+		t.Fatalf("command path = %q, args = %q, timeout = %v", command.Path, command.Args, command.Timeout)
 	}
 	if value, _ := envValue(command.Env, "AGY_CLI_DISABLE_AUTO_UPDATE"); value != "true" {
 		t.Fatalf("AGY_CLI_DISABLE_AUTO_UPDATE = %q", value)
+	}
+	if value, _ := envValue(command.Env, "NO_COLOR"); value != "1" {
+		t.Fatalf("NO_COLOR = %q", value)
+	}
+	if _, present := envValue(command.Env, "USAGE_AUTH_TOKEN"); present {
+		t.Fatal("server bearer token reached the CLI")
 	}
 }
 
 func Test_Fetch_slugs_unknown_groups_and_skips_unusable_buckets(t *testing.T) {
 	// Given
 	body := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Argon","buckets":[
-		{"id":"Gemini-Argon WTU-weekly","window":"weekly","remaining_fraction":0.5},
+		{"id":"Gemini-Argon WTU-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"1970-01-01T00:00:00Z"},
 		{"id":"gemini-argon-wtu-5h","window":"5h","remaining_fraction":0.25,"reset_time":"not a time"},
 		{"id":"gemini-daily","window":"daily","remaining_fraction":0.1},
 		{"id":"gemini-weekly","window":"weekly"}]}]}}}`
@@ -151,6 +157,9 @@ func Test_Fetch_slugs_unknown_groups_and_skips_unusable_buckets(t *testing.T) {
 	}
 	if data.Buckets[0].Utilization != 75 || data.Buckets[0].ResetsAt != nil || data.Buckets[0].Label != "Argon 5-Hour" {
 		t.Fatalf("session = %#v", data.Buckets[0])
+	}
+	if data.Buckets[1].Utilization != 50 || data.Buckets[1].ResetsAt != nil {
+		t.Fatalf("untouched weekly window = %#v", data.Buckets[1])
 	}
 }
 
@@ -173,8 +182,10 @@ func Test_Fetch_bounds_reported_group_names(t *testing.T) {
 
 func Test_Fetch_authentication_required_is_signed_out(t *testing.T) {
 	for name, result := range map[string]clirun.Result{
-		"envelope": {ExitCode: 1, Stdout: []byte(`{"status":"ERROR","error":"Authentication required for fixture@example.test"}`)},
-		"stderr":   {ExitCode: 1, Stderr: []byte("error: authentication required")},
+		"envelope":         {ExitCode: 1, Stdout: []byte(`{"status":"ERROR","error":"Authentication required for fixture@example.test"}`)},
+		"stderr":           {ExitCode: 1, Stderr: []byte("error: authentication required")},
+		"sign in envelope": {ExitCode: 1, Stdout: []byte(`{"status":"ERROR","error":"Please sign in"}`)},
+		"sign in stderr":   {ExitCode: 1, Stderr: []byte("Please sign in")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Given
@@ -197,6 +208,7 @@ func Test_Fetch_other_failures_use_fixed_messages(t *testing.T) {
 		err    error
 		want   string
 	}{
+		"old CLI": {result: clirun.Result{ExitCode: 2, Stderr: []byte(`unexpected argument "usage"`)}, want: "Update the Antigravity CLI to 1.5.22 or newer to read its limits."},
 		"status":  {result: clirun.Result{Stdout: []byte(`{"status":"ERROR","error":"quota detail for fixture@example.test"}`)}, want: failedMessage},
 		"exit":    {result: clirun.Result{ExitCode: 3, Stderr: []byte("fixture@example.test")}, want: failedMessage},
 		"timeout": {err: clirun.ErrTimeout, want: timeoutMessage},
@@ -212,7 +224,7 @@ func Test_Fetch_other_failures_use_fixed_messages(t *testing.T) {
 			data := fetch(t, provider)
 
 			// Then
-			if errorText(data) != tt.want || data.FetchFailure == nil || data.FetchFailure.Kind != usage.FailureOther || data.Auth.State != "signed_in" {
+			if errorText(data) != tt.want || data.FetchFailure == nil || data.FetchFailure.Kind != usage.FailureOther || !data.FetchFailure.Responded || data.Auth.State != "signed_in" || len(runner.commands) != 1 {
 				t.Fatalf("error %q failure %#v state %s", errorText(data), data.FetchFailure, data.Auth.State)
 			}
 		})
@@ -236,58 +248,6 @@ func Test_Fetch_missing_binary_is_signed_out_and_runs_nothing(t *testing.T) {
 	// Then
 	if len(runner.commands) != 0 || data.Auth.State != "signed_out" || errorText(data) != notFoundMessage {
 		t.Fatalf("commands %d state %s error %q", len(runner.commands), data.Auth.State, errorText(data))
-	}
-}
-
-func Test_Fetch_browser_shims_exist_only_during_the_run(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows runs agy without browser shims")
-	}
-	// Given
-	provider, runner, _ := newProvider(t, true, clirun.Result{Stdout: []byte(sampleUsage)})
-	var shimDir string
-	runner.during = func(command clirun.Command) {
-		path, _ := envValue(command.Env, "PATH")
-		shimDir = strings.Split(path, string(os.PathListSeparator))[0]
-		for _, name := range []string{"open", "xdg-open"} {
-			info, err := os.Stat(filepath.Join(shimDir, name))
-			if err != nil || info.Mode()&0o100 == 0 {
-				t.Errorf("shim %s missing or not executable: %v", name, err)
-			}
-		}
-		if browser, _ := envValue(command.Env, "BROWSER"); browser != filepath.Join(shimDir, "xdg-open") {
-			t.Errorf("BROWSER = %q", browser)
-		}
-	}
-
-	// When
-	fetch(t, provider)
-
-	// Then
-	if shimDir == "" {
-		t.Fatal("run saw no PATH")
-	}
-	if _, err := os.Stat(shimDir); !os.IsNotExist(err) {
-		t.Fatalf("shim directory %s left behind: %v", shimDir, err)
-	}
-}
-
-func Test_Fetch_empty_PATH_does_not_add_the_working_directory(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows runs agy without browser shims")
-	}
-	// Given
-	provider, runner, _ := newProvider(t, true, clirun.Result{Stdout: []byte(sampleUsage)})
-	t.Setenv("PATH", "")
-	var path string
-	runner.during = func(command clirun.Command) { path, _ = envValue(command.Env, "PATH") }
-
-	// When
-	fetch(t, provider)
-
-	// Then
-	if path == "" || strings.Contains(path, string(os.PathListSeparator)) {
-		t.Fatalf("PATH = %q, want only the shim directory", path)
 	}
 }
 

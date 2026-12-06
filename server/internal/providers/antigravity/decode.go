@@ -53,7 +53,7 @@ var slugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 // maxGroupNameRunes bounds a reported group name before it becomes a label.
 const maxGroupNameRunes = 60
 
-// decodeEnvelope parses `agy -p /usage --output-format json`. A non-SUCCESS
+// decodeEnvelope parses `agy usage --json`. A non-SUCCESS
 // status is returned with its error text for phrase matching only.
 func decodeEnvelope(body []byte) (envelope, error) {
 	var decoded envelope
@@ -110,7 +110,7 @@ func (b bucket) toBucket(groupName string) (usage.Bucket, bool) {
 			Utilization: percentUsed(*b.RemainingFraction),
 			Measurement: usage.MeasurementPercent,
 		}
-		if reset, err := time.Parse(time.RFC3339Nano, b.ResetTime); err == nil {
+		if reset, err := time.Parse(time.RFC3339Nano, b.ResetTime); err == nil && !reset.Equal(time.Unix(0, 0)) {
 			utc := reset.UTC()
 			mapped.ResetsAt = &utc
 		}
