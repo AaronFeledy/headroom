@@ -9,6 +9,7 @@
 #include "remoteupdate.h"
 #include "palette.h"
 #include "scripted_backend.h"
+#include "providerfixture.h"
 #include "http_assertions.h"
 #include <QApplication>
 #include <QClipboard>
@@ -22,6 +23,7 @@
 #include <QQuickWindow>
 #include <QQuickStyle>
 #include <QQuickItem>
+#include <QRegularExpression>
 #include <QDesktopServices>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -58,6 +60,95 @@ public:
     QList<QUrl> urls;
 public slots:
     void capture(const QUrl &url) { urls.append(url); }
+};
+QJsonObject patchedDirectory(QJsonObject directory, const QString &id, const QJsonObject &patch) {
+    auto entries = directory["providers"].toArray();
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        auto entry = entries[i].toObject();
+        if (entry["id"] != id) continue;
+        for (auto it = patch.begin(); it != patch.end(); ++it) entry[it.key()] = it.value();
+        entries[i] = entry;
+    }
+    directory["providers"] = entries;
+    return directory;
+}
+// Loopback usage server that also answers the provider routes. A PUT body
+// arrives after its headers, so each request waits for its Content-Length.
+class ProviderBackend : public QTcpServer {
+public:
+    struct Edit { QString id; QJsonObject body; };
+    QJsonObject directory = TestProviders::directory();
+    QByteArray usage = TestUsage::snapshot();
+    int directoryStatus = 200;
+    // Error body. While set, every PUT is answered 409 with it; a directory
+    // read carries it when directoryStatus isn't 200.
+    QJsonObject refusal;
+    QString saved = QStringLiteral("confirmed");
+    bool hold = false, holdDirectory = false;
+    QList<Edit> edits;
+
+    ProviderBackend() {
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (auto socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { receive(socket); });
+            }
+        });
+    }
+    QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
+    void setEntry(const QString &id, const QJsonObject &patch) { directory = patchedDirectory(directory, id, patch); }
+    // Answers the PUT that `hold` kept open.
+    void release() {
+        hold = false;
+        if (m_held) answer(m_held, edits.last());
+    }
+    bool directoryHeld() const { return m_heldDirectory; }
+    // Answers the read that `holdDirectory` kept open, with the directory as it is now.
+    void releaseDirectory() {
+        holdDirectory = false;
+        if (m_heldDirectory) sendDirectory(m_heldDirectory);
+    }
+private:
+    void receive(QTcpSocket *socket) {
+        const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+        socket->setProperty("request", request);
+        const auto bodyAt = request.indexOf("\r\n\r\n") + 4;
+        if (bodyAt < 4 || socket->property("handled").toBool()) return;
+        static const QRegularExpression length(QStringLiteral("\r\ncontent-length: (\\d+)\r\n"),
+                                               QRegularExpression::CaseInsensitiveOption);
+        if (request.size() - bodyAt < length.match(QString::fromLatin1(request.first(bodyAt))).captured(1).toInt()) return;
+        socket->setProperty("handled", true);
+        const auto line = request.first(request.indexOf("\r\n")).split(' ');
+        const QString path = QString::fromLatin1(line.value(1));
+        if (line.value(0) == "GET" && path == QStringLiteral("/api/v1/usage")) send(socket, 200, usage);
+        else if (line.value(0) == "GET" && path == QStringLiteral("/api/v1/providers")) {
+            if (holdDirectory) m_heldDirectory = socket;
+            else sendDirectory(socket);
+        } else if (line.value(0) == "PUT" && path.startsWith(QStringLiteral("/api/v1/providers/")) && path.endsWith(QStringLiteral("/enabled"))) {
+            edits.append({path.section('/', 4, 4), QJsonDocument::fromJson(request.sliced(bodyAt)).object()});
+            if (hold) m_held = socket;
+            else answer(socket, edits.last());
+        } else send(socket, 404, "{}");
+    }
+    void answer(QTcpSocket *socket, const Edit &edit) {
+        if (!refusal.isEmpty()) {
+            // The real server remembers a failed save until one succeeds.
+            if (refusal.value("code").toString() == QLatin1String("config_unwritable")) setEntry(edit.id, {{"locked_by", "config_unwritable"}});
+            return send(socket, 409, TestProviders::json(refusal));
+        }
+        setEntry(edit.id, {{"enabled", edit.body["enabled"]}, {"locked_by", QJsonValue::Null}});
+        QJsonValue provider;
+        for (const auto &value : directory["providers"].toArray()) if (value.toObject()["id"] == edit.id) provider = value;
+        send(socket, 200, TestProviders::json({{"provider", provider}, {"changed", true}, {"config_saved", saved}}));
+    }
+    void sendDirectory(QTcpSocket *socket) {
+        send(socket, directoryStatus, TestProviders::json(directoryStatus == 200 ? directory : refusal));
+    }
+    static void send(QTcpSocket *socket, int status, const QByteArray &body) {
+        socket->write(httpResponse(status, body));
+        socket->disconnectFromHost();
+    }
+    QPointer<QTcpSocket> m_held, m_heldDirectory;
 };
 class UiTest : public QObject {
     Q_OBJECT
@@ -2315,6 +2406,8 @@ private slots:
         QVERIFY(!findItem(window->contentItem(), "emptyProvider_Codex"));
         QVERIFY(findItem(window->contentItem(), "emptyProviderOpen_Cursor")->isVisible());
         QVERIFY(!findItem(window->contentItem(), "emptyProviderOpen_Claude")->isVisible());
+        // A row with a command needs no further instructions here.
+        QVERIFY(!findItem(window->contentItem(), "emptyProviderConnect_Claude")->isVisible());
         auto hidden = findItem(window->contentItem(), "emptyProvidersHidden"); QVERIFY(hidden);
         QVERIFY(hidden->isVisible());
         QCOMPARE(hidden->property("text").toString(), QStringLiteral("1 hidden · Show in Settings"));
@@ -2326,6 +2419,13 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(hidden, "clicked"));
         auto panel = window->findChild<QObject *>("settingsPanel"); QVERIFY(panel);
         QTRY_VERIFY(panel->property("opened").toBool());
+        // The hidden-cards button lands on Providers, not at the top of Settings.
+        auto providersHeading = findItem(window->contentItem(), "providersHeading"); QVERIFY(providersHeading);
+        QTRY_VERIFY(providersHeading->hasActiveFocus());
+        const qreal providersTop = providersHeading->parentItem()->y();
+        QVERIFY(providersTop > 0);
+        QTRY_COMPARE(window->findChild<QObject *>("settingsScroll")->property("contentItem").value<QObject *>()
+                         ->property("contentY").toReal(), providersTop);
         auto hint = findItem(window->contentItem(), "providersHint"); QVERIFY(hint);
         QCOMPARE(hint->property("text").toString(),
                  QStringLiteral("Headroom shows a card for each provider it finds a sign-in for."));
@@ -2336,6 +2436,10 @@ private slots:
         QVERIFY(!controller.hideProvider("Claude"));
         QCOMPARE(findItem(window->contentItem(), "providerSettingCommand_Claude")->property("text").toString(),
                  QStringLiteral("claude auth login"));
+        // Settings has no Open link for Claude, so its row also says where to run the command.
+        auto claudeConnect = findItem(window->contentItem(), "providerSettingConnect_Claude"); QVERIFY(claudeConnect);
+        QVERIFY(claudeConnect->isVisible());
+        QVERIFY(claudeConnect->property("text").toString().split('\n').contains(QStringLiteral("Run claude auth login on this computer.")));
         auto codexStatus = findItem(window->contentItem(), "providerSettingStatus_Codex"); QVERIFY(codexStatus);
         QCOMPARE(codexStatus->property("text").toString(), QStringLiteral("Needs sign-in\nHidden until you sign in"));
         auto show = findItem(window->contentItem(), "providerSettingShow_Codex"); QVERIFY(show);
@@ -2567,6 +2671,631 @@ private slots:
             QVERIFY(SettingsService(path, false).value().pinnedHiddenProviders.isEmpty());
         }
         QVERIFY(QMetaObject::invokeMethod(panel, "close"));
+    }
+
+private:
+    // The dashboard around one controller, with Settings reachable by name.
+    struct Board {
+        StartupService startup;
+        AppInfo appInfo; UpdateService updateService{false}; RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = nullptr;
+        QObject *settings = nullptr;
+        Board(Controller &controller, const QTemporaryDir &dir, QSize size = QSize(539, 940))
+            : startup(dir.path(), QCoreApplication::applicationFilePath(), false) {
+            loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, false);
+            if (engine.rootObjects().isEmpty()) return;
+            window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            window->resize(size);
+            settings = window->findChild<QObject *>("settingsPanel");
+        }
+        QQuickItem *item(const QString &name) const { return findItem(window->contentItem(), name); }
+        QString text(const QString &name) const {
+            auto found = item(name);
+            return found ? found->property("text").toString() : QStringLiteral("<no item %1>").arg(name);
+        }
+        bool shows(const QString &name) const { auto found = item(name); return found && found->isVisible(); }
+        QQuickItem *settingsFlickable() const {
+            return window->findChild<QObject *>("settingsScroll")->property("contentItem").value<QQuickItem *>();
+        }
+        bool openProviders() const {
+            return QMetaObject::invokeMethod(settings, "openProviders")
+                && QTest::qWaitFor([this] { return settings->property("opened").toBool() && item("providersHeading")->hasActiveFocus(); });
+        }
+        // The scroll area an item sits in: Settings, or the dashboard behind it.
+        static QQuickItem *scrollAreaOf(QQuickItem *item) {
+            auto area = item->parentItem();
+            while (area && !area->inherits("QQuickFlickable")) area = area->parentItem();
+            return area;
+        }
+        // Scrolls so the item sits `margin` below the top of its scroll area, as far as the content allows.
+        void scrollTo(QQuickItem *target, qreal margin) const {
+            settleFrame(window); // Rows that just appeared have no position until the layout runs.
+            auto flickable = scrollAreaOf(target);
+            const qreal top = target->mapToItem(flickable->property("contentItem").value<QQuickItem *>(), QPointF()).y();
+            const qreal furthest = qMax(0.0, flickable->property("contentHeight").toReal() - flickable->height());
+            flickable->setProperty("contentY", qBound(0.0, top - margin, furthest));
+        }
+        // Brings a control into view, then clicks it with the mouse.
+        bool click(const QString &name) const {
+            auto target = item(name);
+            if (!target || !target->isVisible()) return false;
+            scrollTo(target, 60);
+            const QPointF center = target->mapToScene(QPointF(target->width() / 2, target->height() / 2));
+            auto flickable = scrollAreaOf(target);
+            if (!flickable->mapRectToScene(flickable->boundingRect()).contains(center)) return false;
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+            return true;
+        }
+        // Saves the window at its default width, where Settings is 480 wide, and at the narrowest
+        // compact width. With Settings open, `anchor` names the item to scroll to first.
+        void capture(const QTemporaryDir &dir, const QString &name, const QString &anchor = {}) const {
+            const QSize restored = window->size();
+            for (const QSize size : {QSize(539, restored.height()), QSize(460, 700)}) {
+                window->resize(size);
+                QTRY_COMPARE(window->size(), size);
+                if (!anchor.isEmpty()) scrollTo(item(anchor), 8);
+                settleFrame(window);
+                QVERIFY(window->grabWindow().save(capturePath(dir, QStringLiteral("%1-%2.png").arg(name).arg(size.width()))));
+            }
+            window->resize(restored);
+            QTRY_COMPARE(window->size(), restored);
+        }
+    };
+    static inline const QStringList everyProvider{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"};
+    static QJsonObject directoryWithOff(const QStringList &off) {
+        auto directory = TestProviders::directory();
+        for (const auto &id : everyProvider)
+            directory = patchedDirectory(directory, id, {{"enabled", !off.contains(id)}});
+        return directory;
+    }
+    static QByteArray accountRows() {
+        auto rows = QJsonDocument::fromJson(payloadWith({
+            {QStringLiteral("Codex"), {"present", "signed_out", "codex login", {}, true}},
+            {QStringLiteral("Cursor"), {"absent", "signed_out", "cursor-agent login", "https://cursor.com/login", true}}})).array();
+        auto work = rows[0].toObject();
+        work["provider_name"] = "Claude (Work)"; work["provider_type"] = "Claude";
+        work["account"] = QJsonObject{{"id", "work"}, {"label", "Work"}};
+        rows.append(work);
+        return QJsonDocument(rows).toJson();
+    }
+    static void connectRemote(Controller &controller, const ProviderBackend &server) {
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", server.url()}, {"notifications", false}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+    }
+
+private slots:
+    void readyBoardWithoutCardsSaysWhy_data() {
+        QTest::addColumn<QByteArray>("payload"); QTest::addColumn<bool>("directory"); QTest::addColumn<QStringList>("off");
+        QTest::addColumn<QStringList>("pinned"); QTest::addColumn<QString>("title"); QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("offLine");
+        const RowEdit absent{"absent", "signed_out", "sample login", {}, true};
+        const QByteArray noAccounts = payloadWith({{QStringLiteral("Claude"), absent}, {QStringLiteral("Codex"), absent},
+            {QStringLiteral("Cursor"), absent}, {QStringLiteral("Grok"), absent}});
+        QTest::newRow("every-provider-off") << QByteArray("[]") << true << everyProvider << QStringList{}
+            << "No providers are turned on" << "Manage providers" << QString();
+        QTest::newRow("first-reading-pending") << QByteArray("[]") << true << QStringList{"antigravity", "muse"} << QStringList{}
+            << "Getting the first reading" << "Manage providers" << QString();
+        QTest::newRow("no-account-found") << noAccounts << true << QStringList{"musecode", "antigravity", "muse"} << QStringList{}
+            << "No AI accounts found yet" << "Manage providers" << "3 more are off";
+        QTest::newRow("no-account-found-older-server") << noAccounts << false << QStringList{} << QStringList{}
+            << "No AI accounts found yet" << "Manage providers" << QString();
+        QTest::newRow("every-card-hidden") << TestUsage::snapshot() << false << QStringList{}
+            << QStringList{"Claude", "Codex", "Cursor", "Grok"} << "All cards are hidden" << "Show cards in Settings" << QString();
+    }
+    void readyBoardWithoutCardsSaysWhy() {
+        QFETCH(QByteArray, payload); QFETCH(bool, directory); QFETCH(QStringList, off); QFETCH(QStringList, pinned);
+        QFETCH(QString, title); QFETCH(QString, action); QFETCH(QString, offLine);
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto path = dir.filePath("settings.json");
+        if (!pinned.isEmpty()) QVERIFY(SettingsService(path, false).savePinnedHiddenProviders(pinned).isEmpty());
+        ControllerFixture controller(path, payload);
+        controller.refresh();
+        if (directory) QVERIFY(controller.injectProviderDirectory(directoryWithOff(off)));
+        // Short enough that Settings has to scroll to reach Providers.
+        Board board(controller, dir, QSize(539, 600)); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QCOMPARE(controller.visibleProviders().size(), 0);
+        QTRY_VERIFY(board.shows("emptyAccountsPanel"));
+        QVERIFY(!board.shows("connectionPlaceholder"));
+        QCOMPARE(board.text("emptyAccountsTitle"), title);
+        board.capture(dir, QStringLiteral("empty-%1").arg(QTest::currentDataTag()));
+        QCOMPARE(board.shows("emptyProvider_Claude"), title == QStringLiteral("No AI accounts found yet"));
+        QCOMPARE(board.shows("emptyProvidersOff"), !offLine.isEmpty());
+        if (!offLine.isEmpty()) QCOMPARE(board.text("emptyProvidersOff"), offLine);
+        QCOMPARE(board.text("emptyManageProviders"), action);
+        QVERIFY(board.click("emptyManageProviders"));
+        QTRY_VERIFY(board.settings->property("opened").toBool());
+        // Settings opens scrolled to Providers, with its heading focused.
+        auto heading = board.item("providersHeading"); QVERIFY(heading);
+        QTRY_VERIFY(heading->hasActiveFocus());
+        const qreal sectionTop = heading->parentItem()->y();
+        QVERIFY(sectionTop > 0);
+        QTRY_COMPARE(board.settingsFlickable()->property("contentY").toReal(), sectionTop);
+    }
+
+    void readyBoardWithoutRowsWaitsForTheProviderList_data() {
+        QTest::addColumn<int>("status"); QTest::addColumn<QString>("title");
+        QTest::newRow("every-provider-off") << 200 << "No providers are turned on";
+        QTest::newRow("older-server") << 404 << "No providers enabled";
+    }
+    void readyBoardWithoutRowsWaitsForTheProviderList() {
+        QFETCH(int, status); QFETCH(QString, title);
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.usage = "[]";
+        server.directory = directoryWithOff(everyProvider);
+        server.holdDirectory = true;
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", server.url()}, {"notifications", false}}).isEmpty());
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        // Connected with no rows, and the server hasn't said yet which providers it has.
+        QTRY_VERIFY(server.directoryHeld());
+        QCOMPARE(controller.state().value(QStringLiteral("status")).toString(), QStringLiteral("ready"));
+        QCOMPARE(controller.providersCapability(), QStringLiteral("unknown"));
+        QTRY_COMPARE(board.text("connectionTitle"), QStringLiteral("Checking your providers"));
+        QVERIFY(board.shows("connectionPlaceholder"));
+        QVERIFY(board.shows("connectingIndicator"));
+        QVERIFY(!board.shows("connectionAction"));
+        QVERIFY(!board.shows("emptyAccountsPanel"));
+        board.capture(dir, "empty-checking-providers");
+
+        server.directoryStatus = status;
+        server.releaseDirectory();
+        const bool listed = status == 200;
+        QTRY_COMPARE(board.text(listed ? "emptyAccountsTitle" : "connectionTitle"), title);
+        QCOMPARE(board.shows("emptyAccountsPanel"), listed);
+        QCOMPARE(board.shows("connectionPlaceholder"), !listed);
+        // Only a server that can't list its providers keeps the connection action.
+        QCOMPARE(board.shows("connectionAction"), !listed);
+        QVERIFY(!board.shows("connectingIndicator"));
+        board.capture(dir, QStringLiteral("empty-after-check-%1").arg(QTest::currentDataTag()));
+    }
+
+    void settingsListsEveryProviderWithItsSwitchAndStatus() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QVERIFY(SettingsService(dir.filePath("settings.json"), false).savePinnedHiddenProviders({"Grok"}).isEmpty());
+        ControllerFixture controller(dir.filePath("settings.json"), accountRows());
+        controller.refresh();
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        // Until the server lists its providers, a row is only a status.
+        QCOMPARE(board.text("providerSettingStatus_Claude"), QStringLiteral("Connected"));
+        QVERIFY(!board.shows("providerSettingEnabled_Claude"));
+        QVERIFY(!board.item("providerSetting_Muse"));
+        QCOMPARE(controller.providersCapability(), QStringLiteral("unknown"));
+        QVERIFY(!board.shows("providersAppliesNow"));
+        QVERIFY(controller.injectProviderDirectory(TestProviders::directory()));
+        // The switches act at once, unlike the rest of Settings, so the list says so.
+        QTRY_VERIFY(board.shows("providersAppliesNow"));
+        QCOMPARE(board.text("providersAppliesNow"), QStringLiteral("Turning a provider on or off applies right away."));
+        struct Row { QString name, label, status; bool toggle, on, hide; };
+        const QList<Row> rows{
+            {"Claude", "Claude", "Connected", true, true, true}, {"Codex", "ChatGPT", "Needs sign-in", true, true, true},
+            {"Cursor", "Cursor", "Not found", true, true, false}, {"Grok", "Grok", "Connected\nHidden", true, true, false},
+            {"OpenCodeGo", "OpenCode Go", "Waiting for a reading", true, true, false},
+            {"MuseCode", "Muse Code", "Waiting for a reading", true, true, false},
+            {"Antigravity", "Antigravity", "Off", true, false, false}, {"Muse", "Muse", "Off", true, false, false},
+            {"Claude (Work)", "Claude (Work)", "Connected", false, false, true}};
+        QTRY_VERIFY(board.shows("providerSetting_Claude (Work)") && board.shows("providerSetting_Muse"));
+        settleFrame(board.window);
+        qreal previousTop = -1;
+        for (const auto &row : rows) {
+            QVERIFY2(board.shows("providerSetting_" + row.name), qPrintable(row.name));
+            QCOMPARE(board.text("providerSettingStatus_" + row.name), row.status);
+            QCOMPARE(board.shows("providerSettingEnabled_" + row.name), row.toggle);
+            if (row.toggle) {
+                auto toggle = board.item("providerSettingEnabled_" + row.name);
+                QCOMPARE(toggle->property("text").toString(), row.label);
+                QCOMPARE(toggle->property("checked").toBool(), row.on);
+                QVERIFY(toggle->isEnabled());
+            }
+            QCOMPARE(board.shows("providerSettingHide_" + row.name), row.hide);
+            const qreal top = board.item("providerSetting_" + row.name)->y();
+            QVERIFY2(top > previousTop, qPrintable(row.name));
+            previousTop = top;
+        }
+        QVERIFY(board.shows("providerSettingShow_Grok"));
+        // Sign-in help sits under the rows that need it, and nowhere else.
+        QCOMPARE(board.text("providerSettingCommand_Codex"), QStringLiteral("codex login"));
+        QVERIFY(board.shows("providerSettingCommand_Codex"));
+        QVERIFY(board.shows("providerSettingOpen_Cursor"));
+        QVERIFY(!board.shows("providerSettingCommand_Claude"));
+        QVERIFY(!board.shows("providerSettingCommand_Muse"));
+        QVERIFY(!board.shows("providersUpdateHint"));
+        QVERIFY(!board.shows("providersSharedNote"));
+        board.capture(dir, "settings-providers", "providersHeading");
+    }
+
+    void serverWithoutProviderSettingsShowsAHintInsteadOfSwitches_data() {
+        QTest::addColumn<int>("status"); QTest::addColumn<QString>("code"); QTest::addColumn<QString>("hint");
+        QTest::newRow("older-server") << 404 << QString() << "Update the server to turn providers on or off here.";
+        QTest::newRow("plain-http-refused") << 403 << "tls_required"
+            << "Turning providers on or off needs an encrypted connection. Update the server to turn on HTTPS, or connect with SSH.";
+        QTest::newRow("not-loaded") << 401 << QString() << "Provider settings couldn't be loaded from this server.";
+    }
+    void serverWithoutProviderSettingsShowsAHintInsteadOfSwitches() {
+        QFETCH(int, status); QFETCH(QString, code); QFETCH(QString, hint);
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directoryStatus = status; server.refusal = {{"error", "refused"}, {"code", code}};
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", server.url()}, {"notifications", false}}).isEmpty());
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QTRY_COMPARE(controller.providers().size(), 4);
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(board.shows("providersUpdateHint"));
+        QCOMPARE(board.text("providersUpdateHint"), hint);
+        // Rows still come from usage, with Hide but no switch.
+        QCOMPARE(board.text("providerSettingStatus_Claude"), QStringLiteral("Connected"));
+        QVERIFY(!board.shows("providerSettingEnabled_Claude"));
+        QVERIFY(!board.shows("providersAppliesNow"));
+        QVERIFY(!board.shows("providersSharedNote"));
+        QVERIFY(board.shows("providerSettingHide_Claude"));
+        board.capture(dir, QStringLiteral("settings-hint-%1").arg(QTest::currentDataTag()), "providersHeading");
+    }
+
+    void termsNoticeGatesTurningAProviderOn() {
+        const QString notice = QStringLiteral("Google's Antigravity Terms forbid using Antigravity credentials in third-party software. "
+            "Headroom never reads those credentials; it runs the unmodified CLI in headless mode. Google's guidance on other apps "
+            "wrapping that CLI has varied. Google offers no public quota API and can suspend access for violations. "
+            "Read both pages before enabling.");
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.usage = accountRows();
+        server.setEntry("antigravity", {{"terms", QJsonObject{{"id", "notice-one"}, {"text", notice}, {"links", QJsonArray{
+            QJsonObject{{"label", "Antigravity Terms"}, {"url", "https://antigravity.google/terms"}},
+            QJsonObject{{"label", "Antigravity FAQ"}, {"url", "https://antigravity.google/docs/faq"}}}}}}});
+        server.setEntry("grok", {{"locked_by", "environment"}});
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        QCOMPARE(board.text("providersSharedNote"), QStringLiteral("Changes apply to everyone using this server."));
+        QVERIFY(board.shows("providersSharedNote"));
+        auto toggle = board.item("providerSettingEnabled_Antigravity"); QVERIFY(toggle);
+        QTRY_VERIFY(toggle->isVisible());
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(!board.shows("providerTerms_Antigravity"));
+
+        // Asking to turn it on shows the notice and sends nothing.
+        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
+        QTRY_VERIFY(board.shows("providerTerms_Antigravity"));
+        QVERIFY(!toggle->property("checked").toBool());
+        QCOMPARE(board.text("providerTermsText_Antigravity"), notice);
+        QCOMPARE(board.item("providerTermsText_Antigravity")->property("textFormat").toInt(), int(Qt::PlainText));
+        auto confirm = board.item("providerTermsConfirm_Antigravity"); QVERIFY(confirm);
+        QVERIFY(!confirm->isEnabled());
+        board.capture(dir, "settings-terms", "providerSetting_Grok");
+        UrlCapture urls;
+        QDesktopServices::setUrlHandler("https", &urls, "capture");
+        const bool opened = board.click("providerTermsLink_Antigravity_1");
+        QDesktopServices::unsetUrlHandler("https");
+        QVERIFY(opened);
+        QCOMPARE(urls.urls, QList<QUrl>{QUrl("https://antigravity.google/docs/faq")});
+        QVERIFY(board.click("providerTermsAccept_Antigravity"));
+        QTRY_VERIFY(confirm->isEnabled());
+        board.capture(dir, "settings-terms-accepted", "providerSetting_Grok");
+        // Asking again while the notice is open starts the acknowledgement over.
+        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
+        QTRY_VERIFY(!board.item("providerTermsAccept_Antigravity")->property("checked").toBool());
+        QVERIFY(!confirm->isEnabled());
+        QVERIFY(board.shows("providerTerms_Antigravity"));
+        // Leaving Settings drops the notice with its acknowledgement.
+        QVERIFY(QMetaObject::invokeMethod(board.settings, "close"));
+        QTRY_VERIFY(!board.settings->property("opened").toBool());
+        QVERIFY(board.openProviders());
+        QVERIFY(!board.shows("providerTerms_Antigravity"));
+        // Every attempt needs its own acknowledgement.
+        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
+        QTRY_VERIFY(board.shows("providerTerms_Antigravity"));
+        QVERIFY(!board.item("providerTermsAccept_Antigravity")->property("checked").toBool());
+        QVERIFY(!confirm->isEnabled());
+        QVERIFY(board.click("providerTermsCancel_Antigravity"));
+        QTRY_VERIFY(!board.shows("providerTerms_Antigravity"));
+        QVERIFY(server.edits.isEmpty());
+        // Closing the notice hands the keyboard back to the switch that opened it.
+        QTRY_VERIFY(toggle->hasActiveFocus());
+
+        QVERIFY(board.click("providerSettingEnabled_Antigravity"));
+        QTRY_VERIFY(board.shows("providerTerms_Antigravity"));
+        QVERIFY(!confirm->isEnabled());
+        QVERIFY(board.click("providerTermsAccept_Antigravity"));
+        QTRY_VERIFY(confirm->isEnabled());
+        QVERIFY(board.click("providerTermsConfirm_Antigravity"));
+        QTRY_COMPARE(server.edits.size(), 1);
+        QCOMPARE(server.edits.first().id, QStringLiteral("antigravity"));
+        QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", true}, {"terms_accepted", "notice-one"}}));
+        QTRY_VERIFY(toggle->property("checked").toBool() && toggle->isEnabled());
+        QVERIFY(!board.shows("providerTerms_Antigravity"));
+        QTRY_VERIFY(toggle->hasActiveFocus());
+        QTRY_COMPARE(board.text("providerSettingStatus_Antigravity"), QStringLiteral("Waiting for a reading"));
+    }
+
+    void changedTermsReopenTheNoticeForANewAcknowledgement() {
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(board.shows("providerSettingEnabled_Muse"));
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
+        QCOMPARE(board.text("providerTermsText_Muse"), QStringLiteral("Original notice"));
+        // The server's notice changes while the old one is on screen.
+        server.setEntry("muse", {{"terms", TestProviders::terms("notice-two")}});
+        server.refusal = {{"error", "terms"}, {"code", "terms_required"}, {"terms", TestProviders::terms("notice-two")}};
+        QVERIFY(board.click("providerTermsAccept_Muse"));
+        QVERIFY(board.click("providerTermsConfirm_Muse"));
+        QTRY_COMPARE(server.edits.size(), 1);
+        QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", true}, {"terms_accepted", "notice-one"}}));
+        QTRY_COMPARE(board.text("providerTermsText_Muse"), QStringLiteral("Updated notice"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
+        QVERIFY(!board.item("providerTermsAccept_Muse")->property("checked").toBool());
+        QVERIFY(!board.item("providerTermsConfirm_Muse")->isEnabled());
+        auto toggle = board.item("providerSettingEnabled_Muse"); QVERIFY(toggle);
+        QVERIFY(!toggle->property("checked").toBool());
+        server.refusal = {};
+        QTRY_VERIFY(toggle->isEnabled());
+        QVERIFY(board.click("providerTermsAccept_Muse"));
+        QTRY_VERIFY(board.item("providerTermsConfirm_Muse")->isEnabled());
+        QVERIFY(board.click("providerTermsConfirm_Muse"));
+        QTRY_COMPARE(server.edits.size(), 2);
+        QCOMPARE(server.edits.last().body, (QJsonObject{{"enabled", true}, {"terms_accepted", "notice-two"}}));
+        QTRY_VERIFY(toggle->property("checked").toBool() && toggle->isEnabled());
+        QVERIFY(!board.shows("providerTerms_Muse"));
+    }
+
+    void refreshedTermsNeedANewAcknowledgementBeforeTurningOn() {
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        // Opening Settings asks for the directory again; the rows it already has stay usable meanwhile.
+        server.holdDirectory = true;
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(server.directoryHeld());
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
+        QCOMPARE(board.text("providerTermsText_Muse"), QStringLiteral("Original notice"));
+        QVERIFY(board.click("providerTermsAccept_Muse"));
+        auto accept = board.item("providerTermsAccept_Muse"); QVERIFY(accept);
+        auto confirm = board.item("providerTermsConfirm_Muse"); QVERIFY(confirm);
+        QTRY_VERIFY(confirm->isEnabled());
+        // The pending read then delivers a different notice.
+        server.setEntry("muse", {{"terms", TestProviders::terms("notice-two")}});
+        server.releaseDirectory();
+        QTRY_COMPARE(board.text("providerTermsText_Muse"), QStringLiteral("Updated notice"));
+        QVERIFY(board.shows("providerTerms_Muse"));
+        QVERIFY(!accept->property("checked").toBool());
+        QVERIFY(!confirm->isEnabled());
+        QVERIFY(board.click("providerTermsConfirm_Muse"));
+        // The first notice coming back doesn't bring its acknowledgement with it.
+        server.setEntry("muse", {{"terms", TestProviders::terms("notice-one")}});
+        controller.requestProviderDirectory();
+        QTRY_COMPARE(board.text("providerTermsText_Muse"), QStringLiteral("Original notice"));
+        QVERIFY(!accept->property("checked").toBool());
+        QVERIFY(!confirm->isEnabled());
+        server.setEntry("muse", {{"terms", TestProviders::terms("notice-two")}});
+        controller.requestProviderDirectory();
+        QTRY_COMPARE(board.text("providerTermsText_Muse"), QStringLiteral("Updated notice"));
+        QVERIFY(server.edits.isEmpty());
+        // Only the notice acknowledged on screen is sent.
+        QVERIFY(board.click("providerTermsAccept_Muse"));
+        QTRY_VERIFY(confirm->isEnabled());
+        QVERIFY(board.click("providerTermsConfirm_Muse"));
+        auto toggle = board.item("providerSettingEnabled_Muse"); QVERIFY(toggle);
+        QTRY_VERIFY(toggle->property("checked").toBool() && toggle->isEnabled());
+        QCOMPARE(server.edits.size(), 1);
+        QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", true}, {"terms_accepted", "notice-two"}}));
+    }
+
+    void enablingElsewhereClosesTheTermsNoticeAndClearsConsent() {
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        server.holdDirectory = true;
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(server.directoryHeld());
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
+        QVERIFY(board.click("providerTermsAccept_Muse"));
+        auto confirm = board.item("providerTermsConfirm_Muse"); QVERIFY(confirm);
+        QTRY_VERIFY(confirm->isEnabled());
+
+        server.setEntry("muse", {{"enabled", true}});
+        server.releaseDirectory();
+        auto toggle = board.item("providerSettingEnabled_Muse"); QVERIFY(toggle);
+        QTRY_VERIFY(toggle->property("checked").toBool());
+        QVERIFY(!board.shows("providerTerms_Muse"));
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_COMPARE(server.edits.size(), 1);
+        QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", false}}));
+        QTRY_VERIFY(toggle->isEnabled() && !toggle->property("checked").toBool());
+        QVERIFY(!board.shows("providerTerms_Muse"));
+
+        QVERIFY(board.click("providerSettingEnabled_Muse"));
+        QTRY_VERIFY(board.shows("providerTerms_Muse"));
+        QVERIFY(!board.item("providerTermsAccept_Muse")->property("checked").toBool());
+        QVERIFY(!confirm->isEnabled());
+        QCOMPARE(server.edits.size(), 1);
+    }
+
+    void providerNotesExplainEachServerAnswer_data() {
+        QTest::addColumn<bool>("startOn"); QTest::addColumn<QString>("lockedBy"); QTest::addColumn<QString>("code");
+        QTest::addColumn<QString>("saved"); QTest::addColumn<QString>("note"); QTest::addColumn<bool>("retry");
+        QTest::newRow("environment") << true << "environment" << QString() << "confirmed"
+            << "Set by USAGE_PROVIDER_CLAUDE_ENABLED on the server." << false;
+        QTest::newRow("config-unwritable") << true << QString() << "config_unwritable" << "confirmed"
+            << "The server couldn't save its config file. Fix its permissions, then try again." << true;
+        QTest::newRow("restart-required") << false << QString() << "restart_required" << "confirmed"
+            << "The server's config changed since it started. Restart the server, then turn it on." << false;
+        QTest::newRow("automatic-reset-armed") << true << QString() << "automatic_reset_armed" << "confirmed"
+            << "Cancel the automatic reset on the Claude card first." << false;
+        QTest::newRow("automatic-reset-unverified") << true << QString() << "automatic_reset_unverified" << "confirmed"
+            << "The server couldn't check for an armed automatic reset. Try again." << false;
+        QTest::newRow("config-busy") << true << QString() << "config_busy" << "confirmed"
+            << "The server's config is being changed by something else. Try again." << true;
+        QTest::newRow("saved-unconfirmed") << true << QString() << QString() << "unconfirmed"
+            << "Saved. The server couldn't confirm the change is safely on disk." << false;
+    }
+    void providerNotesExplainEachServerAnswer() {
+        QFETCH(bool, startOn); QFETCH(QString, lockedBy); QFETCH(QString, code); QFETCH(QString, saved);
+        QFETCH(QString, note); QFETCH(bool, retry);
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.setEntry("claude", {{"enabled", startOn}, {"locked_by", lockedBy.isEmpty() ? QJsonValue() : QJsonValue(lockedBy)}});
+        if (!code.isEmpty()) server.refusal = {{"error", "refused"}, {"code", code}};
+        server.saved = saved;
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        auto toggle = board.item("providerSettingEnabled_Claude"); QVERIFY(toggle);
+        QTRY_VERIFY(toggle->isVisible());
+        QCOMPARE(toggle->property("checked").toBool(), startOn);
+        if (lockedBy == QStringLiteral("environment")) {
+            QVERIFY(!toggle->isEnabled());
+            QVERIFY(board.shows("providerSettingNote_Claude"));
+            QCOMPARE(board.text("providerSettingNote_Claude"), note);
+            QVERIFY(board.click("providerSettingEnabled_Claude"));
+            board.capture(dir, QStringLiteral("settings-note-%1").arg(QTest::currentDataTag()), "providersHeading");
+            QVERIFY(server.edits.isEmpty());
+            return;
+        }
+        QVERIFY(!board.shows("providerSettingNote_Claude"));
+        QVERIFY(board.click("providerSettingEnabled_Claude"));
+        QTRY_COMPARE(server.edits.size(), 1);
+        QCOMPARE(server.edits.first().body, (QJsonObject{{"enabled", !startOn}}));
+        QTRY_COMPARE(board.text("providerSettingNote_Claude"), note);
+        QVERIFY(board.shows("providerSettingNote_Claude"));
+        // Only a saved change moves the box; a refusal leaves it on the server's state, ready to retry.
+        QTRY_VERIFY(toggle->isEnabled());
+        QCOMPARE(toggle->property("checked").toBool(), code.isEmpty() ? !startOn : startOn);
+        board.capture(dir, QStringLiteral("settings-note-%1").arg(QTest::currentDataTag()), "providersHeading");
+        if (!retry) return;
+        server.refusal = {};
+        QVERIFY(board.click("providerSettingEnabled_Claude"));
+        QTRY_COMPARE(server.edits.size(), 2);
+        QTRY_VERIFY(toggle->isEnabled() && toggle->property("checked").toBool() != startOn);
+        QVERIFY(!board.shows("providerSettingNote_Claude"));
+        QCOMPARE(board.text("providerSettingStatus_Claude"), QStringLiteral("Off"));
+    }
+
+    void pendingChangeShowsTheRequestAndAFailureRestoresTheSwitch() {
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.hold = true;
+        server.refusal = {{"error", "refused"}, {"code", "config_busy"}};
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        connectRemote(controller, server);
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        auto toggle = board.item("providerSettingEnabled_Claude"); QVERIFY(toggle);
+        QTRY_VERIFY(toggle->isVisible() && toggle->property("checked").toBool());
+        toggle->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(toggle->hasActiveFocus());
+        QTest::keyClick(board.window, Qt::Key_Space);
+        QTRY_COMPARE(server.edits.size(), 1);
+        // While the server hasn't answered, the row shows what was asked and no switch takes another change.
+        QVERIFY(!toggle->property("checked").toBool());
+        QCOMPARE(board.text("providerSettingStatus_Claude"), QStringLiteral("Turning off…"));
+        QVERIFY(!toggle->isEnabled());
+        QVERIFY(!board.item("providerSettingEnabled_Cursor")->isEnabled());
+        QTest::keyClick(board.window, Qt::Key_Space);
+        board.capture(dir, "settings-pending", "providersHeading");
+        server.release();
+        QTRY_VERIFY(toggle->isEnabled());
+        QVERIFY(toggle->property("checked").toBool());
+        QCOMPARE(board.text("providerSettingStatus_Claude"), QStringLiteral("Connected"));
+        QCOMPARE(board.text("providerSettingNote_Claude"),
+                 QStringLiteral("The server's config is being changed by something else. Try again."));
+        // The same row is still there, so the keyboard stays on the switch.
+        QTRY_VERIFY(toggle->hasActiveFocus());
+        QCOMPARE(server.edits.size(), 1);
+    }
+
+    void connectActionsFollowWhereSigningInHelps_data() {
+        QTest::addColumn<QString>("mode"); QTest::addColumn<QString>("provider"); QTest::addColumn<QString>("command");
+        QTest::addColumn<QString>("url"); QTest::addColumn<QString>("openLabel"); QTest::addColumn<QStringList>("lines");
+        QTest::newRow("local-cursor") << "local" << "Cursor" << "cursor-agent login" << "https://cursor.com/login"
+            << "Open cursor.com" << QStringList{};
+        QTest::newRow("remote-cursor-without-sharing") << "remote" << "Cursor" << "cursor-agent login" << "https://cursor.com/login"
+            << QString() << QStringList{"Run cursor-agent login on the server.", "Or sign in to cursor.com in Firefox on the server."};
+        QTest::newRow("local-muse-without-command") << "local" << "Muse" << QString() << "https://muse.ai"
+            << "Open muse.ai" << QStringList{};
+        QTest::newRow("remote-muse-without-command") << "remote" << "Muse" << QString() << "https://muse.ai"
+            << QString() << QStringList{"Or sign in to muse.ai in Firefox on the server."};
+    }
+    void connectActionsFollowWhereSigningInHelps() {
+        QFETCH(QString, mode); QFETCH(QString, provider); QFETCH(QString, command); QFETCH(QString, url);
+        QFETCH(QString, openLabel); QFETCH(QStringList, lines);
+        const bool opensSite = !openLabel.isEmpty();
+        const QByteArray payload = QJsonDocument(QJsonArray{QJsonObject{{"provider_name", provider}, {"account_presence", "absent"},
+            {"error", QStringLiteral("Not signed in to %1.").arg(provider)}, {"is_success", false}, {"needs_reauth", true},
+            {"buckets", QJsonArray{}},
+            {"auth", QJsonObject{{"state", "signed_out"}, {"sign_in_command", command.isEmpty() ? QJsonValue() : QJsonValue(command)},
+                {"sign_in_url", url}, {"checked", QJsonArray{QJsonObject{{"kind", "browser"}, {"name", "Firefox"},
+                    {"status", "signed_out"}}}}}}}}).toJson();
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        SettingsService saved(dir.filePath("settings.json"), false);
+        auto settings = saved.value();
+        settings.connectionMode = mode; settings.shareBrowserSignIns = true;
+        if (mode == QStringLiteral("remote")) settings.url = "https://fixture.invalid";
+        QVERIFY(saved.save(settings).isEmpty());
+        ControllerFixture controller(saved.path(), payload);
+        controller.refresh();
+        QVERIFY(controller.injectProviderDirectory(directoryWithOff({})));
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        // Settings says where to sign in whenever it has no Open link; the dashboard's
+        // no-account list does so only for a row with no command either.
+        for (const QString list : {"emptyProvider", "providerSetting"}) {
+            const bool saysWhere = !opensSite && (list == QStringLiteral("providerSetting") || command.isEmpty());
+            if (list == QStringLiteral("providerSetting")) {
+                QVERIFY(board.openProviders());
+                QCOMPARE(board.text("providerSettingStatus_" + provider), QStringLiteral("Not found"));
+            } else {
+                QTRY_VERIFY(board.shows("emptyProvider_" + provider));
+                board.capture(dir, QStringLiteral("empty-connect-%1").arg(QTest::currentDataTag()));
+            }
+            QCOMPARE(board.shows(list + "Command_" + provider), !command.isEmpty());
+            if (!command.isEmpty()) QCOMPARE(board.text(list + "Command_" + provider), command);
+            QCOMPARE(board.shows(list + "Open_" + provider), opensSite);
+            if (opensSite) QCOMPARE(board.text(list + "Open_" + provider), openLabel);
+            QCOMPARE(board.shows(list + "Connect_" + provider), saysWhere);
+            if (!saysWhere) continue;
+            const QStringList shown = board.text(list + "Connect_" + provider).split('\n');
+            for (const auto &line : lines) QVERIFY2(shown.contains(line), qPrintable(list + ": " + shown.join(" | ")));
+        }
+        QCOMPARE(board.shows("providersSharedNote"), mode != QStringLiteral("local"));
+        if (!command.isEmpty()) {
+            QGuiApplication::clipboard()->clear();
+            QVERIFY(board.click("providerSettingCopy_" + provider));
+            QCOMPARE(QGuiApplication::clipboard()->text(), command);
+        }
+        if (opensSite) {
+            UrlCapture urls;
+            QDesktopServices::setUrlHandler("https", &urls, "capture");
+            const bool clicked = board.click("providerSettingOpen_" + provider);
+            QDesktopServices::unsetUrlHandler("https");
+            QVERIFY(clicked);
+            QCOMPARE(urls.urls, QList<QUrl>{QUrl(url)});
+        }
+        board.capture(dir, QStringLiteral("settings-connect-%1").arg(QTest::currentDataTag()), "providersHeading");
     }
 
 };

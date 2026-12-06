@@ -47,6 +47,7 @@ void Controller::markBackendUnavailable(bool outage, const QString &message) {
 void Controller::invalidateConnection() {
     ++m_connectionGeneration;
     cancel();
+    clearProviderDirectory();
     // The peer that produced the current snapshot is gone (owned server exit,
     // replaced identity, or new settings): its live meters and credits must not
     // be published anywhere until the new peer answers. Only a new accepted

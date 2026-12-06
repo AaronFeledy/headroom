@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <memory>
 #include "http_assertions.h"
+#include "providerfixture.h"
 #include "tls_fixture.h"
 
 int main(int argc, char **argv)
@@ -97,7 +98,10 @@ int main(int argc, char **argv)
             const auto readRequest = [socket, mode, sessionToken, desktopSession, recordPath] {
                 QByteArray request = socket->property("request").toByteArray() + socket->readAll();
                 socket->setProperty("request", request);
-                if (!request.contains("\r\n\r\n") || socket->property("handled").toBool()) return;
+                const auto headersEnd = request.indexOf("\r\n\r\n") + 4;
+                if (headersEnd < 4 || socket->property("handled").toBool()) return;
+                const bool providerPut = request.startsWith("PUT /api/v1/providers/") && request.split(' ').value(1).endsWith("/enabled");
+                if (providerPut && QJsonDocument::fromJson(request.sliced(headersEnd)).isNull()) return;
                 if (mode == QStringLiteral("hang")) return;
                 socket->setProperty("handled", true);
                 if (!recordPath.isEmpty()) {
@@ -123,6 +127,12 @@ int main(int argc, char **argv)
                     body = R"([{"provider_name":"Claude","subtitle":null,"error":null,"needs_reauth":false,"is_success":true,"buckets":[{"id":"session","label":"Current","utilization":12,"resets_at":null,"status_text":null}]},{"provider_name":"Codex","subtitle":null,"error":null,"needs_reauth":false,"is_success":true,"rate_limit_reset_credits":{"available_count":2,"account_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"buckets":[{"id":"weekly","label":"Weekly","utilization":96,"resets_at":null,"status_text":null}]}])";
                 } else if (mode == QStringLiteral("controller-recovery") && request.startsWith("PUT /api/v1/providers/cursor/credentials ")) {
                     body = R"({"provider":"Cursor","refetched":true,"usage":{"provider_name":"Cursor","subtitle":null,"error":null,"needs_reauth":false,"is_success":true,"buckets":[{"id":"weekly","label":"Weekly","utilization":22,"resets_at":null,"status_text":null}]}})";
+                } else if (mode == "provider-control" && request.startsWith("GET /api/v1/providers ")) {
+                    body = TestProviders::json(TestProviders::directory());
+                } else if (mode == "provider-control" && providerPut) {
+                    const QString id = QString::fromLatin1(request.split(' ').value(1)).section('/', 4, 4);
+                    body = TestProviders::changed(id, request.sliced(headersEnd));
+                    if (body.isEmpty()) { status = 400; body = R"({"code":"invalid_request"})"; }
                 } else if (request.startsWith("GET /api/v1/usage ")) {
                     if (mode == QStringLiteral("ready-crash")) return;
                     body = QByteArrayLiteral("[]");

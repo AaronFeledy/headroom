@@ -153,6 +153,11 @@ public:
         m_payload = std::move(payload);
         refresh();
     }
+    bool injectProviderDirectory(const QJsonObject &reply) {
+        if (!acceptProviderDirectory(reply)) return false;
+        emit providersChanged();
+        return true;
+    }
 private:
     QByteArray m_payload;
 };

@@ -54,6 +54,25 @@ private slots:
         QVERIFY(!SshTransport::allowsRequest("PATCH", "/api/v1/providers/claude/reset/automatic"));
     }
 
+    void providerControlsAllowOnlyFixedPaths()
+    {
+        QVERIFY(SshTransport::allowsRequest("GET", "/api/v1/providers"));
+        QVERIFY(!SshTransport::allowsBody("GET", "/api/v1/providers"));
+        QVERIFY(!SshTransport::allowsRequest("PUT", "/api/v1/providers"));
+        QVERIFY(!SshTransport::allowsRequest("GET", "/api/v1/providers/"));
+        for (const QString &id : {"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"}) {
+            const QString path = "/api/v1/providers/" + id + "/enabled";
+            QVERIFY(SshTransport::allowsRequest("PUT", path));
+            QVERIFY(SshTransport::allowsBody("PUT", path));
+            QVERIFY(!SshTransport::allowsRequest("GET", path));
+            QVERIFY(!SshTransport::allowsRequest("POST", path));
+            QVERIFY(!SshTransport::allowsRequest("DELETE", path));
+            QVERIFY(!SshTransport::allowsRequest("PUT", path + "/extra"));
+        }
+        QVERIFY(!SshTransport::allowsRequest("PUT", "/api/v1/providers/work/enabled"));
+        QVERIFY(!SshTransport::allowsRequest("PUT", "/api/v1/providers/Cursor/enabled"));
+    }
+
     void acceptsGoFieldOrderAfterEof()
     {
         SshNetworkAccessManager network(SshOptions{QStringLiteral(SSH_FIXTURE_PATH), 1000});

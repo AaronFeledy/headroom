@@ -4,19 +4,24 @@ import QtQuick.Layouts
 
 Popup {
     id: panel
-    property bool updatesRequested: false
-    function focusUpdates() {
+    // "updates" or "providers": the section to bring into view once opened.
+    property string requestedSection: ""
+    function focusSection(section: string) {
+        const providers = section === "providers"
         const maxY = Math.max(0, settingsScroll.contentHeight - settingsScroll.availableHeight)
-        settingsScroll.contentItem.contentY = Math.min(aboutUpdates.y, maxY)
-        aboutUpdates.focusHeading()
+        settingsScroll.contentItem.contentY = Math.min(providers ? providersSection.y : aboutUpdates.y, maxY)
+        if (providers) providersHeading.forceActiveFocus()
+        else aboutUpdates.focusHeading()
     }
-    function openUpdates() {
-        if (opened) Qt.callLater(focusUpdates)
+    function openSection(section: string) {
+        if (opened) Qt.callLater(focusSection, section)
         else {
-            updatesRequested = true
+            requestedSection = section
             open()
         }
     }
+    function openUpdates() { openSection("updates") }
+    function openProviders() { openSection("providers") }
     property int selectedInterval: 60
     property var intervalValues: [15, 30, 60, 120, 300]
     readonly property var trayProviderValues: ["first", "constrained"]
@@ -27,6 +32,49 @@ Popup {
     }
     function hideLabel(mode: string): string {
         return mode === "pinned" ? "Hidden" : "Hidden until you sign in"
+    }
+    readonly property bool providersToggle: backend.state.status === "ready" && backend.providersCapability === "supported"
+    // Where a provider's name starts beside its checkbox; details line up under it.
+    readonly property int providerIndent: providersToggle ? 36 : 0
+    // One trailing column for Hide, Show, and Copy, so statuses share a right edge.
+    readonly property int providerActionWidth: 60
+    // The provider whose terms notice is open, and the ID of the notice the user acknowledged.
+    property string termsProviderId: ""
+    property string acceptedTermsId: ""
+    // The open notice as the server words it now. An acknowledgement counts only
+    // for the notice it was given to, so a notice that changes asks again.
+    readonly property string termsNoticeId: {
+        const row = termsProviderId ? providerRows.find(row => row.id === termsProviderId) : undefined
+        return row && row.terms.id ? row.terms.id : ""
+    }
+    readonly property bool termsAccepted: acceptedTermsId.length > 0 && acceptedTermsId === termsNoticeId
+    onTermsNoticeIdChanged: acceptedTermsId = ""
+    readonly property var providerRows: backend.state.status === "ready" ? backend.providerStatus
+        : backend.providerStatus.filter(row => row.hidden)
+    // Rows update in place, so a refresh keeps keyboard focus and an open notice.
+    function syncProviderRows() {
+        for (let i = 0; i < providerRows.length; ++i) {
+            if (i < providerRowModel.count) providerRowModel.set(i, {entry: providerRows[i]})
+            else providerRowModel.append({entry: providerRows[i]})
+        }
+        if (providerRowModel.count > providerRows.length)
+            providerRowModel.remove(providerRows.length, providerRowModel.count - providerRows.length)
+    }
+    onProviderRowsChanged: {
+        if (termsProviderId && backend.providerStatus.some(row => row.id === termsProviderId && row.enabled)) {
+            termsProviderId = ""
+            acceptedTermsId = ""
+        }
+        syncProviderRows()
+    }
+    Component.onCompleted: syncProviderRows()
+    ListModel { id: providerRowModel }
+    Connections {
+        target: backend
+        function onProviderTermsRequired(id, terms) {
+            panel.termsProviderId = id
+            panel.acceptedTermsId = ""
+        }
     }
     function saveAndConnect() {
         error.text = backend.saveSettings({
@@ -47,8 +95,9 @@ Popup {
     closePolicy: Popup.CloseOnPressOutside
     background: Rectangle { color: Theme.surface; radius: 18; border.color: Theme.selection }
     Overlay.modal: Rectangle { color: Theme.overlay; radius: Theme.windowRadius }
+    onClosed: termsProviderId = ""
     onOpened: {
-        startupService.refresh(); appInfo.refreshServer()
+        startupService.refresh(); appInfo.refreshServer(); backend.requestProviderDirectory()
         localMode.checked = backend.settings.mode === "local"
         remoteMode.checked = backend.settings.mode === "remote"
         sshMode.checked = backend.settings.mode === "ssh"
@@ -62,9 +111,10 @@ Popup {
         unusedReminders.checked = backend.settings.unusedReminders
         trayProvider.currentIndex = Math.max(0, trayProviderValues.indexOf(backend.settings.trayProvider))
         shareBrowser.checked = backend.settings.shareBrowserSignIns
-        if (updatesRequested) {
-            updatesRequested = false
-            Qt.callLater(focusUpdates)
+        if (requestedSection) {
+            const section = requestedSection
+            requestedSection = ""
+            Qt.callLater(focusSection, section)
         } else {
             settingsScroll.contentItem.contentY = 0
             if (remoteMode.checked) url.forceActiveFocus()
@@ -94,13 +144,16 @@ Popup {
     component Check: CheckBox {
         id: check
         implicitHeight: 32; font.pixelSize: 12
+        opacity: enabled ? 1 : 0.5
+        // A brief wait for the server shouldn't flash every box.
+        Behavior on opacity { enabled: !captureMode && !Theme.reducedMotion; NumberAnimation { duration: 150 } }
         indicator: Rectangle {
             x: 0; y: (check.height - height) / 2; width: 20; height: 20; radius: 5
             color: check.checked ? Theme.purple : Theme.background
             border.color: check.activeFocus ? Theme.purple : Theme.selection
             Text { anchors.centerIn: parent; text: check.checked ? "✓" : ""; color: Theme.background; font.pixelSize: 13 }
         }
-        contentItem: Text { text: check.text; font: check.font; color: Theme.foreground; leftPadding: 30; verticalAlignment: Text.AlignVCenter }
+        contentItem: Text { text: check.text; textFormat: Text.PlainText; font: check.font; color: Theme.foreground; leftPadding: 30; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
     }
     component Choice: ComboBox {
         id: choice
@@ -177,11 +230,23 @@ Popup {
                 Text { text: "Stored locally in your current-user settings file."; color: Theme.muted; font.pixelSize: 11 }
                 Check { id: forget; visible: backend.settings.hasToken; text: "Remove saved token"; palette.windowText: Theme.foreground; font.pixelSize: 12 }
             }
-            ColumnLayout { Layout.fillWidth: true; spacing: 8
-                Caption { text: "PROVIDERS" }
+            ColumnLayout { id: providersSection; Layout.fillWidth: true; spacing: 8
+                Caption { id: providersHeading; objectName: "providersHeading"; text: "PROVIDERS" }
                 Text {
                     objectName: "providersHint"
                     text: "Headroom shows a card for each provider it finds a sign-in for."
+                    color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+                Text {
+                    objectName: "providersAppliesNow"
+                    visible: panel.providersToggle
+                    text: "Turning a provider on or off applies right away."
+                    color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+                Text {
+                    objectName: "providersSharedNote"
+                    visible: panel.providersToggle && backend.settings.mode !== "local"
+                    text: "Changes apply to everyone using this server."
                     color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap
                 }
                 Text {
@@ -190,75 +255,204 @@ Popup {
                     text: "Connect to a server to see its providers."
                     color: Theme.muted; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap
                 }
+                Text {
+                    objectName: "providersUpdateHint"
+                    visible: backend.state.status === "ready" && text.length > 0
+                    text: backend.providersHint; textFormat: Text.PlainText
+                    color: Theme.orange; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
                 ColumnLayout {
                     objectName: "providerSettingsList"
                     visible: providerSettingsRows.count > 0
                     Layout.fillWidth: true; spacing: 10
                     Repeater {
                         id: providerSettingsRows
-                        model: backend.state.status === "ready" ? backend.providerStatus
-                            : backend.providerStatus.filter(row => row.hidden)
+                        model: providerRowModel
                         delegate: ColumnLayout {
-                            required property var modelData
-                            objectName: "providerSetting_" + modelData.provider_name
+                            id: row
+                            required property var entry
+                            readonly property bool toggle: panel.providersToggle && entry.id.length > 0
+                            // A busy row shows the state it asked for until the server answers.
+                            readonly property bool shownEnabled: entry.busy ? !entry.enabled : entry.enabled
+                            readonly property bool connect: entry.status === "needs_sign_in" || entry.status === "not_found"
+                            readonly property bool termsOpen: toggle && !entry.enabled && !!entry.terms.id
+                                && panel.termsProviderId === entry.id
+                            objectName: "providerSetting_" + entry.provider_name
                             Layout.fillWidth: true; spacing: 4
                             RowLayout {
                                 Layout.fillWidth: true; spacing: 8
-                                Text {
-                                    text: modelData.display_name; textFormat: Text.PlainText
-                                    color: Theme.foreground; font.pixelSize: 12; font.weight: Font.Medium
-                                    Layout.fillWidth: true; elide: Text.ElideRight
+                                Check {
+                                    id: enabledCheck
+                                    objectName: "providerSettingEnabled_" + entry.provider_name
+                                    visible: row.toggle
+                                    text: entry.display_name
+                                    checked: row.shownEnabled; enabled: entry.can_toggle
+                                    onClicked: {
+                                        backend.setProviderEnabled(entry.id, checked, "")
+                                        // The click moved the box; a change that isn't sent must return it to the server's state.
+                                        checked = Qt.binding(() => row.shownEnabled)
+                                    }
                                 }
                                 Text {
-                                    objectName: "providerSettingStatus_" + modelData.provider_name
-                                    text: modelData.status_text + (modelData.hidden ? "\n" + panel.hideLabel(modelData.hide_mode) : "")
+                                    visible: !row.toggle
+                                    text: entry.display_name; textFormat: Text.PlainText
+                                    color: Theme.foreground; font.pixelSize: 12; font.weight: Font.Medium
+                                    Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent; elide: Text.ElideRight
+                                }
+                                Item { visible: row.toggle; Layout.fillWidth: true }
+                                Text {
+                                    objectName: "providerSettingStatus_" + entry.provider_name
+                                    text: (entry.busy ? (entry.enabled ? "Turning off…" : "Turning on…") : entry.status_text)
+                                        + (entry.hidden ? "\n" + panel.hideLabel(entry.hide_mode) : "")
                                     textFormat: Text.PlainText
                                     horizontalAlignment: Text.AlignRight
-                                    color: modelData.hidden ? Theme.muted
-                                        : modelData.status === "connected" ? Theme.green : Theme.orange
+                                    color: entry.hidden || entry.busy || entry.status === "off" || entry.status === "waiting" ? Theme.muted
+                                        : entry.status === "connected" ? Theme.green : Theme.orange
                                     font.pixelSize: 11
                                 }
-                                ActionButton {
-                                    objectName: "providerSettingHide_" + modelData.provider_name
-                                    visible: modelData.can_hide
-                                    text: "Hide"; quiet: true; implicitHeight: 26; font.pixelSize: 11
-                                    Accessible.name: "Hide " + modelData.display_name + " card"
-                                    onClicked: backend.hideProvider(modelData.provider_name)
-                                }
-                                ShowProviderButton {
-                                    objectName: "providerSettingShow_" + modelData.provider_name
-                                    visible: modelData.hidden
-                                    providerLabel: modelData.display_name
-                                    rowKey: modelData.row_key
+                                Item {
+                                    implicitWidth: panel.providerActionWidth; implicitHeight: 26
+                                    ActionButton {
+                                        objectName: "providerSettingHide_" + entry.provider_name
+                                        anchors.fill: parent
+                                        visible: entry.can_hide
+                                        text: "Hide"; quiet: true; font.pixelSize: 11
+                                        Accessible.name: "Hide " + entry.display_name + " card"
+                                        onClicked: backend.hideProvider(entry.provider_name)
+                                    }
+                                    ShowProviderButton {
+                                        objectName: "providerSettingShow_" + entry.provider_name
+                                        anchors.fill: parent
+                                        visible: entry.hidden
+                                        providerLabel: entry.display_name
+                                        rowKey: entry.row_key
+                                    }
                                 }
                             }
                             RowLayout {
-                                visible: modelData.status === "not_found" && modelData.command.length > 0
-                                Layout.fillWidth: true; spacing: 8
+                                visible: row.connect && entry.command.length > 0
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent; spacing: 8
                                 Rectangle {
                                     Layout.fillWidth: true; implicitHeight: 26; radius: 6
                                     color: Theme.inset; border.color: Theme.selection
                                     Text {
-                                        objectName: "providerSettingCommand_" + modelData.provider_name
+                                        objectName: "providerSettingCommand_" + entry.provider_name
                                         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                                        text: modelData.command; textFormat: Text.PlainText
+                                        text: entry.command; textFormat: Text.PlainText
                                         color: Theme.muted; font.family: Theme.monospaceFamily; font.pixelSize: 11
                                         elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
                                     }
                                 }
                                 ActionButton {
-                                    objectName: "providerSettingCopy_" + modelData.provider_name
+                                    objectName: "providerSettingCopy_" + entry.provider_name
+                                    Layout.preferredWidth: panel.providerActionWidth
                                     text: "Copy"; quiet: true; implicitHeight: 26; font.pixelSize: 11
-                                    Accessible.name: "Copy sign-in command for " + modelData.display_name
-                                    onClicked: backend.copyText(modelData.command)
+                                    Accessible.name: "Copy sign-in command for " + entry.display_name
+                                    onClicked: backend.copyText(entry.command)
                                 }
                             }
                             ActionButton {
-                                objectName: "providerSettingOpen_" + modelData.provider_name
-                                visible: modelData.status === "not_found" && modelData.url.length > 0
-                                text: "Open " + modelData.site; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                objectName: "providerSettingOpen_" + entry.provider_name
+                                visible: row.connect && entry.url.length > 0
+                                Layout.leftMargin: panel.providerIndent
+                                text: "Open " + entry.site; quiet: true; implicitHeight: 26; font.pixelSize: 11
                                 Accessible.name: text
-                                onClicked: Qt.openUrlExternally(modelData.url)
+                                onClicked: Qt.openUrlExternally(entry.url)
+                            }
+                            Text {
+                                objectName: "providerSettingConnect_" + entry.provider_name
+                                visible: row.connect && entry.url.length === 0 && text.length > 0
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent
+                                text: entry.connect_lines.join("\n"); textFormat: Text.PlainText
+                                color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                objectName: "providerSettingNote_" + entry.provider_name
+                                visible: row.toggle && text.length > 0
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent
+                                text: [entry.error, entry.toggle_note].filter(line => line.length > 0).join("\n")
+                                textFormat: Text.PlainText
+                                color: entry.error.length > 0 ? Theme.orange : Theme.muted
+                                font.pixelSize: 11; wrapMode: Text.WordWrap
+                            }
+                            Rectangle {
+                                objectName: "providerTerms_" + entry.provider_name
+                                visible: row.termsOpen
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent; Layout.topMargin: 4
+                                implicitHeight: termsBody.implicitHeight + 24
+                                radius: 9; color: Theme.inset
+                                ColumnLayout {
+                                    id: termsBody
+                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                                    spacing: 8
+                                    Text {
+                                        objectName: "providerTermsText_" + entry.provider_name
+                                        text: entry.terms.text || ""; textFormat: Text.PlainText
+                                        color: Theme.foreground; font.pixelSize: 12; lineHeight: 1.3
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    }
+                                    Flow {
+                                        visible: termsLinks.count > 0
+                                        Layout.fillWidth: true; Layout.preferredHeight: childrenRect.height; spacing: 4
+                                        Repeater {
+                                            id: termsLinks
+                                            model: entry.terms.links || []
+                                            // The directory keeps only https links without user info.
+                                            ActionButton {
+                                                required property var modelData
+                                                required property int index
+                                                objectName: "providerTermsLink_" + entry.provider_name + "_" + index
+                                                text: "Open " + modelData.label; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                                Accessible.name: text
+                                                onClicked: Qt.openUrlExternally(modelData.url)
+                                            }
+                                        }
+                                    }
+                                    Check {
+                                        objectName: "providerTermsAccept_" + entry.provider_name
+                                        text: "I've read this and accept the risk"
+                                        checked: row.termsOpen && panel.termsAccepted
+                                        onClicked: panel.acceptedTermsId = checked ? entry.terms.id : ""
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        ActionButton {
+                                            id: termsConfirm
+                                            objectName: "providerTermsConfirm_" + entry.provider_name
+                                            text: "Turn on"; implicitHeight: 32; font.pixelSize: 12
+                                            enabled: row.termsOpen && panel.termsAccepted && entry.can_toggle
+                                            Accessible.name: "Turn on " + entry.display_name
+                                            // Until it can act it stays readable but doesn't light up under the pointer;
+                                            // the shared disabled label is too faint on this button.
+                                            hoverEnabled: enabled
+                                            contentItem: Text {
+                                                text: termsConfirm.text; font: termsConfirm.font
+                                                color: termsConfirm.enabled ? Theme.foreground : Theme.muted
+                                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                            }
+                                            onClicked: {
+                                                // The request names the notice that was acknowledged, never a newer one.
+                                                const id = entry.id, accepted = panel.acceptedTermsId
+                                                panel.termsProviderId = ""
+                                                if (!backend.setProviderEnabled(id, true, accepted)) {
+                                                    enabledCheck.forceActiveFocus()
+                                                    return
+                                                }
+                                                // Refused before sending: keep the notice and its acknowledgement.
+                                                panel.termsProviderId = id
+                                                panel.acceptedTermsId = accepted
+                                            }
+                                        }
+                                        ActionButton {
+                                            objectName: "providerTermsCancel_" + entry.provider_name
+                                            text: "Cancel"; quiet: true; implicitHeight: 32; font.pixelSize: 12
+                                            onClicked: {
+                                                panel.termsProviderId = ""
+                                                enabledCheck.forceActiveFocus()
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

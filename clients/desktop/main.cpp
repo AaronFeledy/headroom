@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    Controller controller(parser.value("config"), nullptr, !capture && !isolated, {}, {}, {}, !capture);
+    Controller controller(parser.value("config"), nullptr, !capture && !isolated, {}, {}, {}, !capture, capture);
     StartupService startup({}, {}, !capture && !isolated);
     AppInfo appInfo;
     // Version checks use the selected transport after startup, including after
