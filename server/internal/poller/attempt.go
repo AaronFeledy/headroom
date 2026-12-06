@@ -81,10 +81,7 @@ func (s enabledSnapshot) validateReservationLocked() reservation {
 	if s.currentLocked() {
 		return reservationGranted
 	}
-	// Refresh may have seen fetchMu busy before this blocking caller could
-	// validate its generation. There is no admitted holder to finish that round.
-	delete(s.owner.round, s.providerState)
-	s.fetchMu.Unlock()
+	s.releaseLocked()
 	return reservationStale
 }
 
@@ -161,7 +158,7 @@ func (p *Poller) PollProvider(ctx context.Context, name string) (Entry, bool, er
 // poll for the same provider. The deferred release still covers a panic.
 // fetched is false when the provider was not contacted, so callers must not
 // treat the returned cached reading as a fresh observation.
-func (s *providerState) pollAndRelease(ctx context.Context, now func() time.Time) (Entry, bool) {
+func (s enabledSnapshot) pollAndRelease(ctx context.Context, now func() time.Time) (Entry, bool) {
 	defer s.release()
 	entry, fetched := s.pollLocked(ctx, now)
 	if fetched {
