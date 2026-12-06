@@ -19,10 +19,14 @@
 // reported as encrypted, never decrypted), including Windows profiles seen
 // from WSL, then a value a desktop pushed through
 // PUT /api/v1/providers/muse/credentials, kept in memory only. Cookie
-// databases are reread when one changes or every five minutes. A value
-// muse.ai refused is remembered by SHA-256 hash (at most 32) and skipped. The
-// value is never logged, returned, or persisted; the credential epoch is a
-// process-secret HMAC.
+// databases are reread when one changes or every five minutes. Firefox
+// discovery considers unexpired session cookies for path /, excluding
+// partitioned and first-party-isolated cookies. Identical values are accepted;
+// distinct values (including an empty value alongside a nonempty one) make
+// the profile unreadable, and discovery moves on without sending either one.
+// A value muse.ai refused is remembered by SHA-256 hash (at most 32) and skipped.
+// The value is never logged, returned, or persisted; the credential epoch is
+// a process-secret HMAC.
 //
 // # Protocol
 //

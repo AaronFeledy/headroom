@@ -56,7 +56,7 @@ func Test_Firefox_snapshot_reads_WAL_and_filters_orders_cookies(t *testing.T) {
 	result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, now)
 	// Then
 	if result.Status != "signed_in" || result.Cookie != "next-auth.session-token=second; WorkosCursorSessionToken=preferred" {
-		t.Fatalf("result=%#v", result)
+		t.Fatalf("status=%s cookie_match=%t", result.Status, result.Cookie == "next-auth.session-token=second; WorkosCursorSessionToken=preferred")
 	}
 }
 
@@ -94,7 +94,7 @@ func Test_Browser_checked_statuses_from_SQLite_rows(t *testing.T) {
 			result := Read(context.Background(), Store{Path: path, Engine: engine}, cursorQuery, time.Unix(1000, 0))
 			// Then
 			if result.Status != tt.want || result.Cookie != "" {
-				t.Fatal(result)
+				t.Fatalf("status=%s want=%s cookie_empty=%t", result.Status, tt.want, result.Cookie == "")
 			}
 		})
 	}
@@ -113,7 +113,7 @@ func Test_Session_cookies_without_expiry_are_live(t *testing.T) {
 		result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, now)
 		// Then
 		if result.Status != "signed_in" || result.Cookie != "WorkosCursorSessionToken=session" {
-			t.Fatalf("result=%#v", result)
+			t.Fatalf("status=%s cookie_match=%t", result.Status, result.Cookie == "WorkosCursorSessionToken=session")
 		}
 	})
 	t.Run("chromium", func(t *testing.T) {
@@ -126,7 +126,7 @@ func Test_Session_cookies_without_expiry_are_live(t *testing.T) {
 		result := Read(context.Background(), Store{Path: path, Engine: Chromium}, cursorQuery, now)
 		// Then
 		if result.Status != "encrypted" || result.Cookie != "" {
-			t.Fatalf("result=%#v", result)
+			t.Fatalf("status=%s cookie_empty=%t", result.Status, result.Cookie == "")
 		}
 	})
 }
@@ -184,7 +184,7 @@ func Test_Snapshot_skips_oversized_database(t *testing.T) {
 	result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, time.Unix(1000, 0))
 	// Then
 	if result.Status != "unreadable" {
-		t.Fatal(result)
+		t.Fatalf("status=%s cookie_empty=%t", result.Status, result.Cookie == "")
 	}
 }
 
@@ -206,6 +206,6 @@ func Test_Browser_locked_status_for_permission_blocked_fixture(t *testing.T) {
 	result := Read(context.Background(), Store{Path: path, Engine: Firefox}, cursorQuery, time.Unix(1000, 0))
 	// Then
 	if result.Status != "locked" {
-		t.Fatal(result)
+		t.Fatalf("status=%s cookie_empty=%t", result.Status, result.Cookie == "")
 	}
 }
