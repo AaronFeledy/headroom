@@ -20,6 +20,10 @@ type Query struct {
 	Hosts   []string
 	Domains []string
 	Names   []string
+
+	// UniqueRootValues limits Firefox to unpartitioned, non-isolated cookies for
+	// path "/" and rejects distinct live values for the same name.
+	UniqueRootValues bool
 }
 
 // where builds the row filter for a host column with bound parameters.
@@ -54,10 +58,29 @@ func Read(ctx context.Context, store Store, query Query, now time.Time) Result {
 	err := Snapshot(ctx, store.Path, func(db *sql.DB) (queryErr error) {
 		var statement string
 		var args []any
+		expiryCutoff := now.Unix()
 		switch store.Engine {
 		case Firefox:
+			var version int
+			if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+				return err
+			}
+			// Firefox schema 16 migrated expiry from seconds to milliseconds.
+			if version >= 16 {
+				expiryCutoff = now.UnixMilli()
+			}
 			var filter string
 			filter, args = query.where("host")
+			if query.UniqueRootValues {
+				filter += ` AND path = '/'`
+				if version >= 6 {
+					filter += ` AND instr(originAttributes, 'partitionKey=') = 0
+						AND originAttributes NOT GLOB '*[&^]firstPartyDomain=[^&]*'`
+				}
+				if version >= 13 {
+					filter += ` AND isPartitionedAttributeSet = 0`
+				}
+			}
 			statement = `SELECT name, value, expiry FROM moz_cookies WHERE ` + filter + ` ORDER BY length(host) DESC, expiry DESC, lastAccessed DESC`
 		case Chromium:
 			var filter string
@@ -71,7 +94,7 @@ func Read(ctx context.Context, store Store, query Query, now time.Time) Result {
 			return err
 		}
 		defer func() { queryErr = errors.Join(queryErr, rows.Close()) }()
-		seen := map[string]bool{}
+		seen := map[string]string{}
 		var cookies []string
 		for rows.Next() {
 			var name, value string
@@ -84,7 +107,7 @@ func Read(ctx context.Context, store Store, query Query, now time.Time) Result {
 			if store.Engine == Chromium && expiry != 0 {
 				expiry = expiry/1000000 - 11644473600
 			}
-			if expiry != 0 && expiry <= now.Unix() {
+			if expiry != 0 && expiry <= expiryCutoff {
 				if result.Status == "signed_out" {
 					result.Status = "expired"
 				}
@@ -94,9 +117,19 @@ func Read(ctx context.Context, store Store, query Query, now time.Time) Result {
 				result.Status = "encrypted"
 				continue
 			}
-			if !seen[name] && value != "" {
+			if value == "" && !query.UniqueRootValues {
+				continue
+			}
+			if first, ok := seen[name]; ok {
+				if query.UniqueRootValues && first != value {
+					result = Result{Status: "unreadable"}
+					return nil
+				}
+				continue
+			}
+			seen[name] = value
+			if value != "" {
 				cookies = append(cookies, name+"="+value)
-				seen[name] = true
 				result.Status = "signed_in"
 			}
 		}

@@ -190,6 +190,7 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		{accountconfig.ErrAutomaticResetUnverified, "automatic_reset_unverified"},
 		{ErrProviderUnavailable, "provider_unavailable"},
 		{accountconfig.ErrConfigBusy, "config_busy"},
+		{accountconfig.ErrConfigUnreadable, "config_unreadable"},
 		{accountconfig.ErrConfigUnwritable, "config_unwritable"},
 		{accountconfig.ErrUnsupportedProviderLayout, "config_unsupported"},
 	} {

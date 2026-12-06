@@ -14,7 +14,7 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 	site := newSite(t)
 	site.signedIn = map[string]bool{browserValue: true}
 	home := firefoxHome(t,
-		cookieRow{host: "muse.ai", name: "hatch_sess", value: "short-host-value"},
+		cookieRow{host: "muse.ai", name: "hatch_sess", value: browserValue},
 		cookieRow{host: ".muse.ai", name: "hatch_sess", value: browserValue},
 		cookieRow{host: ".muse.ai", name: "other_session", value: "must-not-be-sent"},
 		cookieRow{host: "auth.muse.ai", name: "hatch_sess", value: "subdomain-value"},
@@ -51,7 +51,7 @@ func Test_Fetch_discovers_action_from_chunks_and_sends_only_hatch_sess(t *testin
 	}
 	for name, value := range want {
 		if got := post.header.Get(name); got != value {
-			t.Fatalf("POST %s = %q, want %q", name, got, value)
+			t.Fatalf("POST header %s did not match", name)
 		}
 	}
 	if post.method != http.MethodPost || post.body != `[{"includeAgreement":false}]` || !strings.HasPrefix(post.header.Get("User-Agent"), "Mozilla/5.0") {
@@ -104,7 +104,7 @@ func Test_Fetch_unknown_action_ID_rediscovers_once_and_retries_once(t *testing.T
 				t.Fatalf("err=%v error=%v pages=%d posts=%d", err, data.Error, count(requests, http.MethodGet, "/"), count(requests, http.MethodPost, "/"))
 			}
 			if got := requests[len(requests)-1].header.Get("Next-Action"); got != secondActionID {
-				t.Fatalf("retry Next-Action = %q", got)
+				t.Fatal("retry header Next-Action did not match")
 			}
 		})
 	}

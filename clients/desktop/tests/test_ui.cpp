@@ -2742,9 +2742,10 @@ private:
             QTRY_COMPARE(window->size(), restored);
         }
     };
+    static inline const QStringList everyProvider{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"};
     static QJsonObject directoryWithOff(const QStringList &off) {
         auto directory = TestProviders::directory();
-        for (const QString id : {"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"})
+        for (const auto &id : everyProvider)
             directory = patchedDirectory(directory, id, {{"enabled", !off.contains(id)}});
         return directory;
     }
@@ -2771,9 +2772,6 @@ private slots:
         const RowEdit absent{"absent", "signed_out", "sample login", {}, true};
         const QByteArray noAccounts = payloadWith({{QStringLiteral("Claude"), absent}, {QStringLiteral("Codex"), absent},
             {QStringLiteral("Cursor"), absent}, {QStringLiteral("Grok"), absent}});
-        const QStringList everyProvider{"claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse"};
-        QTest::newRow("no-rows-older-server") << QByteArray("[]") << false << QStringList{} << QStringList{}
-            << "No providers enabled" << QString() << QString();
         QTest::newRow("every-provider-off") << QByteArray("[]") << true << everyProvider << QStringList{}
             << "No providers are turned on" << "Manage providers" << QString();
         QTest::newRow("first-reading-pending") << QByteArray("[]") << true << QStringList{"antigravity", "muse"} << QStringList{}
@@ -2798,12 +2796,10 @@ private slots:
         Board board(controller, dir, QSize(539, 600)); QVERIFY(board.window);
         QVERIFY(QTest::qWaitForWindowExposed(board.window));
         QCOMPARE(controller.visibleProviders().size(), 0);
-        const bool placeholder = action.isEmpty();
-        QTRY_VERIFY(board.shows(placeholder ? "connectionPlaceholder" : "emptyAccountsPanel"));
-        QVERIFY(!board.shows(placeholder ? "emptyAccountsPanel" : "connectionPlaceholder"));
-        QCOMPARE(board.text(placeholder ? "connectionTitle" : "emptyAccountsTitle"), title);
+        QTRY_VERIFY(board.shows("emptyAccountsPanel"));
+        QVERIFY(!board.shows("connectionPlaceholder"));
+        QCOMPARE(board.text("emptyAccountsTitle"), title);
         board.capture(dir, QStringLiteral("empty-%1").arg(QTest::currentDataTag()));
-        if (placeholder) return;
         QCOMPARE(board.shows("emptyProvider_Claude"), title == QStringLiteral("No AI accounts found yet"));
         QCOMPARE(board.shows("emptyProvidersOff"), !offLine.isEmpty());
         if (!offLine.isEmpty()) QCOMPARE(board.text("emptyProvidersOff"), offLine);
@@ -2816,6 +2812,45 @@ private slots:
         const qreal sectionTop = heading->parentItem()->y();
         QVERIFY(sectionTop > 0);
         QTRY_COMPARE(board.settingsFlickable()->property("contentY").toReal(), sectionTop);
+    }
+
+    void readyBoardWithoutRowsWaitsForTheProviderList_data() {
+        QTest::addColumn<int>("status"); QTest::addColumn<QString>("title");
+        QTest::newRow("every-provider-off") << 200 << "No providers are turned on";
+        QTest::newRow("older-server") << 404 << "No providers enabled";
+    }
+    void readyBoardWithoutRowsWaitsForTheProviderList() {
+        QFETCH(int, status); QFETCH(QString, title);
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.usage = "[]";
+        server.directory = directoryWithOff(everyProvider);
+        server.holdDirectory = true;
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(), {}, false);
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", server.url()}, {"notifications", false}}).isEmpty());
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        // Connected with no rows, and the server hasn't said yet which providers it has.
+        QTRY_VERIFY(server.directoryHeld());
+        QCOMPARE(controller.state().value(QStringLiteral("status")).toString(), QStringLiteral("ready"));
+        QCOMPARE(controller.providersCapability(), QStringLiteral("unknown"));
+        QTRY_COMPARE(board.text("connectionTitle"), QStringLiteral("Checking your providers"));
+        QVERIFY(board.shows("connectionPlaceholder"));
+        QVERIFY(board.shows("connectingIndicator"));
+        QVERIFY(!board.shows("connectionAction"));
+        QVERIFY(!board.shows("emptyAccountsPanel"));
+        board.capture(dir, "empty-checking-providers");
+
+        server.directoryStatus = status;
+        server.releaseDirectory();
+        const bool listed = status == 200;
+        QTRY_COMPARE(board.text(listed ? "emptyAccountsTitle" : "connectionTitle"), title);
+        QCOMPARE(board.shows("emptyAccountsPanel"), listed);
+        QCOMPARE(board.shows("connectionPlaceholder"), !listed);
+        // Only a server that can't list its providers keeps the connection action.
+        QCOMPARE(board.shows("connectionAction"), !listed);
+        QVERIFY(!board.shows("connectingIndicator"));
+        board.capture(dir, QStringLiteral("empty-after-check-%1").arg(QTest::currentDataTag()));
     }
 
     void settingsListsEveryProviderWithItsSwitchAndStatus() {

@@ -6,6 +6,30 @@ import (
 	"time"
 )
 
+func Test_Enable_refresh_waits_for_current_generation(t *testing.T) {
+	provider := newEnableBlockingProvider()
+	p, clock, _ := recoveryPoller(t, provider)
+	observed := make(chan Entry, 2)
+	p.launchObserver = func(deliver func()) { deliver() }
+	p.SetAfterPoll(func(_ string, entry Entry) { observed <- entry })
+	p.dispatchDue(p.enabledStates())
+	enableAwait(t, provider.started)
+	p.SetEnabled("Muse", false)
+	p.SetEnabled("Muse", true)
+	clock.next(time.Second)
+	if result, err := p.RequestRefresh(); err != nil || result.Status != "accepted" {
+		t.Fatalf("refresh = %+v, %v", result, err)
+	}
+	close(provider.release)
+	p.workers.Wait()
+	if calls := provider.calls.Load(); calls != 2 || len(observed) != 1 {
+		t.Fatalf("refresh performed %d total fetches and %d observations, want 2 and 1", calls, len(observed))
+	}
+	if result, err := p.RequestRefresh(); err != ErrRefreshRateLimited || result.RetryAfterSeconds != 15 {
+		t.Fatalf("refresh cooldown = %+v, %v", result, err)
+	}
+}
+
 func Test_Enable_stale_blocking_reservation_does_not_strand_refresh_round(t *testing.T) {
 	provider := &sequenceProvider{name: "Muse", responses: []providerResult{{}}}
 	p, clock, _ := recoveryPoller(t, provider)
@@ -46,13 +70,17 @@ func Test_Enable_stale_blocking_reservation_does_not_strand_refresh_round(t *tes
 	if enableAwait(t, caller) {
 		t.Fatal("stale caller was admitted")
 	}
+	p.workers.Wait()
+	if got := provider.calls.Load(); got != 1 {
+		t.Fatalf("accepted refresh performed %d fetches, want 1", got)
+	}
 	clock.next(16 * time.Second)
 	if next, err := p.RequestRefresh(); err != nil || next.Status != "accepted" {
 		t.Fatalf("refresh after rejected reservation = %+v, %v", next, err)
 	}
 	p.workers.Wait()
-	if got := provider.calls.Load(); got != 1 {
-		t.Fatalf("fresh refresh performed %d fetches, want 1", got)
+	if got := provider.calls.Load(); got != 2 {
+		t.Fatalf("two accepted refreshes performed %d fetches, want 2", got)
 	}
 }
 

@@ -159,7 +159,10 @@ func newProvider(t *testing.T, site *fakeSite, setup providerSetup) *muse.Provid
 	})
 }
 
-type cookieRow struct{ host, name, value string }
+type cookieRow struct {
+	host, name, value, path, originAttributes string
+	expired, partitioned                      bool
+}
 
 // firefoxHome writes a synthetic Firefox profile holding rows and returns the
 // home directory that contains it.
@@ -179,13 +182,24 @@ func firefoxHome(t *testing.T, rows ...cookieRow) string {
 			t.Error(err)
 		}
 	}()
-	if _, err := db.Exec(`CREATE TABLE moz_cookies(host TEXT,name TEXT,value TEXT,expiry INTEGER,lastAccessed INTEGER)`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version=17; CREATE TABLE moz_cookies(
+		host TEXT, name TEXT, value TEXT, expiry INTEGER, lastAccessed INTEGER, path TEXT,
+		originAttributes TEXT NOT NULL, isPartitionedAttributeSet INTEGER NOT NULL,
+		UNIQUE(name, host, path, originAttributes)
+	)`); err != nil {
 		t.Fatal(err)
 	}
-	expiry := time.Now().Add(24 * time.Hour).Unix()
+	now := time.Now()
 	for _, row := range rows {
-		if _, err := db.Exec(`INSERT INTO moz_cookies VALUES(?,?,?,?,1)`, row.host, row.name, row.value, expiry); err != nil {
-			t.Fatal(err)
+		expiry := now.Add(24 * time.Hour).UnixMilli()
+		if row.expired {
+			expiry = now.Add(-24 * time.Hour).UnixMilli()
+		}
+		if row.path == "" {
+			row.path = "/"
+		}
+		if _, err := db.Exec(`INSERT INTO moz_cookies VALUES(?,?,?,?,1,?,?,?)`, row.host, row.name, row.value, expiry, row.path, row.originAttributes, row.partitioned); err != nil {
+			t.Fatalf("insert cookie fixture failed: %T", err)
 		}
 	}
 	return home
