@@ -71,7 +71,7 @@ if(MSVC)
 endif()
 
 qt_add_library(headroom-core STATIC
-    controller.cpp controllerrefresh.cpp controllerreadings.cpp controllerlook.cpp controllerproviders.cpp providerdirectory.cpp notifications.cpp reminderledger.cpp reminders.cpp resetaction.cpp resetpolicy.cpp usage.cpp warning.cpp trayvisual.cpp trayicon.cpp trayattention.cpp stabletray.cpp startup.cpp appinfo.cpp updateservice.cpp remoteupdate.cpp popup.cpp displayplatform.cpp tlssmoke.cpp
+    controller.cpp controllerrefresh.cpp controllerreadings.cpp controllerlook.cpp controllerproviders.cpp providerdirectory.cpp notifications.cpp reminderledger.cpp reminders.cpp resetaction.cpp resetpolicy.cpp usage.cpp warning.cpp trayvisual.cpp trayicon.cpp trayattention.cpp stabletray.cpp startup.cpp appinfo.cpp updateservice.cpp remoteupdate.cpp toolinstall.cpp popup.cpp displayplatform.cpp tlssmoke.cpp
     settings.cpp instance.cpp managedserver.cpp serverrestart.cpp jobobject.cpp credentialservice.cpp sshnetwork.cpp tlsproof.cpp logincopy.cpp usagedetails.cpp usagedetailssummary.cpp)
 target_link_libraries(headroom-core PUBLIC Qt6::Quick Qt6::Network Qt6::Svg)
 target_include_directories(headroom-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -202,7 +202,7 @@ if(BUILD_TESTING)
     qt_add_executable(headroom-managed-server-owner tests/managed_server_owner.cpp)
     set_target_properties(headroom-managed-server-owner PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(headroom-managed-server-owner PRIVATE headroom-core)
-    foreach(feature usagedetails notifications reminders reminderledger stabletray startup appinfo update remoteupdate tray trayselection trayattention popup displayplatform settings instance login providerdirectory)
+    foreach(feature usagedetails notifications reminders reminderledger stabletray startup appinfo update remoteupdate toolinstall tray trayselection trayattention popup displayplatform settings instance login providerdirectory)
         qt_add_executable(headroom-${feature}-tests tests/test_${feature}.cpp)
         set_target_properties(headroom-${feature}-tests PROPERTIES WIN32_EXECUTABLE FALSE)
         target_link_libraries(headroom-${feature}-tests PRIVATE headroom-core Qt6::Test Qt6::Widgets)
@@ -223,6 +223,13 @@ if(BUILD_TESTING)
     target_link_libraries(headroom-remote-update-fixture PRIVATE Qt6::Core)
     target_compile_definitions(headroom-remoteupdate-tests PRIVATE REMOTE_UPDATE_FIXTURE_PATH="$<TARGET_FILE:headroom-remote-update-fixture>")
     add_dependencies(headroom-remoteupdate-tests headroom-remote-update-fixture)
+    qt_add_executable(headroom-tool-install-fixture tests/tool_install_fixture.cpp)
+    set_target_properties(headroom-tool-install-fixture PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(headroom-tool-install-fixture PRIVATE Qt6::Core)
+    target_compile_definitions(headroom-toolinstall-tests PRIVATE
+        TOOL_INSTALL_FIXTURE_PATH="$<TARGET_FILE:headroom-tool-install-fixture>"
+        UPDATE_FIXTURE_PATH="$<TARGET_FILE:headroom-update-fixture>")
+    add_dependencies(headroom-toolinstall-tests headroom-tool-install-fixture headroom-update-fixture)
     qt_add_executable(headroom-instance-helper tests/instance_helper.cpp)
     set_target_properties(headroom-instance-helper PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(headroom-instance-helper PRIVATE headroom-core)
@@ -252,8 +259,10 @@ if(BUILD_TESTING)
         target_compile_definitions(${target} PRIVATE
             MANAGED_FIXTURE_PATH="$<TARGET_FILE:headroom-managed-server-fixture>"
             CREDENTIAL_FIXTURE_PATH="$<TARGET_FILE:headroom-credential-helper-fixture>"
-            SSH_FIXTURE_PATH="$<TARGET_FILE:headroom-ssh-fixture>")
-        add_dependencies(${target} headroom-managed-server-fixture headroom-credential-helper-fixture headroom-ssh-fixture)
+            SSH_FIXTURE_PATH="$<TARGET_FILE:headroom-ssh-fixture>"
+            TOOL_INSTALL_FIXTURE_PATH="$<TARGET_FILE:headroom-tool-install-fixture>")
+        add_dependencies(${target} headroom-managed-server-fixture headroom-credential-helper-fixture headroom-ssh-fixture
+            headroom-tool-install-fixture)
         add_test(NAME ${target} COMMAND ${target}
             -o -,txt -o "${CMAKE_CURRENT_BINARY_DIR}/${target}.xml,junitxml")
         set_tests_properties(${target} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -261,7 +270,9 @@ if(BUILD_TESTING)
     qt_add_executable(headroom-ui-tests tests/test_ui.cpp tests/richusagefixture.cpp)
     set_target_properties(headroom-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(headroom-ui-tests PRIVATE headroom-core Qt6::Test Qt6::Widgets Qt6::QuickControls2)
-    target_compile_definitions(headroom-ui-tests PRIVATE SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(headroom-ui-tests PRIVATE SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        TOOL_INSTALL_FIXTURE_PATH="$<TARGET_FILE:headroom-tool-install-fixture>")
+    add_dependencies(headroom-ui-tests headroom-tool-install-fixture)
     qt_add_resources(headroom-ui-tests provider-icons PREFIX "/provider-icons" BASE "../shared/provider-icons" FILES
         ../shared/provider-icons/claude.svg ../shared/provider-icons/codex.svg
         ../shared/provider-icons/cursor.svg ../shared/provider-icons/grok.svg

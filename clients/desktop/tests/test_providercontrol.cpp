@@ -3,6 +3,9 @@
 #include "providerfixture.h"
 #include "usagefixture.h"
 #include "statemachine_assertions.h"
+#include "tls_fixture.h"
+#include "toolinstall.h"
+#include <QDir>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -18,7 +21,10 @@ public:
     QByteArray saved = "confirmed";
     int directoryStatus = 200;
     QList<QByteArray> reads, edits;
-    int usageReads = 0;
+    int usageReads = 0, refreshes = 0;
+    // While set, a directory read waits for releaseDirectory().
+    bool holdDirectory = false;
+    QPointer<QTcpSocket> heldDirectory;
 
     ProviderServer() {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -38,6 +44,7 @@ public:
                     int status = 200;
                     if (method == "GET" && path == "/api/v1/providers") {
                         reads.append(request);
+                        if (holdDirectory) { heldDirectory = socket; return; }
                         status = directoryStatus;
                         body = TestProviders::json(status == 200 ? directory : refusal);
                     } else if (method == "PUT" && path.endsWith("/enabled")) {
@@ -52,6 +59,9 @@ public:
                             body = TestProviders::json(updated);
                             setEntry(id, updated["provider"].toObject());
                         }
+                    } else if (method == "POST" && path == "/api/v1/usage/refresh") {
+                        ++refreshes;
+                        status = 202; body = R"({"status":"accepted"})";
                     } else if (path == "/api/v1/health") {
                         body = R"({"status":"ok","version":"fixture","providers":[]})";
                     } else if (path == "/api/v1/usage") {
@@ -81,6 +91,15 @@ public:
     }
 
     QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
+    // Answers the held read with the directory as it was when the read arrived.
+    void releaseDirectory(const QJsonObject &answer) {
+        if (!heldDirectory) return;
+        const auto body = TestProviders::json(answer);
+        heldDirectory->write("HTTP/1.1 200 Fixture\r\nContent-Type: application/json\r\nContent-Length: "
+            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        heldDirectory->disconnectFromHost();
+        heldDirectory.clear();
+    }
 };
 
 QVariantMap entry(const Controller &controller, const QString &name) {
@@ -90,6 +109,83 @@ QVariantMap entry(const Controller &controller, const QString &name) {
     }
     return {};
 }
+
+QString hostPlatform() {
+#if defined(Q_OS_WIN)
+    return QStringLiteral("windows_amd64");
+#elif defined(Q_OS_MACOS)
+    return QStringLiteral("darwin_arm64");
+#else
+    return QStringLiteral("linux_amd64");
+#endif
+}
+
+QString foreignPlatform() {
+    return hostPlatform().startsWith("windows_") ? QStringLiteral("linux_amd64") : QStringLiteral("windows_amd64");
+}
+
+QJsonObject cliEntry(const QString &state, const QString &platform, const QString &installDir,
+                     bool installable = true, bool command = true) {
+    return {{"command", "agy"}, {"state", state},
+        {"version", state == "managed" ? QJsonValue("1.5.26") : QJsonValue(QJsonValue::Null)},
+        {"installable", installable}, {"platform", platform}, {"install_dir", installDir},
+        {"install_command", command ? QJsonValue("headroom providers install antigravity") : QJsonValue(QJsonValue::Null)}};
+}
+
+QJsonObject cliDirectory(const QJsonObject &cli, bool enabled = true) {
+    auto directory = TestProviders::directory();
+    auto entries = directory["providers"].toArray();
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        auto entry = entries[i].toObject();
+        if (entry["id"] != "antigravity") continue;
+        entry["enabled"] = enabled;
+        entry["cli"] = cli;
+        entries[i] = entry;
+    }
+    directory["providers"] = entries;
+    return directory;
+}
+
+bool writeFile(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+}
+
+int countLines(const QString &path, const QByteArray &prefix) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return 0;
+    int count = 0;
+    for (const auto &line : file.readAll().split('\n')) if (line.startsWith(prefix)) ++count;
+    return count;
+}
+
+// The adjacent headroom-cli replaced by the scripted protocol fixture.
+class Installer {
+public:
+    QTemporaryDir dir;
+    bool open = true;
+    std::unique_ptr<ToolInstallService> service;
+    Installer() {
+        QDir().mkpath(dir.filePath("bin"));
+#ifdef Q_OS_WIN
+        QFile::copy(QStringLiteral(TOOL_INSTALL_FIXTURE_PATH), dir.filePath("bin/headroom-cli.exe"));
+#else
+        QFile::copy(QStringLiteral(TOOL_INSTALL_FIXTURE_PATH), dir.filePath("bin/headroom-cli"));
+#endif
+        ToolInstallOptions options;
+        options.applicationPath = dir.filePath("bin/headroom");
+        options.gate = [this] { return open; };
+        options.cancelGraceMs = 300;
+        service = std::make_unique<ToolInstallService>(options);
+        qputenv("HEADROOM_TOOL_FIXTURE_RECORD", record().toUtf8());
+        qputenv("HEADROOM_TOOL_FIXTURE_RELEASE", dir.filePath("release").toUtf8());
+    }
+    ~Installer() { qunsetenv("HEADROOM_TOOL_FIXTURE_RECORD"); qunsetenv("HEADROOM_TOOL_FIXTURE_RELEASE"); }
+    QString installDir(const QString &script) const { return QDir(dir.path()).filePath("tools/" + script); }
+    QString record() const { return dir.filePath("record.jsonl"); }
+    int runs() const { return countLines(record(), "{"); }
+    void release() const { writeFile(dir.filePath("release"), "go"); }
+};
 
 // Serve the error variants over the same stdio framing as the SSH receiver.
 int replyToProviderFrame(const QString &host) {
@@ -101,7 +197,17 @@ int replyToProviderFrame(const QString &host) {
     const auto path = frame.value("path").toString();
     QByteArray body;
     int status = 200;
-    if (method == "GET" && path == "/api/v1/usage") body = TestUsage::snapshot();
+    if (host == "record") {
+        // A receiver that notes every provider request it answers.
+        QFile record(qEnvironmentVariable("HEADROOM_PROVIDER_SSH_RECORD"));
+        if (record.open(QIODevice::WriteOnly | QIODevice::Append)) record.write((method + ' ' + path + '\n').toUtf8());
+        QFile directory(qEnvironmentVariable("HEADROOM_PROVIDER_SSH_DIRECTORY"));
+        if (method == "GET" && path == "/api/v1/usage") body = TestUsage::snapshot();
+        else if (method == "GET" && path == "/api/v1/providers")
+            body = directory.open(QIODevice::ReadOnly) ? directory.readAll() : TestProviders::json(TestProviders::directory());
+        else if (method == "POST" && path == "/api/v1/usage/refresh") { status = 202; body = R"({"status":"accepted"})"; }
+        else return 2;
+    } else if (method == "GET" && path == "/api/v1/usage") body = TestUsage::snapshot();
     else if (method == "GET" && path == "/api/v1/providers") {
         if (host == "bad-put") body = TestProviders::json(TestProviders::directory());
         else {
@@ -318,6 +424,273 @@ private slots:
         QCOMPARE(payload["enabled"], QJsonValue(true));
         QCOMPARE(payload["terms_accepted"], QJsonValue("notice-one"));
         QVERIFY(!entry(controller, "Muse")["enabled"].toBool());
+    }
+
+    void cliRowFollowsModeAndInstaller_data() {
+        QTest::addColumn<QString>("mode"); QTest::addColumn<QString>("state"); QTest::addColumn<bool>("host");
+        QTest::addColumn<bool>("installable"); QTest::addColumn<bool>("command"); QTest::addColumn<bool>("gate");
+        QTest::addColumn<bool>("enabled"); QTest::addColumn<QString>("step"); QTest::addColumn<QString>("note");
+        QTest::addColumn<bool>("showsCommand");
+        const QString here = "agy isn't installed on this computer.";
+        const QString copy = "Using Headroom's copy of agy 1.5.26.";
+        QTest::newRow("owned-missing") << "owned" << "missing" << true << true << true << true << true << "install" << here << false;
+        QTest::newRow("owned-managed") << "owned" << "managed" << true << true << true << true << true << "update" << copy << false;
+        QTest::newRow("attached-missing") << "attached" << "missing" << true << true << true << true << true << "install" << here << false;
+        QTest::newRow("attached-not-installable") << "attached" << "missing" << true << false << false << true << true << "guide"
+            << "agy isn't installed on this computer. Google doesn't publish it for this computer, so Headroom can't install it." << false;
+        QTest::newRow("foreign-platform") << "attached" << "missing" << false << true << true << true << true << "guide"
+            << "agy isn't installed on the computer running the server. To install Headroom's copy, run this there:" << true;
+        QTest::newRow("foreign-platform-no-command") << "attached" << "missing" << false << true << false << true << true << "guide"
+            << "agy isn't installed on the computer running the server." << false;
+        QTest::newRow("installer-unavailable") << "attached" << "missing" << true << true << true << false << true << "guide"
+            << "agy isn't installed on this computer. To install Headroom's copy, run this in a terminal:" << true;
+        QTest::newRow("installer-unavailable-managed") << "attached" << "managed" << true << true << true << false << true << ""
+            << copy << false;
+        QTest::newRow("remote-missing") << "remote" << "missing" << true << true << true << true << true << "guide"
+            << "agy isn't installed on the server. To install Headroom's copy, run this there:" << true;
+        QTest::newRow("remote-managed") << "remote" << "managed" << true << true << true << true << true << ""
+            << "Using Headroom's copy of agy 1.5.26 on the server." << false;
+        QTest::newRow("ssh-missing-without-command") << "ssh" << "missing" << true << true << false << true << true << "guide"
+            << "agy isn't installed on the server." << false;
+        QTest::newRow("capture") << "capture" << "missing" << true << true << true << true << true << "guide"
+            << "agy isn't installed on this computer. To install Headroom's copy, run this in a terminal:" << true;
+        QTest::newRow("present") << "attached" << "present" << true << true << true << true << true << "" << "" << false;
+        QTest::newRow("provider-off") << "attached" << "missing" << true << true << true << true << false << "" << "" << false;
+    }
+    void cliRowFollowsModeAndInstaller() {
+        QFETCH(QString, mode); QFETCH(QString, state); QFETCH(bool, host); QFETCH(bool, installable);
+        QFETCH(bool, command); QFETCH(bool, gate); QFETCH(bool, enabled); QFETCH(QString, step); QFETCH(QString, note);
+        QFETCH(bool, showsCommand);
+        QVERIFY(TlsFixture::selectNativeTestBackend());
+        Installer installer;
+        installer.open = gate;
+        const auto installDir = installer.installDir("installed");
+        const auto directory = cliDirectory(cliEntry(state, host ? hostPlatform() : foreignPlatform(), installDir, installable, command), enabled);
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = directory;
+        QTemporaryDir dir;
+        const auto directoryFile = dir.filePath("directory.json");
+        QVERIFY(writeFile(directoryFile, TestProviders::json(directory)));
+        ManagedServerOptions options;
+        options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        if (mode == "owned") {
+            QTcpServer reservation; QVERIFY(reservation.listen(QHostAddress::LocalHost));
+            options.localUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(reservation.serverPort()));
+            reservation.close();
+            options.executablePath = QStringLiteral(MANAGED_FIXTURE_PATH);
+            qputenv("HEADROOM_FIXTURE_MODE", "provider-control");
+            qputenv("HEADROOM_FIXTURE_DIRECTORY_FILE", directoryFile.toUtf8());
+        }
+        qputenv("HEADROOM_PROVIDER_SSH_DIRECTORY", directoryFile.toUtf8());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(),
+            SshOptions{QCoreApplication::applicationFilePath(), 2000}, false, mode == "capture");
+        controller.setToolInstaller(installer.service.get());
+        const QVariantMap settings = mode == "remote" ? QVariantMap{{"mode", "remote"}, {"url", server.url()}}
+            : mode == "ssh" ? QVariantMap{{"mode", "ssh"}, {"sshUrl", "ssh://record"}} : QVariantMap{{"mode", "local"}};
+        QVERIFY(controller.saveSettings(settings).isEmpty());
+        if (mode == "capture") QVERIFY(controller.acceptProviderDirectory(directory));
+        else QTRY_COMPARE_WITH_TIMEOUT(controller.providersCapability(), QStringLiteral("supported"), 15000);
+        if (mode == "owned") QVERIFY(controller.ownedServerProcessId() > 0);
+        const auto row = entry(controller, "Antigravity");
+        QCOMPARE(row["cli_step"].toString(), step);
+        QCOMPARE(row["cli_note"].toString(), note);
+        QCOMPARE(row["cli_command"].toString(), showsCommand ? QStringLiteral("headroom providers install antigravity") : QString());
+        const QString rest = QStringLiteral("from storage.googleapis.com and keep a private copy in %1. Nothing else on this computer "
+            "is changed, and agy is not added to your PATH.").arg(installDir);
+        QCOMPARE(row["cli_consent"].toString(), step == "install"
+            ? "Headroom can download Google's official Antigravity CLI (agy), about 320 MB, " + rest
+            : step == "update" ? "Headroom will check Google for a newer Antigravity CLI (agy) and download it, about 320 MB, " + rest
+            : QString());
+        for (const auto &name : {"Claude", "Muse"}) QVERIFY(entry(controller, name)["cli_step"].toString().isEmpty());
+        // Only an offered step opens consent.
+        controller.requestProviderCliInstall("antigravity");
+        const bool offered = step == "install" || step == "update";
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), offered ? QStringLiteral("antigravity") : QString());
+        controller.cancelProviderCliConsent();
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+        QCOMPARE(installer.runs(), 0);
+        for (const auto *name : {"HEADROOM_FIXTURE_MODE", "HEADROOM_FIXTURE_DIRECTORY_FILE", "HEADROOM_PROVIDER_SSH_DIRECTORY"})
+            qunsetenv(name);
+    }
+
+    void completionFromAnEarlierConnectionIsIgnored() {
+        QVERIFY(TlsFixture::selectNativeTestBackend());
+        Installer installer;
+        QTemporaryDir dir;
+        const auto directoryFile = dir.filePath("directory.json");
+        QVERIFY(writeFile(directoryFile, TestProviders::json(cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("wait"))))));
+        const auto ownedRecord = dir.filePath("owned-record"), sshRecord = dir.filePath("ssh-record");
+        QTcpServer reservation; QVERIFY(reservation.listen(QHostAddress::LocalHost));
+        ManagedServerOptions options;
+        options.localUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(reservation.serverPort()));
+        reservation.close();
+        options.executablePath = QStringLiteral(MANAGED_FIXTURE_PATH);
+        qputenv("HEADROOM_FIXTURE_MODE", "provider-control");
+        qputenv("HEADROOM_FIXTURE_DIRECTORY_FILE", directoryFile.toUtf8());
+        qputenv("HEADROOM_FIXTURE_RECORD", ownedRecord.toUtf8());
+        qputenv("HEADROOM_PROVIDER_SSH_RECORD", sshRecord.toUtf8());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(),
+            SshOptions{QCoreApplication::applicationFilePath(), 2000}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"), 15000);
+        controller.requestProviderCliInstall("antigravity");
+        controller.confirmProviderCliInstall();
+        QCOMPARE(controller.providerCliInstall()["provider_id"].toString(), QStringLiteral("antigravity"));
+        QTRY_COMPARE(controller.providerCliInstall()["status_text"].toString(), QStringLiteral("Downloading agy… 50 of 127 MB"));
+
+        QVERIFY(controller.saveSettings({{"mode", "ssh"}, {"sshUrl", "ssh://record"}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        QCOMPARE(controller.providerCliInstall()["state"].toString(), QStringLiteral("idle"));
+        QVERIFY(installer.service->running());
+        const int ownedReads = countLines(ownedRecord, "GET /api/v1/providers "), sshReads = countLines(sshRecord, "GET /api/v1/providers");
+        QSignalSpy finished(installer.service.get(), &ToolInstallService::finished);
+        installer.release();
+        QVERIFY(finished.wait(10000));
+        QTest::qWait(300);
+        QCOMPARE(countLines(ownedRecord, "GET /api/v1/providers "), ownedReads);
+        QCOMPARE(countLines(sshRecord, "GET /api/v1/providers"), sshReads);
+        QCOMPARE(countLines(ownedRecord, "POST /api/v1/usage/refresh") + countLines(sshRecord, "POST /api/v1/usage/refresh"), 0);
+        QCOMPARE(installer.service->state(), QStringLiteral("idle"));
+        QVERIFY(controller.providerCliInstall()["provider_id"].toString().isEmpty());
+        for (const auto &value : controller.providerStatus()) QVERIFY(value.toMap()["cli_note"].toString().isEmpty());
+        for (const auto *name : {"HEADROOM_FIXTURE_MODE", "HEADROOM_FIXTURE_DIRECTORY_FILE", "HEADROOM_FIXTURE_RECORD", "HEADROOM_PROVIDER_SSH_RECORD"})
+            qunsetenv(name);
+    }
+
+    void consentDoesNotSurviveAChangedConnection() {
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("installed")));
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(),
+            SshOptions{QCoreApplication::applicationFilePath(), 2000}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        controller.requestProviderCliInstall("antigravity");
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        QVERIFY(controller.saveSettings({{"mode", "ssh"}, {"sshUrl", "ssh://record"}}).isEmpty());
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+        controller.confirmProviderCliInstall();
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        controller.confirmProviderCliInstall();
+        QTest::qWait(100);
+        QCOMPARE(installer.runs(), 0);
+        QCOMPARE(installer.service->state(), QStringLiteral("idle"));
+    }
+
+    void consentDoesNotSurviveAChangedEntry() {
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("installed")));
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        controller.requestProviderCliInstall("antigravity");
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("updated")));
+        controller.requestProviderDirectory();
+        QTRY_COMPARE(server.reads.size(), 2);
+        QTRY_VERIFY(entry(controller, "Antigravity")["cli_consent"].toString().contains(installer.installDir("updated")));
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        controller.confirmProviderCliInstall();
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(installer.runs(), 0);
+        QCOMPARE(installer.service->state(), QStringLiteral("idle"));
+        // The installer turning unavailable between consent and confirm also starts nothing.
+        controller.requestProviderCliInstall("antigravity");
+        installer.open = false;
+        controller.confirmProviderCliInstall();
+        QTest::qWait(100);
+        QCOMPARE(installer.runs(), 0);
+    }
+
+    void readSentBeforeTheInstallFinishedDoesNotDecideIt() {
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto missing = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("wait")));
+        server.directory = missing;
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        QTRY_VERIFY(!controller.state()["loading"].toBool());
+        QStringList notes;
+        connect(&controller, &Controller::providersChanged, this, [&] { notes << entry(controller, "Antigravity")["cli_note"].toString(); });
+        controller.requestProviderCliInstall("antigravity");
+        controller.confirmProviderCliInstall();
+        QTRY_COMPARE(controller.providerCliInstall()["status_text"].toString(), QStringLiteral("Downloading agy… 50 of 127 MB"));
+        // Settings opens while the helper runs: that read is answered from before the switch.
+        server.holdDirectory = true;
+        const auto reads = server.reads.size();
+        controller.requestProviderDirectory();
+        QTRY_COMPARE(server.reads.size(), reads + 1);
+        QSignalSpy finished(installer.service.get(), &ToolInstallService::finished);
+        installer.release();
+        QVERIFY(finished.wait(10000));
+        QCOMPARE(controller.providerCliInstall()["state"].toString(), QStringLiteral("succeeded"));
+        QTest::qWait(100);
+        QCOMPARE(server.reads.size(), reads + 1);
+        server.holdDirectory = false;
+        server.directory = cliDirectory(cliEntry("managed", hostPlatform(), installer.installDir("wait")));
+        server.releaseDirectory(missing);
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("update"));
+        QCOMPARE(entry(controller, "Antigravity")["cli_note"].toString(), QStringLiteral("Using Headroom's copy of agy 1.5.26."));
+        QTest::qWait(200);
+        QCOMPARE(server.reads.size(), reads + 2);
+        QCOMPARE(server.refreshes, 1);
+        for (const auto &note : notes) QVERIFY2(!note.contains("doesn't see it"), qPrintable(note));
+    }
+
+    void finishedInstallRechecksTheServer_data() {
+        QTest::addColumn<QString>("script"); QTest::addColumn<QString>("state"); QTest::addColumn<int>("refreshes");
+        QTest::newRow("succeeded") << "installed" << "succeeded" << 1;
+        QTest::newRow("unconfirmed") << "no-terminal" << "unconfirmed" << 0;
+        QTest::newRow("cancelled") << "failed-cancelled" << "cancelled" << 0;
+        QTest::newRow("failed") << "failed-checksum_mismatch" << "failed" << 0;
+    }
+    void finishedInstallRechecksTheServer() {
+        QFETCH(QString, script); QFETCH(QString, state); QFETCH(int, refreshes);
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir(script)));
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        QTRY_VERIFY(!controller.state()["loading"].toBool());
+        const auto reads = server.reads.size();
+        QSignalSpy finished(installer.service.get(), &ToolInstallService::finished);
+        controller.requestProviderCliInstall("antigravity");
+        controller.confirmProviderCliInstall();
+        QVERIFY(finished.wait(10000));
+        QCOMPARE(controller.providerCliInstall()["state"].toString(), state);
+        QTRY_COMPARE(server.reads.size(), reads + 1);
+        QTest::qWait(200);
+        QCOMPARE(server.reads.size(), reads + 1);
+        QCOMPARE(server.refreshes, refreshes);
+        QCOMPARE(installer.runs(), 1);
+        // The server still reports agy missing after a success: say so on the row.
+        QCOMPARE(entry(controller, "Antigravity")["cli_note"].toString(), state == "succeeded"
+            ? QStringLiteral("agy was installed on this computer, but this server doesn't see it. It may be running somewhere else.")
+            : QStringLiteral("agy isn't installed on this computer."));
+        controller.dismissProviderCliInstall();
+        QCOMPARE(controller.providerCliInstall()["state"].toString(), QStringLiteral("idle"));
+        QCOMPARE(installer.service->state(), QStringLiteral("idle"));
     }
 
     void captureAndBusyResetNeverSendProviderRequests() {
