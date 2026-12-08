@@ -136,7 +136,9 @@ func Test_ProviderControl_slow_CLI_lookup_is_null_and_the_toggle_still_commits(t
 	control, _ := newControlFixture(t, providersOff)
 	reporter := blockedReporter(t)
 	control.cli = newCLILookups(map[string]cliReporter{"antigravity": reporter})
-	control.timeout = 50 * time.Millisecond
+	// The same budget covers the real config lock and write, which take far
+	// longer than a few milliseconds on slow, elevated Windows runners.
+	control.timeout = time.Second
 
 	// When
 	providers := control.Providers(t.Context())
