@@ -86,14 +86,17 @@ startup needs attention. Settings and provider sign-ins are retained.
 | Grok | Grok CLI credentials, with a browser sign-in fallback |
 | OpenCode Go | OpenCode CLI API key or console sign-in |
 | Muse Code | Muse Code CLI browser sign-in; Headroom runs your own `muse usage --json` |
-| Antigravity | Off by default; when enabled, Headroom runs your own `agy` CLI |
+| Antigravity | Off by default; when enabled, Headroom runs your `agy` CLI, or a private copy it can install |
 | Muse | Off by default; when enabled, your muse.ai browser sign-in |
 
 Headroom never reads the Muse Code or Antigravity sign-in token. It asks each
 CLI for its usage instead. Antigravity stays off until you turn it on, because
 Headroom then starts `agy` every five to thirty minutes; see
-[what that involves](server/README.md#muse-code-and-antigravity). Turn providers
-on or off in the desktop's
+[what that involves](server/README.md#muse-code-and-antigravity). If you have
+`agy`, Headroom runs yours. If you don't, it can download Google's release into
+its own folder, without adding it to your `PATH`; see
+[the Antigravity CLI](docs/cli.md#the-antigravity-cli) for installing, signing
+in, updating, and removing it. Turn providers on or off in the desktop's
 [**Settings > Providers**](clients/desktop/README.md#providers-in-settings), or
 with [`headroom providers`](docs/cli.md#providers) on the server's computer.
 

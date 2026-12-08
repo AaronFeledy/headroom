@@ -9,7 +9,7 @@ import (
 
 func providersCommand(ctx context.Context, args []string) error {
 	return accounts.RunProviders(ctx, accounts.Options{
-		Args: args, Env: os.Environ(), Stdout: os.Stdout, Stderr: os.Stderr,
+		Args: args, Env: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		Service: managedAccountsService{}, Desktop: accountsDesktop{},
 	})
 }

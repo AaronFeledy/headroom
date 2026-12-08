@@ -23,6 +23,8 @@ branding cleanup.
 - `packaging/headroom-manager/` — Go archive validator, stable launcher,
   installer, unified CLI, terminal dashboard, native Windows/WSL pairing,
   staged acquisition, transactional apply, rollback, and recovery.
+  `internal/providertool` installs and removes Headroom's private copy of a
+  provider's CLI (only Antigravity's `agy`).
 - `packaging/` — per-platform assembly, public installers, pinned attribution
   sources, package contract, and fixtures.
 - `clients/windows/` — retained .NET 8 WinForms reference/rollback client and the
@@ -59,7 +61,8 @@ still sends its bearer over the saved HTTP URL.
 
 The public `headroom` command displays usage, `headroom serve` runs the server,
 `headroom update` updates the managed installation, `headroom providers`
-lists and turns built-in providers on or off, and `headroom accounts`
+lists and turns built-in providers on or off and installs, removes, and signs in
+Headroom's private copy of Antigravity's `agy`, and `headroom accounts`
 lists, adds, signs in, changes, and removes extra Claude accounts in the server
 config (`list --json` is a stable machine format).
 `headroom serve --check-config` validates the configuration and exits without listening. Bare
@@ -153,6 +156,54 @@ of credential refresh, whose replacement results and retries remain unchanged. B
 disabling Claude or ChatGPT, the CLI makes one best-effort, read-only check
 of its own environment's automatic-reset store. It never arms, cancels, or
 redeems, and always warns after a permitted disable.
+
+`headroom providers install <id> [--yes]`, `uninstall <id>`, and `login <id>` act
+on this computer's private copy of a provider's CLI (only Antigravity's `agy`),
+never on a server config or target. `install` also updates. It prints the
+consent sentence with the real folder and downloads only after `--yes` or a yes
+on a terminal; without either it fails. `enable <id>` offers the install only
+when `agy` is missing and the platform is installable, once the enable is known
+to be allowed and before it is written: `--install-cli` consents,
+`--no-install-cli` declines, and without a terminal nothing installs without
+`--install-cli`. A declined or failed install never stops the enable.
+`--progress-json` and `--expect-dir` on `install` are the desktop's private
+protocol and stay out of the usage text; `--expect-dir` is only compared with
+the CLI's own folder. `uninstall` takes the installer's lock without waiting,
+deletes `active.json` first, and leaves the folders and `install.lock`. `login`
+is the one place Headroom starts `agy` interactively: the `agy` the server would
+use, once, with no arguments, on the caller's terminal, at the user's request,
+and never `usage`. Its environment drops `USAGE_AUTH_TOKEN`,
+`HEADROOM_AUTH_TOKEN`, and `HEADROOM_AUTH_TOKEN_FILE`, and sets
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` only for Headroom's copy; a nonzero exit is
+not an error.
+
+Only `internal/providertool` downloads, and only on those explicit actions:
+never add a background or scheduled manifest request. It makes one `GET` of the
+fixed manifest URL (10 seconds, 16 KiB), then one of the release URL, which must
+equal the exact string built from the manifest's version and this platform
+(512 MiB, 45 minutes, sha512 computed while streaming). Neither request follows
+a redirect or sends a credential or cookie, and error text never includes a
+response body, header, or proxy URL. Its extractor accepts exactly one regular
+file named `antigravity`, 1 byte to 512 MiB; Windows artifacts are the bare
+executable. The order is fixed: a preflight that only reads
+(`contract.ValidateInstallRoot`, `providercli.CheckAncestors`, and the manager's
+private-storage rule on every existing folder from `tools` down and on
+`install.lock`), create what is missing, take `install.lock` without waiting,
+then sync the new slot and `versions/` before `active.json` is replaced
+atomically, sync the platform folder, and prune the other slots. Never create,
+chmod, re-ACL, or request anything before the whole preflight passes, and apply
+private protection only to a folder this process just created. Never unlink
+`install.lock`, never move or rewrite the slot `active.json` names, and never
+prune after a pointer whose folder sync failed: that result is a success
+reported as not durable. A failure or cancellation before the switch removes
+the new slot and leaves the previous copy exactly as it was. The installer never
+executes the download or starts any process (no shell, `tar`, `xattr`,
+PowerShell, package manager, or `agy install`), clears the macOS quarantine
+attribute and Windows zone mark in process, writes nothing outside
+`<root>/tools`, edits no `PATH` or profile, and never uses a path from a flag or
+a server as a write target. It uses the `contract` seams in `guard.go` and keeps
+no copy of the manager's link, lock, owner, or DACL code. Tests inject the
+transport and the login runner; they never download or run a real `agy`.
 
 The server changes provider settings only through `server/accountconfig`. Its
 `GET /api/v1/providers` reports all built-ins; `PUT /api/v1/providers/<id>/enabled`
@@ -638,6 +689,9 @@ and working directory (candidates older than 3.6.0 skip it); a rejection aborts
 with the server's first error line and stops nothing. Readiness failures report
 the real exit status, and a supervised restart stops waiting as soon as
 `headroom.service` fails. Do not add a second archive validator outside the Go manager.
+Headroom package archives are validated only by the manager's existing validator
+(`contract/archive.go`); Google's single-file `agy` artifact has its own bounded
+extractor in `internal/providertool`, also inside the manager.
 External desktop installers use manager-owned activation and coordinate healthy
 live reinstalls before changing install state. Keep the `reinstall` and
 `restart-server` IPC requests separate from the managed CLI's `update` request:

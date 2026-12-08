@@ -159,7 +159,12 @@ func acquireInstallLock(root string, timeout time.Duration) (installLock, error)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
-	lockPath := filepath.Join(root, "transaction.lock")
+	return acquireLockFile(filepath.Join(root, "transaction.lock"), timeout)
+}
+
+// acquireLockFile refuses a link or non-regular file, confirms the opened file
+// is the one lockPath names, and locks it. Close unlocks it and never unlinks.
+func acquireLockFile(lockPath string, timeout time.Duration) (installLock, error) {
 	if info, err := os.Lstat(lockPath); err == nil && (!info.Mode().IsRegular() || pathIsLinkOrReparse(lockPath, info)) {
 		return nil, errors.New("install transaction lock is unsafe")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -183,7 +188,7 @@ func acquireInstallLock(root string, timeout time.Duration) (installLock, error)
 		}
 		if time.Now().After(deadline) {
 			file.Close()
-			return nil, errors.New("Headroom install transaction is busy")
+			return nil, ErrLockBusy
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
