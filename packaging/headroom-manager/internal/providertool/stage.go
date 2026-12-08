@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -160,13 +161,13 @@ func writeSynced(path string, data []byte) error {
 }
 
 // makePrivateDir creates a private folder, protected from the moment it
-// exists. A failure to create it is ErrWrite; a failure to protect it,
-// ErrUnsafeDirectory.
+// exists. A failure to create it is ErrWrite and keeps its cause, so a caller
+// can tell fs.ErrExist apart; a failure to protect it, ErrUnsafeDirectory.
 func makePrivateDir(path string) error {
 	err := contract.MkdirPrivate(path)
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) && pathErr.Op == "mkdir" {
-		return writeFailed(err)
+		return fmt.Errorf("%w: %w", ErrWrite, err)
 	}
 	if err != nil {
 		return unsafeAt(path, err)

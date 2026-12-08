@@ -3,8 +3,10 @@ package providertool_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,6 +14,43 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/packaging/headroom-manager/internal/providertool"
 	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
 )
+
+func TestFolderMadeBeforeCreationIsCheckedAndUsed(t *testing.T) {
+	platform := linuxAMD64
+	if runtime.GOOS == "windows" {
+		platform = windowsAMD64
+	}
+	for _, made := range []int{1, 4} {
+		t.Run(fmt.Sprintf("%d folders", made), func(t *testing.T) {
+			e := newEnv(t, platform)
+			e.publish(e.release("1.5.26", []byte("agy\n")))
+			dir, err := e.search.Dir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tools := filepath.Join(e.root, "tools")
+			folders := []string{tools, filepath.Join(tools, "antigravity"), dir, filepath.Join(dir, providercli.VersionsDir)}
+			// Another install makes them, privately, between this one's preflight and its create.
+			hooks := providertool.Hooks{BeforeCreate: func() {
+				if err := os.MkdirAll(e.root, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				for _, folder := range folders[:made] {
+					if err := contract.MkdirPrivate(folder); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}}
+			result, err := e.installer(hooks).Install(context.Background())
+			if err != nil || result.Outcome != providertool.OutcomeInstalled {
+				t.Fatalf("Install = %+v, %v; want installed", result, err)
+			}
+			if found, err := e.search.Locate(); err != nil || found.Origin != "managed" || found.Version != "1.5.26" {
+				t.Fatalf("Locate = %+v, %v", found, err)
+			}
+		})
+	}
+}
 
 func TestFolderPlantedBeforeCreationIsRefused(t *testing.T) {
 	skipOnWindows(t)
