@@ -75,6 +75,46 @@ func TestLocatePrefersUsersOwnBinary(t *testing.T) {
 		search.Candidates = []string{link}
 		expectFound(t, search, copy)
 	})
+	t.Run("hard link to the copy", func(t *testing.T) {
+		link := filepath.Join(f.home, "linked", filepath.Base(copy.Path))
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(copy.Path, link); err != nil {
+			t.Fatal(err)
+		}
+		search := f.search
+		search.Candidates = []string{link}
+		expectFound(t, search, copy)
+	})
+}
+
+// A root spelled through a link still owns the copy a PATH hit names by its
+// real path; the hit is not the user's own, and the linked root is refused.
+func TestLocateCopyReachedByAnotherSpellingIsNotTheUsers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	f := newFixture(t)
+	copy := f.writeCopy(t, "1.5.26")
+	alias := filepath.Join(f.home, "alias")
+	if err := os.Symlink(filepath.Join(f.home, ".local"), alias); err != nil {
+		t.Fatal(err)
+	}
+	search := f.search
+	search.Env = func(key string) string {
+		if key == "HEADROOM_INSTALL_ROOT" {
+			return filepath.Join(alias, "share", "headroom")
+		}
+		return ""
+	}
+	search.LookPath = func(string) (string, error) { return copy.Path, nil }
+	if got, err := search.Locate(); !errors.Is(err, providercli.ErrNotFound) {
+		t.Fatalf("Locate() = %+v, %v; want ErrNotFound", got, err)
+	}
+	if state := search.Status().State; state != "missing" {
+		t.Fatalf("Status().State = %q, want missing", state)
+	}
 }
 
 func TestLocateReaderRefusesInvalidCopy(t *testing.T) {
