@@ -75,6 +75,82 @@ func TestLocatePrefersUsersOwnBinary(t *testing.T) {
 		search.Candidates = []string{link}
 		expectFound(t, search, copy)
 	})
+	t.Run("hard link to the copy", func(t *testing.T) {
+		link := filepath.Join(f.home, "linked", filepath.Base(copy.Path))
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(copy.Path, link); err != nil {
+			t.Fatal(err)
+		}
+		search := f.search
+		search.Candidates = []string{link}
+		expectFound(t, search, copy)
+	})
+}
+
+// Only real folders and regular files in Headroom's folder are compared, so a
+// link planted there never makes the user's own agy look like the copy.
+func TestLocateLinkPlantedInCopyDoesNotClaimUsersBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	f := newFixture(t)
+	copy := f.writeCopy(t, "1.5.26")
+	own := filepath.Join(f.home, "own", "agy")
+	if err := os.MkdirAll(filepath.Dir(own), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(own, []byte("own"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	versions := filepath.Dir(filepath.Dir(copy.Path))
+	planted := filepath.Join(versions, strings.Repeat("b", 32)+"-0123abcd")
+	if err := os.Mkdir(planted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, filepath.Join(planted, filepath.Base(copy.Path))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(own), filepath.Join(versions, strings.Repeat("c", 32)+"-0123abcd")); err != nil {
+		t.Fatal(err)
+	}
+	search := f.search
+	search.Candidates = []string{own}
+	expectFound(t, search, providercli.Found{Path: own, Origin: "user"})
+}
+
+// A root spelled through a link still owns the copy a PATH hit names by its
+// real path; the hit is not the user's own, and the linked root is refused.
+func TestLocateCopyReachedByAnotherSpellingIsNotTheUsers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	f := newFixture(t)
+	copy := f.writeCopy(t, "1.5.26")
+	first := f.level(t, 1)
+	alias := first + "-alias"
+	if err := os.Symlink(first, alias); err != nil {
+		t.Fatal(err)
+	}
+	below, err := filepath.Rel(first, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := f.search
+	search.Env = func(key string) string {
+		if key == "HEADROOM_INSTALL_ROOT" {
+			return filepath.Join(alias, below)
+		}
+		return ""
+	}
+	search.LookPath = func(string) (string, error) { return copy.Path, nil }
+	if got, err := search.Locate(); !errors.Is(err, providercli.ErrNotFound) {
+		t.Fatalf("Locate() = %+v, %v; want ErrNotFound", got, err)
+	}
+	if state := search.Status().State; state != "missing" {
+		t.Fatalf("Status().State = %q, want missing", state)
+	}
 }
 
 func TestLocateReaderRefusesInvalidCopy(t *testing.T) {

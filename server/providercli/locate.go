@@ -141,15 +141,59 @@ func usableFile(name string) bool {
 	return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0)
 }
 
-// insideCopy reports whether hit, with its links resolved, lies in Headroom's
-// folder for the tool.
+// insideCopy reports whether hit is, or leads to, an executable in Headroom's
+// folder for the tool. File identity decides, so a symlink, junction, hard link,
+// or another spelling of either path all count. Inside that folder only real
+// directories and regular files are compared and no link is followed, so a link
+// planted there can never make a binary elsewhere look like the copy.
 func insideCopy(hit, toolDir string) bool {
 	if toolDir == "" {
 		return false
 	}
-	resolved, err := filepath.EvalSymlinks(hit)
-	return err == nil && within(resolved, toolDir)
+	if resolved, err := filepath.EvalSymlinks(hit); err == nil && within(resolved, toolDir) {
+		return true
+	}
+	target, err := os.Stat(hit)
+	if err != nil || !realDir(filepath.Dir(toolDir)) || !realDir(toolDir) {
+		return false
+	}
+	platforms, err := os.ReadDir(toolDir)
+	if err != nil {
+		return false
+	}
+	for _, platform := range platforms[:min(len(platforms), maxScanned)] {
+		versions := filepath.Join(toolDir, platform.Name(), VersionsDir)
+		if !platform.IsDir() || !realDir(versions) {
+			continue
+		}
+		slots, err := os.ReadDir(versions)
+		if err != nil {
+			continue
+		}
+		for _, slot := range slots[:min(len(slots), maxScanned)] {
+			if !slot.IsDir() {
+				continue
+			}
+			for _, name := range []string{unixExecutable, windowsExecutable} {
+				info, err := os.Lstat(filepath.Join(versions, slot.Name(), name))
+				if err == nil && info.Mode().IsRegular() && os.SameFile(target, info) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
+
+// realDir reports whether name is a directory and not a link to one.
+func realDir(name string) bool {
+	info, err := os.Lstat(name)
+	return err == nil && info.IsDir()
+}
+
+// maxScanned bounds the folders insideCopy reads at each level; the installer
+// keeps one slot per platform, plus any it could not prune.
+const maxScanned = 64
 
 func within(name, dir string) bool {
 	relative, err := filepath.Rel(dir, name)

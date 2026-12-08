@@ -39,7 +39,7 @@ func TestAncestorRuleHidesCopy(t *testing.T) {
 			}
 			f := newFixture(t)
 			copy := f.writeCopy(t, "1.5.26")
-			above := filepath.Join(f.home, ".local")
+			above := f.level(t, 1)
 			chmod(t, above, tc.mode)
 
 			expectInvisible(t, f.search)
@@ -52,7 +52,7 @@ func TestAncestorRuleHidesCopy(t *testing.T) {
 	t.Run("symlink", func(t *testing.T) {
 		f := newFixture(t)
 		copy := f.writeCopy(t, "1.5.26")
-		share := filepath.Join(f.home, ".local", "share")
+		share := f.level(t, 2)
 		real := share + "-real"
 		if err := os.Rename(share, real); err != nil {
 			t.Fatal(err)
@@ -154,11 +154,19 @@ func replaceWithSymlink(t *testing.T, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	self, err := os.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
 	chmod(t, parent, 0o700)
+	// macOS renames a directory only when it is writable itself, as a sealed
+	// 0500 slot is not.
+	chmod(t, name, self.Mode().Perm()|0o200)
 	moved := name + "-moved"
 	if err := os.Rename(name, moved); err != nil {
 		t.Fatal(err)
 	}
+	chmod(t, moved, self.Mode().Perm())
 	if err := os.Symlink(moved, name); err != nil {
 		t.Fatal(err)
 	}
