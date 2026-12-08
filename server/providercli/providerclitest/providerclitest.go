@@ -74,6 +74,7 @@ func WriteCopy(t testing.TB, search providercli.Search, copy Copy) providercli.F
 		if err := os.Mkdir(directory, 0o700); err != nil && !os.IsExist(err) {
 			t.Fatalf("create %s: %v", directory, err)
 		}
+		protectOrFail(t, directory)
 	}
 	t.Cleanup(func() { restoreWriteBits(dir) })
 
@@ -81,6 +82,7 @@ func WriteCopy(t testing.TB, search providercli.Search, copy Copy) providercli.F
 	if err := os.Mkdir(slotDir, 0o700); err != nil {
 		t.Fatalf("create slot: %v", err)
 	}
+	protectOrFail(t, slotDir)
 	executable := filepath.Join(slotDir, search.Platform.Executable)
 	writeFile(t, executable, payload, 0o500)
 	var record providercli.Record
@@ -108,8 +110,16 @@ func writeFile(t testing.TB, name string, data []byte, mode os.FileMode) {
 	if err := os.WriteFile(name, data, 0o600); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
+	protectOrFail(t, name)
 	if err := os.Chmod(name, mode); err != nil {
 		t.Fatalf("chmod %s: %v", name, err)
+	}
+}
+
+func protectOrFail(t testing.TB, name string) {
+	t.Helper()
+	if err := protect(name); err != nil {
+		t.Fatalf("protect %s: %v", name, err)
 	}
 }
 
