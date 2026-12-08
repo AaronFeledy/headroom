@@ -172,10 +172,12 @@ func Test_Run_passes_exactly_the_filtered_environment(t *testing.T) {
 	}
 }
 
-func Test_Run_with_nil_env_inherits_everything_but_the_server_token(t *testing.T) {
+func Test_Run_with_nil_env_inherits_everything_but_headroom_tokens(t *testing.T) {
 	// Given
 	t.Setenv(helperMode, "env")
 	t.Setenv("USAGE_AUTH_TOKEN", "server-secret")
+	t.Setenv("HEADROOM_AUTH_TOKEN", "cli-secret")
+	t.Setenv("HEADROOM_AUTH_TOKEN_FILE", "/secret/token")
 	t.Setenv("CLIRUN_KEEP", "1")
 
 	// When
@@ -185,7 +187,8 @@ func Test_Run_with_nil_env_inherits_everything_but_the_server_token(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(result.Stdout), "CLIRUN_KEEP=1") || strings.Contains(string(result.Stdout), "server-secret") {
+	if out := string(result.Stdout); !strings.Contains(out, "CLIRUN_KEEP=1") || strings.Contains(out, "server-secret") ||
+		strings.Contains(out, "cli-secret") || strings.Contains(out, "/secret/token") {
 		t.Fatalf("child env = %q", result.Stdout)
 	}
 }
@@ -200,9 +203,10 @@ func Test_Run_reports_a_missing_executable_as_not_started(t *testing.T) {
 	}
 }
 
-func Test_Env_removes_the_server_token_and_overrides_keys(t *testing.T) {
+func Test_Env_removes_headroom_tokens_and_overrides_keys(t *testing.T) {
 	// When
-	got := clirun.Env([]string{"A=1", "META_API_KEY=x", "USAGE_AUTH_TOKEN=server-secret", "B=2", "C=3"}, []string{"META_API_KEY"}, "B=override", "D=4")
+	got := clirun.Env([]string{"A=1", "META_API_KEY=x", "USAGE_AUTH_TOKEN=server-secret", "HEADROOM_AUTH_TOKEN=cli-secret",
+		"HEADROOM_AUTH_TOKEN_FILE=/secret/token", "B=2", "C=3"}, []string{"META_API_KEY"}, "B=override", "D=4")
 
 	// Then
 	want := []string{"A=1", "C=3", "B=override", "D=4"}

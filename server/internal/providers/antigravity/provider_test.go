@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,8 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/clirun"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/winprofile"
+	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
+	"github.com/AaronFeledy/claude-usage-widget/server/providercli/providerclitest"
 )
 
 const sampleUsage = `{"conversation_id":"","status":"SUCCESS","response":"...","duration_seconds":0,"num_turns":0,
@@ -37,26 +41,76 @@ func (f *fakeRunner) run(_ context.Context, command clirun.Command) (clirun.Resu
 	return f.result, f.err
 }
 
+// agyFixture is a temporary home with a hermetic agy search: the only fixed
+// location is <home>/.local/bin/agy and PATH never matches.
+type agyFixture struct {
+	home, own string
+	// copySearch is the provider's view of Headroom's copy, for WriteCopy.
+	copySearch providercli.Search
+}
+
+var testPlatform, _ = providercli.PlatformFor("linux", "amd64", false, 4096)
+
+func newAGYFixture(t *testing.T) agyFixture {
+	t.Helper()
+	home := providerclitest.TempHome(t)
+	tool, _ := providercli.Lookup("antigravity")
+	return agyFixture{
+		home:       home,
+		own:        filepath.Join(home, ".local", "bin", "agy"),
+		copySearch: providercli.Search{Tool: tool, GOOS: "linux", Home: home, Env: noEnv, Platform: &testPlatform},
+	}
+}
+
+func noEnv(string) string { return "" }
+
+// installOwn writes a placeholder user agy that is never executed.
+func (f agyFixture) installOwn(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(f.own), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.own, []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeCopy writes a synthetic Headroom copy; copies need Unix modes.
+func (f agyFixture) writeCopy(t *testing.T, version string) providercli.Found {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("synthetic copies use Unix modes")
+	}
+	return providerclitest.WriteCopy(t, f.copySearch, providerclitest.Copy{Version: version, Payload: []byte("agy " + version)})
+}
+
+// provider builds a provider whose Search is filled from Environment except
+// for the hermetic candidates, PATH lookup, and platform.
+func (f agyFixture) provider(result clirun.Result, copySignIn string) (*Provider, *fakeRunner) {
+	runner := &fakeRunner{result: result}
+	provider := NewProvider(Options{
+		Environment: winprofile.Environment{GOOS: "linux", Home: f.home, Env: noEnv},
+		Search: providercli.Search{
+			Candidates: []string{f.own},
+			LookPath:   func(string) (string, error) { return "", exec.ErrNotFound },
+			Platform:   &testPlatform,
+		},
+		CopySignInCommand: copySignIn,
+		Run:               runner.run,
+	})
+	return provider, runner
+}
+
 // newProvider builds a provider over a temporary home holding a placeholder
 // agy binary (never executed) when installed is true.
 func newProvider(t *testing.T, installed bool, result clirun.Result) (*Provider, *fakeRunner, string) {
 	t.Helper()
-	home := t.TempDir()
-	binary := filepath.Join(home, ".local", "bin", "agy")
+	fixture := newAGYFixture(t)
 	if installed {
-		if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		fixture.installOwn(t)
 	}
-	runner := &fakeRunner{result: result}
-	provider := NewProvider(Options{
-		Environment: winprofile.Environment{GOOS: "linux", Home: home, Env: func(string) string { return "" }},
-		Run:         runner.run,
-	})
-	return provider, runner, binary
+	provider, runner := fixture.provider(result, "")
+	return provider, runner, fixture.own
 }
 
 func fetch(t *testing.T, provider *Provider) usage.UsageData {
@@ -231,16 +285,9 @@ func Test_Fetch_other_failures_use_fixed_messages(t *testing.T) {
 	}
 }
 
-func Test_Fetch_missing_binary_is_signed_out_and_runs_nothing(t *testing.T) {
+func Test_Fetch_missing_binary_is_signed_out_without_a_sign_in_command_and_runs_nothing(t *testing.T) {
 	// Given
-	t.Setenv("PATH", t.TempDir())
 	provider, runner, _ := newProvider(t, false, clirun.Result{Stdout: []byte(sampleUsage)})
-	if _, err := os.Stat("/usr/local/bin/agy"); err == nil {
-		t.Skip("a system agy is installed")
-	}
-	if _, err := os.Stat("/opt/homebrew/bin/agy"); err == nil {
-		t.Skip("a system agy is installed")
-	}
 
 	// When
 	data := fetch(t, provider)
@@ -248,6 +295,9 @@ func Test_Fetch_missing_binary_is_signed_out_and_runs_nothing(t *testing.T) {
 	// Then
 	if len(runner.commands) != 0 || data.Auth.State != "signed_out" || errorText(data) != notFoundMessage {
 		t.Fatalf("commands %d state %s error %q", len(runner.commands), data.Auth.State, errorText(data))
+	}
+	if data.Auth.SignInCommand != nil || data.ReauthCommand != nil {
+		t.Fatalf("sign-in command = %v, reauth = %v, want none without agy", data.Auth.SignInCommand, data.ReauthCommand)
 	}
 }
 
@@ -279,14 +329,6 @@ func Test_Fetch_marks_only_started_runs_as_responded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Given
-			if tt.noBinary {
-				t.Setenv("PATH", t.TempDir())
-				for _, path := range []string{"/usr/local/bin/agy", "/opt/homebrew/bin/agy"} {
-					if _, err := os.Stat(path); err == nil {
-						t.Skip("a system agy is installed")
-					}
-				}
-			}
 			provider, runner, _ := newProvider(t, !tt.noBinary, tt.result)
 			runner.err = tt.err
 

@@ -1,5 +1,5 @@
 // Package antigravity reads Google Antigravity plan usage by running the
-// user's own agy CLI.
+// agy CLI: the user's own, or else Headroom's private copy.
 //
 // # Why the CLI, and why opt-in
 //
@@ -17,9 +17,15 @@
 //
 // # Running the CLI
 //
-// The binary is ~/.local/bin/agy, /opt/homebrew/bin/agy, /usr/local/bin/agy,
-// then PATH; on Windows %LOCALAPPDATA%\agy\bin\agy.exe, then PATH. A missing
-// binary is signed_out and starts no process. The child inherits the server's
+// The binary comes from providercli.Search.Locate on every poll:
+// ~/.local/bin/agy, /opt/homebrew/bin/agy, /usr/local/bin/agy, then PATH (on
+// Windows %LOCALAPPDATA%\agy\bin\agy.exe, then PATH), then Headroom's private
+// copy under <data root>/tools/antigravity/<platform>. A hit inside that folder
+// is not the user's own, and a copy under a folder another user could change is
+// ignored (see providercli). This package only reads the copy; the manager's
+// `headroom providers install antigravity` downloads it. A missing binary is
+// signed_out with no sign-in command and starts no process. The same run
+// applies to either binary: the child inherits the server's
 // environment plus AGY_CLI_DISABLE_AUTO_UPDATE=true (only the literal true
 // works) and NO_COLOR=1. On Unix a private per-run directory with open and
 // xdg-open shims that exit 1 is put first on PATH and named by BROWSER, then
@@ -35,6 +41,19 @@
 // an unsupported usage subcommand asks the user to update the CLI. Every
 // failure is FailureOther with a fixed message, and no CLI text is logged
 // or returned.
+//
+// # Sign-in
+//
+// The sign-in command (and reauth command) appears only where usage.NewAuth
+// emits one: none without agy; agy for the user's own; for Headroom's copy,
+// Options.CopySignInCommand, which server/app sets to
+// `headroom providers login antigravity` on a managed install (nonempty
+// HEADROOM_INSTALL_ROOT in the server's environment), else
+// providercli.SignInCommand's path form. While the copy is in use, a signed-out
+// reply says "Not signed in to Antigravity. Run: <that command>" and a CLI too
+// old for the usage subcommand says "Headroom's copy of agy is too old. Run:
+// headroom providers install antigravity"; the user's own keeps "Run agy to
+// sign in." and the update message.
 // command.data.groups[].buckets[] with window "5h" map to the session family
 // and "weekly" to the weekly family; other windows are ignored. The bucket id
 // without its -5h or -weekly suffix names the meter: gemini is bare session or
@@ -50,5 +69,7 @@
 // Every poll uses the five-to-thirty-minute policy, and no failure takes the
 // transient retry path. A failed run whose process started still holds that
 // spacing, so a manual refresh cannot start another at once. The credential
-// epoch is the resolved binary path.
+// epoch is the resolved binary path for the user's own agy, and the copy's
+// platform folder for Headroom's copy, so updating the copy keeps last-good
+// meters and reset times.
 package antigravity

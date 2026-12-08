@@ -8,7 +8,7 @@
 // stays suspended until it has joined the job and starts without a console
 // window. Stdout is capped at 1 MiB and stderr at 64 KiB. Stderr can contain
 // account details, so callers match known phrases and never log or return it.
-// A child never receives the server's own bearer token.
+// A child never receives the server's or the headroom CLI's bearer token.
 package clirun
 
 import (
@@ -131,15 +131,18 @@ func Resolve(candidates []string, name string) (string, error) {
 	return path, nil
 }
 
-// serverSecret is the server's own bearer token, which no provider CLI needs.
-const serverSecret = "USAGE_AUTH_TOKEN"
+// headroomSecrets are the server's bearer token and the headroom CLI's, which
+// no provider CLI needs.
+var headroomSecrets = []string{"USAGE_AUTH_TOKEN", "HEADROOM_AUTH_TOKEN", "HEADROOM_AUTH_TOKEN_FILE"}
 
-// Env returns base without the server's bearer token, the removed keys, or the
+// Env returns base without Headroom's bearer tokens, the removed keys, or the
 // keys being set, followed by set ("KEY=value" entries). Keys compare
 // case-insensitively on Windows.
 func Env(base []string, remove []string, set ...string) []string {
-	drop := make(map[string]struct{}, len(remove)+len(set)+1)
-	drop[envKey(serverSecret)] = struct{}{}
+	drop := make(map[string]struct{}, len(remove)+len(set)+len(headroomSecrets))
+	for _, key := range headroomSecrets {
+		drop[envKey(key)] = struct{}{}
+	}
 	for _, key := range remove {
 		drop[envKey(key)] = struct{}{}
 	}

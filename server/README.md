@@ -83,7 +83,8 @@ preserving its HTTP configuration. See the [SSH setup guide](../docs/ssh.md).
 - `GET /api/v1/usage/{provider}` - one cached provider entry, for example `Claude`, `codex`, or URL-encoded `Claude%20(Work)`.
 - `GET /api/v1/health` - server status, version, and provider health.
 - `GET /api/v1/providers` - running state for all eight built-in providers in usage order,
-  including disabled providers, configuration locks, and current terms notices.
+  including disabled providers, configuration locks, current terms notices, and
+  the command-line tool Antigravity runs (`cli`).
 - `PUT /api/v1/providers/<id>/enabled` - save and apply `{"enabled":true}` or
   `{"enabled":false}` without restarting. Muse requires the current notice
   ID in `terms_accepted` when enabling. The reply reports `changed` for runtime and
@@ -102,6 +103,42 @@ require HTTPS or the trusted SSH socket when the server has a bearer token.
 Plain HTTP then returns `403 tls_required` even with a valid token. A reverse
 proxy that terminates TLS and forwards plain HTTP is refused; forwarding headers
 do not establish trust. Tokenless loopback requests are allowed.
+
+Each directory entry, and the `provider` in the PUT reply, has an additive `cli`
+field. It is an object for Antigravity and `null` for the other seven providers:
+
+```json
+"cli": {
+  "command": "agy",
+  "state": "managed",
+  "version": "1.5.26",
+  "installable": true,
+  "platform": "linux_amd64",
+  "install_dir": "/home/me/.local/share/headroom/tools/antigravity/linux_amd64",
+  "install_command": null
+}
+```
+
+- `state` is `present` when the server found your own `agy`, `managed` when it
+  uses [Headroom's copy](#muse-code-and-antigravity), and `missing` when it
+  found neither.
+- `version` is the version of Headroom's copy. It is `null` for `present` and
+  `missing`, and when the copy's version is unknown.
+- `installable` says whether Headroom's copy supports the server's platform:
+  Linux, macOS, or Windows on x86_64 or ARM64 (Linux ARM64 only with 4 KiB
+  pages). `platform` is that platform's key, with `_musl` added on a musl
+  Linux, or `null` when unsupported.
+- `install_dir` is the folder Headroom's copy uses on the server's computer,
+  whether or not a copy is there, or `null` when it is unknown.
+- `install_command` is `headroom providers install antigravity` only when
+  `installable` is true and the server runs in a managed installation (a
+  nonempty `HEADROOM_INSTALL_ROOT` in its environment). Otherwise it is `null`.
+
+Everything describes the server's own computer and environment, not the
+client's. The lookup only reads the disk and is bounded by the request's
+deadline: if it does not finish in time, Antigravity's `cli` is `null` too, and
+a PUT still reports the change it made. No route installs, updates, or removes
+the tool.
 
 ChatGPT (`Codex`) meters follow the windows returned by OpenAI. A weekly-only
 allowance produces one `weekly` bucket; an absent five-hour window does not
@@ -837,7 +874,8 @@ sign-in status values are in the
 
 These two providers never open, refresh, or send a sign-in token and call no
 provider API. Each poll runs your own installed CLI on the server's computer
-with fixed arguments, without a terminal, and reads the usage it prints. A run
+(or, for Antigravity when you have none, Headroom's private copy of it) with
+fixed arguments, without a terminal, and reads the usage it prints. A run
 is killed with its child processes when it times out, runs start at least five
 minutes apart, and a failed run is not retried within seconds. CLI error output
 is never logged or returned. Neither provider has a browser-credential push,
@@ -860,7 +898,8 @@ product with its own opt-in provider, [Muse](#muse).
   "no subscription allowance" and nothing runs.
 - The binary is `$MUSE_INSTALL_DIR/muse`, then `~/.local/bin/muse`, then `PATH`;
   on Windows, `%LOCALAPPDATA%\Programs\muse\muse.cmd`, then `PATH`.
-- The child gets the server's environment without `USAGE_AUTH_TOKEN` or
+- The child gets the server's environment without Headroom's bearer tokens
+  (`USAGE_AUTH_TOKEN`, `HEADROOM_AUTH_TOKEN`, `HEADROOM_AUTH_TOKEN_FILE`) or
   `META_API_KEY` (which would switch the CLI to API-key billing), plus
   `MUSE_NO_AUTO_UPDATE=1`, `MUSE_LOGIN=0`, `MUSE_LAUNCHER_INSTALL=0`, and
   `NO_COLOR=1`. A configured `credentials_path` is passed as `MUSE_AUTH_PATH`.
@@ -884,17 +923,43 @@ or `USAGE_PROVIDER_ANTIGRAVITY_ENABLED=true`. To enable it from the CLI, run
 Section 6 of Google's [Antigravity Terms](https://antigravity.google/terms)
 permits running the unmodified CLI in headless mode, as Google's
 [FAQ](https://antigravity.google/docs/faq) confirms. Headroom uses the CLI
-as-is and never reads Antigravity credentials.
+as-is and never reads Antigravity credentials. Headroom does not redistribute
+the CLI. When you install Headroom's copy, your computer downloads Google's
+unmodified release from the manifest Google's own installer uses and checks
+Google's SHA-512; the install neither modifies nor runs it.
 
 - Each poll runs `agy usage --json` (CLI 1.5.22 or newer required), the official
   quota command that does not start a conversation,
   with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `NO_COLOR=1` added to the server's
-  environment, without `USAGE_AUTH_TOKEN`. The run is bounded to 90 seconds,
-  because a cold start can take over a minute. `credentials_path` is ignored.
-- The binary is `~/.local/bin/agy`, `/opt/homebrew/bin/agy`,
-  `/usr/local/bin/agy`, then `PATH`; on Windows,
-  `%LOCALAPPDATA%\agy\bin\agy.exe`, then `PATH`. Without it the provider is
-  signed out and nothing runs.
+  environment, without Headroom's bearer tokens (`USAGE_AUTH_TOKEN`,
+  `HEADROOM_AUTH_TOKEN`, `HEADROOM_AUTH_TOKEN_FILE`). The run is bounded to 90
+  seconds, because a cold start can take over a minute. `credentials_path` is ignored.
+- The binary is your own `agy` when there is one: `~/.local/bin/agy`,
+  `/opt/homebrew/bin/agy`, `/usr/local/bin/agy`, then `PATH`; on Windows,
+  `%LOCALAPPDATA%\agy\bin\agy.exe`, then `PATH`. Headroom's private copy comes
+  last, so your own always wins. With neither, the provider is signed out,
+  reports `Antigravity CLI (agy) not found.`, and nothing runs. Both binaries
+  are run the same way.
+- Headroom's copy lives in `<root>/tools/antigravity/<platform>`, where
+  `<platform>` is the directory's `cli.platform` and `<root>` is the first of
+  an absolute `HEADROOM_INSTALL_ROOT`; `%LOCALAPPDATA%\Headroom` on Windows;
+  `~/Library/Application Support/Headroom` on macOS; and elsewhere an absolute
+  `$XDG_DATA_HOME/headroom`, then `~/.local/share/headroom`. Relative values
+  are ignored.
+- The server only reads the copy. It never downloads, updates, or removes
+  anything. On the server's computer, as the user the server runs as,
+  `headroom providers install antigravity` installs the copy and later updates
+  it, `headroom providers uninstall antigravity` removes it, and
+  `headroom providers login antigravity` signs it in. See the
+  [CLI guide](../docs/cli.md#providers).
+- The server ignores the copy, as if it were not installed, when another user
+  could replace it. On Unix that means any folder from the filesystem root down
+  to `<root>` is a symlink, is owned by someone other than root or the server's
+  user, or is writable by its group or by others without being a root-owned
+  sticky directory such as `/tmp`. Remove the write access with
+  `chmod go-w <folder>`. Below `<root>`, the copy's folders and files must
+  belong to the server's user and not be writable by anyone else. Windows
+  applies the matching owner and access-list checks and refuses reparse points.
 - Antigravity stays opt-in because enabling it runs `agy usage --json` every
   five to thirty minutes, and a failed sign-in can open a browser on Windows.
 - On Unix, each run puts `open` and `xdg-open` commands that fail first on
@@ -905,7 +970,23 @@ as-is and never reads Antigravity credentials.
   `session_<slug>` and `weekly_<slug>`. Free and AI Plus plans report weekly
   meters only, and a quota Antigravity marks disabled is left out. An
   untouched window has no reset time until it starts.
-- The sign-in command is `agy`.
+- The sign-in command (`sign_in_command`) depends on which `agy` the server
+  found:
+
+  | `agy` found | `sign_in_command` |
+  | --- | --- |
+  | None | `null` |
+  | Your own | `agy` |
+  | Headroom's copy, managed installation | `headroom providers login antigravity` |
+  | Headroom's copy, elsewhere | The copy's quoted path: `AGY_CLI_DISABLE_AUTO_UPDATE=true '<path>'` on Unix; on Windows the bare path, or `& '<path>'` when it needs quoting |
+
+  A managed installation is a server with a nonempty `HEADROOM_INSTALL_ROOT` in
+  its environment. On Unix the `AGY_CLI_DISABLE_AUTO_UPDATE=true` prefix is left
+  off when the command would pass 200 characters.
+- While Headroom's copy is in use, a signed-out row's error is
+  `Not signed in to Antigravity. Run: ` followed by that command, and a copy too
+  old for `usage` reports
+  `Headroom's copy of agy is too old. Run: headroom providers install antigravity`.
 
 Exact rules are in the provider package references for
 [Muse Code](internal/providers/musecode/doc.go) and
@@ -1166,4 +1247,4 @@ To keep them, mount a writable config directory and pass the file inside it
 with `--config`. Mount the directory, not just the file: config edits replace
 the file atomically.
 
-Add read-only credential mounts as needed. Every provider except Antigravity and Muse is enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path. Muse Code and Antigravity run a CLI on the server's computer, and the image contains neither `muse` nor `agy`, so they report no usage there.
+Add read-only credential mounts as needed. Every provider except Antigravity and Muse is enabled by default, so Grok and OpenCode Go only need their credential files made available—for example, mount the `~/.grok` directory, for the same reason as `~/.claude`, so `auth.json` lands at the path configured for the container user (override it with `-e USAGE_PROVIDER_GROK_CREDENTIALS_PATH=...` when the mount path differs). For OpenCode Go, mount a file containing only its key, in the format shown in the systemd sample, rather than the OpenCode database, and set `-e USAGE_PROVIDER_OPENCODEGO_CREDENTIALS_PATH=...` to the mount path. Muse Code and Antigravity run a CLI on the server's computer, and the image contains neither `muse` nor `agy`, so they report no usage there. The image holds only the `usage-server` binary: it has no `headroom` CLI, so Headroom's copy of `agy` can't be installed in it either.

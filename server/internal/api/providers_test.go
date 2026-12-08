@@ -23,7 +23,7 @@ type providerRouteControl struct {
 	set  func(api.ProviderRequest) (api.ProviderChange, error)
 }
 
-func (c providerRouteControl) Providers() []api.Provider { return c.list }
+func (c providerRouteControl) Providers(context.Context) []api.Provider { return c.list }
 func (c providerRouteControl) SetEnabled(_ context.Context, request api.ProviderRequest) (api.ProviderChange, error) {
 	return c.set(request)
 }
@@ -41,10 +41,21 @@ func Test_ProviderRoutes_directory_and_change_wire_shape(t *testing.T) {
 	h := api.NewHandler(api.Options{ProviderControl: control})
 	get := providerResponse(h, "GET", providerDirectory, "", nil)
 	assertStatus(t, get, 200)
-	assertJSON(t, get, `{"providers":[{"id":"codex","name":"Codex","enabled":true,"locked_by":null,"terms":null},{"id":"muse","name":"Muse","enabled":false,"locked_by":null,"terms":{"id":"notice","text":"read","links":[{"label":"Terms","url":"https://example.test"}]}}]}`)
+	assertJSON(t, get, `{"providers":[{"id":"codex","name":"Codex","enabled":true,"locked_by":null,"terms":null,"cli":null},{"id":"muse","name":"Muse","enabled":false,"locked_by":null,"terms":{"id":"notice","text":"read","links":[{"label":"Terms","url":"https://example.test"}]},"cli":null}]}`)
 	put := providerResponse(h, "PUT", museEnabled, `{"enabled":true,"terms_accepted":"notice"}`, nil)
 	assertStatus(t, put, 200)
-	assertJSON(t, put, `{"provider":{"id":"muse","name":"Muse","enabled":true,"locked_by":null,"terms":null},"changed":true,"config_saved":"confirmed"}`)
+	assertJSON(t, put, `{"provider":{"id":"muse","name":"Muse","enabled":true,"locked_by":null,"terms":null,"cli":null},"changed":true,"config_saved":"confirmed"}`)
+}
+
+func Test_ProviderRoutes_directory_reports_the_provider_CLI(t *testing.T) {
+	platform, dir, install := "linux_amd64", "/home/u/.local/share/headroom/tools/antigravity/linux_amd64", "headroom providers install antigravity"
+	control := providerRouteControl{list: []api.Provider{{ID: "antigravity", Name: "Antigravity", CLI: &api.ProviderCLI{
+		Command: "agy", State: "missing", Installable: true, Platform: &platform, InstallDir: &dir, InstallCommand: &install,
+	}}}}
+	h := api.NewHandler(api.Options{ProviderControl: control})
+	get := providerResponse(h, "GET", providerDirectory, "", nil)
+	assertStatus(t, get, 200)
+	assertJSON(t, get, `{"providers":[{"id":"antigravity","name":"Antigravity","enabled":false,"locked_by":null,"terms":null,"cli":{"command":"agy","state":"missing","version":null,"installable":true,"platform":"linux_amd64","install_dir":"/home/u/.local/share/headroom/tools/antigravity/linux_amd64","install_command":"headroom providers install antigravity"}}]}`)
 }
 
 func Test_ProviderRoutes_rejects_invalid_method_media_type_id_or_JSON(t *testing.T) {

@@ -31,6 +31,8 @@ type builtPoller struct {
 	grok   *grok.Provider
 	muse   *muse.Provider
 	names  []string
+	// cli holds, by config ID, each provider that reports its command-line tool.
+	cli map[string]cliReporter
 }
 
 // apiOptions fills the handler fields that come from the providers.
@@ -51,12 +53,12 @@ func buildPollerWithCursorDiscovery(cfg config.Config, discovery *cursor.Discove
 func buildPollerWithDiagnostics(cfg config.Config, discovery *cursor.Discovery, logger *slog.Logger, env []string) (builtPoller, error) {
 	providerPresence := presence.New(presence.Options{Dir: cfg.ProviderPresenceDir, Logger: logger})
 	providerPoller := poller.New(poller.Options{Logger: logger, Presence: providerPresence})
-	built := builtPoller{poller: providerPoller, names: []string{}}
+	built := builtPoller{poller: providerPoller, names: []string{}, cli: map[string]cliReporter{}}
 	for name, providerCfg := range cfg.Providers {
 		id := strings.ToLower(name)
 		_, known := providercatalog.Lookup(id)
 		if providerCfg.Enabled || (known && id != "grok") {
-			if err := built.registerProvider(name, providerCfg, cfg.ResetStateDir, discovery, logger); err != nil {
+			if err := built.registerProvider(name, providerCfg, cfg.ResetStateDir, discovery, logger, env); err != nil {
 				return builtPoller{}, err
 			}
 		}
@@ -84,8 +86,8 @@ func buildPollerWithDiagnostics(cfg config.Config, discovery *cursor.Discovery, 
 	return built, nil
 }
 
-func (b *builtPoller) registerProvider(name string, cfg config.ProviderConfig, resetStateDir string, discovery *cursor.Discovery, logger *slog.Logger) error {
-	provider, err := buildProvider(name, cfg, resetStateDir, logger)
+func (b *builtPoller) registerProvider(name string, cfg config.ProviderConfig, resetStateDir string, discovery *cursor.Discovery, logger *slog.Logger, env []string) error {
+	provider, err := buildProvider(name, cfg, resetStateDir, logger, env)
 	if err != nil {
 		return err
 	}
@@ -108,26 +110,53 @@ func (b *builtPoller) registerProvider(name string, cfg config.ProviderConfig, r
 	if err := b.poller.Register(provider, cfg.Enabled); err != nil {
 		return err
 	}
+	if reporter, ok := provider.(cliReporter); ok {
+		b.cli[strings.ToLower(name)] = reporter
+	}
 	if cfg.Enabled {
 		b.names = append(b.names, provider.Name())
 	}
 	return nil
 }
 
-func managedAccountSignIn(env []string, id string) string {
-	root := ""
-	for _, entry := range env {
-		if key, value, ok := strings.Cut(entry, "="); ok && key == "HEADROOM_INSTALL_ROOT" {
-			root = value
+// lookupEnv reads a variable from env, the last entry winning.
+func lookupEnv(env []string) func(string) string {
+	return func(name string) string {
+		value := ""
+		for _, entry := range env {
+			if key, entryValue, ok := strings.Cut(entry, "="); ok && key == name {
+				value = entryValue
+			}
 		}
+		return value
 	}
-	if root != "" {
+}
+
+// managedInstall reports a managed installation: a nonempty
+// HEADROOM_INSTALL_ROOT in the server's environment.
+func managedInstall(env []string) bool {
+	return lookupEnv(env)("HEADROOM_INSTALL_ROOT") != ""
+}
+
+func managedAccountSignIn(env []string, id string) string {
+	if managedInstall(env) {
 		return "headroom accounts login claude " + id
 	}
 	return ""
 }
 
-func buildProvider(name string, providerCfg config.ProviderConfig, resetStateDir string, logger *slog.Logger) (usage.Provider, error) {
+// managedCopySignIn is the sign-in command for Headroom's copy of a
+// provider's CLI on a managed install, and "" elsewhere.
+func managedCopySignIn(env []string, id string) string {
+	if managedInstall(env) {
+		return "headroom providers login " + id
+	}
+	return ""
+}
+
+// buildProvider constructs one built-in. env is the server's environment; nil
+// keeps the process environment.
+func buildProvider(name string, providerCfg config.ProviderConfig, resetStateDir string, logger *slog.Logger, env []string) (usage.Provider, error) {
 	switch strings.ToLower(name) {
 	case "claude":
 		return claude.New(claude.Options{CredentialsPath: providerCfg.CredentialsPath, Keychain: claudeKeychain(), ResetStateDir: resetStateDir, Logger: logger}), nil
@@ -142,7 +171,11 @@ func buildProvider(name string, providerCfg config.ProviderConfig, resetStateDir
 	case "musecode":
 		return musecode.NewProvider(musecode.Options{CredentialsPath: providerCfg.CredentialsPath}), nil
 	case "antigravity":
-		return antigravity.NewProvider(antigravity.Options{}), nil
+		options := antigravity.Options{CopySignInCommand: managedCopySignIn(env, "antigravity")}
+		if env != nil {
+			options.Environment.Env = lookupEnv(env)
+		}
+		return antigravity.NewProvider(options), nil
 	case "muse":
 		return muse.NewProvider(muse.Options{BrowserCredentials: providerCfg.BrowserCredentials}), nil
 	default:

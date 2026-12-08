@@ -32,6 +32,7 @@ type providerControl struct {
 	buildGrok    func(context.Context, config.ProviderConfig) (usage.Provider, error)
 	edit         func(context.Context, accountconfig.Target, accountconfig.ProviderRequest) (accountconfig.ProviderEdit, error)
 	timeout      time.Duration
+	cli          *cliLookups
 }
 
 func newProviderControl(cfg config.Config, built builtPoller, target accountconfig.Target, opts api.Options) *providerControl {
@@ -39,7 +40,7 @@ func newProviderControl(cfg config.Config, built builtPoller, target accountconf
 	control := &providerControl{
 		mutex: make(chan struct{}, 1), admission: &api.ProviderAdmission{}, automation: opts.Automation,
 		poller: built.poller, target: target, construction: make(map[string]string),
-		logger: logger, timeout: 5 * time.Second, edit: accountconfig.SetProviderEnabled,
+		logger: logger, timeout: 5 * time.Second, edit: accountconfig.SetProviderEnabled, cli: newCLILookups(built.cli),
 		buildGrok: func(ctx context.Context, cfg config.ProviderConfig) (usage.Provider, error) {
 			return grok.NewProviderContext(ctx, grok.Options{CredentialsPath: cfg.CredentialsPath, Logger: logger})
 		},
@@ -55,12 +56,17 @@ func newProviderControl(cfg config.Config, built builtPoller, target accountconf
 	return control
 }
 
-func (c *providerControl) Providers() []api.Provider {
+func (c *providerControl) Providers(ctx context.Context) []api.Provider {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
 	names := c.poller.EnabledNames()
 	entries := providercatalog.All()
 	providers := make([]api.Provider, 0, len(entries))
 	for _, entry := range entries {
 		providers = append(providers, c.provider(entry, slices.Contains(names, entry.Name)))
+	}
+	for i := range providers {
+		providers[i].CLI = c.providerCLI(ctx, providers[i].ID)
 	}
 	return providers
 }
@@ -78,9 +84,20 @@ func (c *providerControl) provider(entry providercatalog.Entry, enabled bool) ap
 	return api.Provider{ID: entry.ID, Name: entry.Name, Enabled: enabled, LockedBy: lockedBy, Terms: api.ProviderNotice(entry.Terms)}
 }
 
-func (c *providerControl) SetEnabled(ctx context.Context, input api.ProviderRequest) (change api.ProviderChange, err error) {
+// SetEnabled commits the change under the provider mutex, then reports the
+// provider's tool with what is left of the same deadline.
+func (c *providerControl) SetEnabled(ctx context.Context, input api.ProviderRequest) (api.ProviderChange, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	change, err := c.setEnabled(ctx, input)
+	if err != nil {
+		return change, err
+	}
+	change.Provider.CLI = c.providerCLI(ctx, input.ID)
+	return change, nil
+}
+
+func (c *providerControl) setEnabled(ctx context.Context, input api.ProviderRequest) (change api.ProviderChange, err error) {
 	select {
 	case <-ctx.Done():
 		return api.ProviderChange{}, accountconfig.ErrConfigBusy

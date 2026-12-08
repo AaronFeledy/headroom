@@ -29,7 +29,8 @@ branding cleanup.
   Windows credential-helper sources used by Headroom packages.
 - `server/` — Go usage API, provider integrations, configuration, and
   Dockerfile. `server/app` is the shared runtime used by `headroom serve` and
-  the retained `usage-server` shim.
+  the retained `usage-server` shim. `server/providercli` is the public,
+  read-only package that finds a provider's CLI; the manager imports it too.
 - `tests/windows/` — Linux-runnable C# lifecycle and browser fixtures.
 - `.github/workflows/headroom-packages.yml` — reusable five-desktop/six-CLI package and
   release gate used by PR and release entry workflows.
@@ -166,7 +167,18 @@ then poller lock. The disable guard for default Claude and ChatGPT reads pending
 authorization with the store lock held; armed, in-progress, or unverifiable
 state refuses the change. The arm handler shares admission; the disable owns it
 exclusively. The server applies the runtime change inside the config file lock
-after validation and any visible replacement.
+after validation and any visible replacement. Each directory entry, and the
+PUT reply's `provider`, carries an additive `cli` object for the server's own
+platform and environment: `command`, `state` (`missing`, `present`, or
+`managed`), `version`, `installable`, `platform`, `install_dir`, and
+`install_command`. It is `null` for a provider with no CLI descriptor (every one
+but Antigravity). `install_command` is `headroom providers install <id>` only
+when `installable` and the server's environment has a nonempty
+`HEADROOM_INSTALL_ROOT`. The lookup only reads, never runs under the provider
+mutex or the config lock, runs at most once per provider at a time, and is
+bounded by the request's deadline (five seconds for the GET, what is left of the
+PUT's context): on timeout the entry carries `"cli": null`, and a committed
+toggle is still reported as committed.
 
 Constructors for built-ins registered while off do no I/O; Claude resolves the
 system Keychain account on its first read. Grok is constructed only when enabled,
@@ -262,11 +274,15 @@ do not add them without an explicit task.
 Full rules, source names, sign-in guidance, and the upstream contract test are
 in `server/internal/providers/opencodego/doc.go`.
 
-Muse Code and Antigravity read usage only by running the user's own CLI through
+Muse Code and Antigravity read usage only by running a CLI through
 `server/internal/clirun`: fixed arguments, no terminal, capped output, no
-`USAGE_AUTH_TOKEN` in the child's environment, and the process tree killed on
-timeout. Never open, decode, refresh, or send either
-product's token, call their HTTP APIs, or log or return CLI stderr. Both poll
+`USAGE_AUTH_TOKEN`, `HEADROOM_AUTH_TOKEN`, or `HEADROOM_AUTH_TOKEN_FILE` in the
+child's environment, and the process tree killed on timeout. The CLI is the
+user's own or, for Antigravity when none is found, Headroom's private copy.
+Acquiring that copy is a separate, credential-free download done only by the
+manager, never by the server. Never open, decode,
+refresh, or send either product's token, call their HTTP APIs, or log or return
+CLI stderr. Both poll
 five to thirty minutes apart and report every failure as `FailureOther`, so a
 failed run is never retried within seconds; a failure after the process started
 sets `FetchFailure.Responded`, so a manual refresh cannot start another run
@@ -300,6 +316,51 @@ without starting a conversation (CLI 1.5.22 or newer required), with
 `BROWSER` so a failed sign-in cannot open a browser; Windows has none. Gemini
 maps to `session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and
 other groups to `session_<slug>`/`weekly_<slug>`; disabled buckets are omitted.
+The same run applies to the user's own `agy` and to Headroom's copy. Headroom
+does not redistribute `agy`: the user's computer downloads Google's unmodified
+release from the manifest Google's own installer uses, checks Google's sha512,
+and neither modifies nor runs it while installing. Never say Google endorses
+this or call the manifest endpoint a documented API.
+
+`server/providercli` resolves `agy` on every poll: the fixed locations
+(`~/.local/bin/agy`, `/opt/homebrew/bin/agy`, `/usr/local/bin/agy`; on Windows
+`%LOCALAPPDATA%\agy\bin\agy.exe`), then `PATH`, then Headroom's copy. A hit
+that resolves inside Headroom's own folder is not the user's own, and the user's
+own always wins. The copy lives in `<root>/tools/antigravity/<platform key>/`,
+where `<root>` is an absolute `HEADROOM_INSTALL_ROOT`, else
+`%LOCALAPPDATA%\Headroom` on Windows, `~/Library/Application Support/Headroom`
+on macOS, and elsewhere an absolute `$XDG_DATA_HOME/headroom`, then
+`~/.local/share/headroom`. Relative overrides are ignored so the server and the
+CLI agree. `active.json` names a slot under `versions/` that holds the
+executable and `.install-complete.json`. The copy is read, and written, only
+where no other user could replace a path component.
+`providercli.CheckAncestors`, called by the reader on every lookup and by the
+installer first, requires each directory from the filesystem root down to
+`<root>` to be a real directory, not a symlink, owned by root or the current
+user, with no group or other write bit unless it is a root-owned sticky
+directory. That is the rule `server/internal/sshaccess` applies to the SSH
+socket's directories; Windows checks reparse points, owner, and DACL instead.
+On macOS the rules read owner and mode bits only and do not examine extended
+ACLs, as the manager's private-storage check also does not.
+From `tools` down the reader requires real directories and regular files owned
+by the current user with no group or other write bit (read bits are tolerated)
+and the owner's execute bit on the executable. A copy that fails either rule is
+invisible: never weaken them, for example for group-writable folders, and never
+make the reader repair anything. A size that differs from the record keeps the
+copy usable with its version unknown. Sign-in has four cases: no `agy` reports
+`sign_in_command` null and `Antigravity CLI (agy) not found.`; the user's own
+reports `agy`; Headroom's copy on a managed install (nonempty
+`HEADROOM_INSTALL_ROOT` in the server's environment) reports
+`headroom providers login antigravity`; Headroom's copy elsewhere reports
+`providercli.SignInCommand`'s path form. The credential epoch is the binary path
+for the user's own `agy` and the platform folder for the copy, so an update
+keeps last-good meters and `resets_at`. The package creates, writes, locks,
+downloads, and starts nothing, imports no `net/http`, and names no download host
+or manifest URL. Keep every HTTP client, download, extraction, lock, and write
+path for the copy out of the server module, and never add a route, SSH forward,
+`SshTransport::allowsRequest` entry, IPC request, or `usage-server` mode that
+lets a client start an install. `agy` is started in exactly two places: the
+provider's `usage --json` through `clirun`, and `headroom providers login`.
 
 Muse is disabled by default and stays opt-in (`providers.muse.enabled`):
 muse.ai's Terms (effective 2026-11-17) forbid reverse engineering and bulk
@@ -614,7 +675,11 @@ native package validation, tag creation, and publication are automated. The
 release resolver is read-only; only the final gated job may create or verify the
 tag at the initiating commit and publish. Historical v1.x release records and
 tags remain, but their binary assets were retired after v2.0.0. Never publish a
-tag or release during local validation.
+tag or release during local validation. The server, manager, and desktop parts
+of the Antigravity CLI install ship in the same release: the server reports the
+`headroom providers install antigravity` and
+`headroom providers login antigravity` commands, which exist only with the
+manager part. Do not dispatch a release while only some of them are on `main`.
 
 The `Release` resolver derives the next tag and the release notes from
 Conventional Commit headers on `main` since the previous tag, via
