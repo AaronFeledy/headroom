@@ -143,7 +143,9 @@ func usableFile(name string) bool {
 
 // insideCopy reports whether hit is, or leads to, an executable in Headroom's
 // folder for the tool. File identity decides, so a symlink, junction, hard link,
-// or another spelling of either path all count.
+// or another spelling of either path all count. Inside that folder only real
+// directories and regular files are compared and no link is followed, so a link
+// planted there can never make a binary elsewhere look like the copy.
 func insideCopy(hit, toolDir string) bool {
 	if toolDir == "" {
 		return false
@@ -152,7 +154,7 @@ func insideCopy(hit, toolDir string) bool {
 		return true
 	}
 	target, err := os.Stat(hit)
-	if err != nil {
+	if err != nil || !realDir(filepath.Dir(toolDir)) || !realDir(toolDir) {
 		return false
 	}
 	platforms, err := os.ReadDir(toolDir)
@@ -161,20 +163,32 @@ func insideCopy(hit, toolDir string) bool {
 	}
 	for _, platform := range platforms[:min(len(platforms), maxScanned)] {
 		versions := filepath.Join(toolDir, platform.Name(), VersionsDir)
+		if !platform.IsDir() || !realDir(versions) {
+			continue
+		}
 		slots, err := os.ReadDir(versions)
 		if err != nil {
 			continue
 		}
 		for _, slot := range slots[:min(len(slots), maxScanned)] {
+			if !slot.IsDir() {
+				continue
+			}
 			for _, name := range []string{unixExecutable, windowsExecutable} {
-				info, err := os.Stat(filepath.Join(versions, slot.Name(), name))
-				if err == nil && os.SameFile(target, info) {
+				info, err := os.Lstat(filepath.Join(versions, slot.Name(), name))
+				if err == nil && info.Mode().IsRegular() && os.SameFile(target, info) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// realDir reports whether name is a directory and not a link to one.
+func realDir(name string) bool {
+	info, err := os.Lstat(name)
+	return err == nil && info.IsDir()
 }
 
 // maxScanned bounds the folders insideCopy reads at each level; the installer
