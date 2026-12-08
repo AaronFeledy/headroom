@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
@@ -25,9 +26,12 @@ func newFixture(t *testing.T) fixture {
 	home := providerclitest.TempHome(t)
 	env := map[string]string{}
 	root := filepath.Join(home, ".local", "share", "headroom")
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		env["LOCALAPPDATA"] = filepath.Join(home, "AppData", "Local")
 		root = filepath.Join(home, "AppData", "Local", "Headroom")
+	case "darwin":
+		root = filepath.Join(home, "Library", "Application Support", "Headroom")
 	}
 	platform, ok := providercli.PlatformFor(runtime.GOOS, "amd64", false, 4096)
 	if !ok {
@@ -162,6 +166,19 @@ func expectInvisible(t *testing.T, search providercli.Search) {
 	if state := search.Status().State; state != "missing" {
 		t.Fatalf("Status().State = %q, want missing", state)
 	}
+}
+
+// level is the folder n steps below home on the way to the data root:
+// .local then .local/share on Linux, Library then Library/Application Support
+// on macOS.
+func (f fixture) level(t *testing.T, n int) string {
+	t.Helper()
+	relative, err := filepath.Rel(f.home, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(relative, string(filepath.Separator))
+	return filepath.Join(append([]string{f.home}, parts[:n]...)...)
 }
 
 func expectFound(t *testing.T, search providercli.Search, want providercli.Found) {

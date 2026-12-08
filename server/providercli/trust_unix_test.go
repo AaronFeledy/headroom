@@ -39,7 +39,7 @@ func TestAncestorRuleHidesCopy(t *testing.T) {
 			}
 			f := newFixture(t)
 			copy := f.writeCopy(t, "1.5.26")
-			above := filepath.Join(f.home, ".local")
+			above := f.level(t, 1)
 			chmod(t, above, tc.mode)
 
 			expectInvisible(t, f.search)
@@ -52,7 +52,7 @@ func TestAncestorRuleHidesCopy(t *testing.T) {
 	t.Run("symlink", func(t *testing.T) {
 		f := newFixture(t)
 		copy := f.writeCopy(t, "1.5.26")
-		share := filepath.Join(f.home, ".local", "share")
+		share := f.level(t, 2)
 		real := share + "-real"
 		if err := os.Rename(share, real); err != nil {
 			t.Fatal(err)
