@@ -25,6 +25,12 @@ public:
     // While set, a directory read waits for releaseDirectory().
     bool holdDirectory = false;
     QPointer<QTcpSocket> heldDirectory;
+    // While set, a usage read waits for releaseUsage().
+    bool holdUsage = false;
+    QPointer<QTcpSocket> heldUsage;
+    // The answer to the next refresh POSTs.
+    int refreshStatus = 202;
+    QByteArray refreshBody = R"({"status":"accepted","retry_after_seconds":1})";
 
     ProviderServer() {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -61,11 +67,12 @@ public:
                         }
                     } else if (method == "POST" && path == "/api/v1/usage/refresh") {
                         ++refreshes;
-                        status = 202; body = R"({"status":"accepted"})";
+                        status = refreshStatus; body = refreshBody;
                     } else if (path == "/api/v1/health") {
                         body = R"({"status":"ok","version":"fixture","providers":[]})";
                     } else if (path == "/api/v1/usage") {
                         ++usageReads;
+                        if (holdUsage) { heldUsage = socket; return; }
                         body = TestUsage::snapshot();
                     } else { status = 404; body = "{}"; }
                     socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Type: application/json\r\nContent-Length: "
@@ -91,6 +98,15 @@ public:
     }
 
     QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
+    void releaseUsage() {
+        holdUsage = false;
+        if (!heldUsage) return;
+        const auto body = TestUsage::snapshot();
+        heldUsage->write("HTTP/1.1 200 Fixture\r\nContent-Type: application/json\r\nContent-Length: "
+            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        heldUsage->disconnectFromHost();
+        heldUsage.clear();
+    }
     // Answers the held read with the directory as it was when the read arrived.
     void releaseDirectory(const QJsonObject &answer) {
         if (!heldDirectory) return;
@@ -128,7 +144,8 @@ QJsonObject cliEntry(const QString &state, const QString &platform, const QStrin
                      bool installable = true, bool command = true) {
     return {{"command", "agy"}, {"state", state},
         {"version", state == "managed" ? QJsonValue("1.5.26") : QJsonValue(QJsonValue::Null)},
-        {"installable", installable}, {"platform", platform}, {"install_dir", installDir},
+        {"installable", installable}, {"platform", platform.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(platform)},
+        {"install_dir", installDir},
         {"install_command", command ? QJsonValue("headroom providers install antigravity") : QJsonValue(QJsonValue::Null)}};
 }
 
@@ -427,45 +444,50 @@ private slots:
     }
 
     void cliRowFollowsModeAndInstaller_data() {
-        QTest::addColumn<QString>("mode"); QTest::addColumn<QString>("state"); QTest::addColumn<bool>("host");
+        QTest::addColumn<QString>("mode"); QTest::addColumn<QString>("state"); QTest::addColumn<QString>("platform");
         QTest::addColumn<bool>("installable"); QTest::addColumn<bool>("command"); QTest::addColumn<bool>("gate");
         QTest::addColumn<bool>("enabled"); QTest::addColumn<QString>("step"); QTest::addColumn<QString>("note");
         QTest::addColumn<bool>("showsCommand");
         const QString here = "agy isn't installed on this computer.";
         const QString copy = "Using Headroom's copy of agy 1.5.26.";
-        QTest::newRow("owned-missing") << "owned" << "missing" << true << true << true << true << true << "install" << here << false;
-        QTest::newRow("owned-managed") << "owned" << "managed" << true << true << true << true << true << "update" << copy << false;
-        QTest::newRow("attached-missing") << "attached" << "missing" << true << true << true << true << true << "install" << here << false;
-        QTest::newRow("attached-not-installable") << "attached" << "missing" << true << false << false << true << true << "guide"
+        QTest::newRow("owned-missing") << "owned" << "missing" << "host" << true << true << true << true << "install" << here << false;
+        QTest::newRow("owned-managed") << "owned" << "managed" << "host" << true << true << true << true << "update" << copy << false;
+        QTest::newRow("attached-missing") << "attached" << "missing" << "host" << true << true << true << true << "install" << here << false;
+        QTest::newRow("attached-not-installable") << "attached" << "missing" << "host" << false << false << true << true << "guide"
             << "agy isn't installed on this computer. Google doesn't publish it for this computer, so Headroom can't install it." << false;
-        QTest::newRow("foreign-platform") << "attached" << "missing" << false << true << true << true << true << "guide"
+        QTest::newRow("foreign-platform") << "attached" << "missing" << "foreign" << true << true << true << true << "guide"
             << "agy isn't installed on the computer running the server. To install Headroom's copy, run this there:" << true;
-        QTest::newRow("foreign-platform-no-command") << "attached" << "missing" << false << true << false << true << true << "guide"
+        QTest::newRow("foreign-platform-no-command") << "attached" << "missing" << "foreign" << true << false << true << true << "guide"
             << "agy isn't installed on the computer running the server." << false;
-        QTest::newRow("installer-unavailable") << "attached" << "missing" << true << true << true << false << true << "guide"
+        QTest::newRow("installer-unavailable") << "attached" << "missing" << "host" << true << true << false << true << "guide"
             << "agy isn't installed on this computer. To install Headroom's copy, run this in a terminal:" << true;
-        QTest::newRow("installer-unavailable-managed") << "attached" << "managed" << true << true << true << false << true << ""
+        QTest::newRow("installer-unavailable-managed") << "attached" << "managed" << "host" << true << true << false << true << ""
             << copy << false;
-        QTest::newRow("remote-missing") << "remote" << "missing" << true << true << true << true << true << "guide"
+        QTest::newRow("remote-missing") << "remote" << "missing" << "host" << true << true << true << true << "guide"
             << "agy isn't installed on the server. To install Headroom's copy, run this there:" << true;
-        QTest::newRow("remote-managed") << "remote" << "managed" << true << true << true << true << true << ""
+        QTest::newRow("remote-managed") << "remote" << "managed" << "host" << true << true << true << true << ""
             << "Using Headroom's copy of agy 1.5.26 on the server." << false;
-        QTest::newRow("ssh-missing-without-command") << "ssh" << "missing" << true << true << false << true << true << "guide"
+        QTest::newRow("ssh-missing-without-command") << "ssh" << "missing" << "host" << true << false << true << true << "guide"
             << "agy isn't installed on the server." << false;
-        QTest::newRow("capture") << "capture" << "missing" << true << true << true << true << true << "guide"
+        QTest::newRow("capture") << "capture" << "missing" << "host" << true << true << true << true << "guide"
             << "agy isn't installed on this computer. To install Headroom's copy, run this in a terminal:" << true;
-        QTest::newRow("present") << "attached" << "present" << true << true << true << true << true << "" << "" << false;
-        QTest::newRow("provider-off") << "attached" << "missing" << true << true << true << true << false << "" << "" << false;
+        // A server without a published platform reports none; the bundled one is still on this computer.
+        QTest::newRow("owned-no-platform") << "owned" << "missing" << "none" << false << false << true << true << "guide"
+            << "agy isn't installed on this computer. Google doesn't publish it for this computer, so Headroom can't install it." << false;
+        QTest::newRow("attached-no-platform") << "attached" << "missing" << "none" << false << false << true << true << "guide"
+            << "agy isn't installed on the computer running the server." << false;
+        QTest::newRow("present") << "attached" << "present" << "host" << true << true << true << true << "" << "" << false;
+        QTest::newRow("provider-off") << "attached" << "missing" << "host" << true << true << true << false << "" << "" << false;
     }
     void cliRowFollowsModeAndInstaller() {
-        QFETCH(QString, mode); QFETCH(QString, state); QFETCH(bool, host); QFETCH(bool, installable);
+        QFETCH(QString, mode); QFETCH(QString, state); QFETCH(QString, platform); QFETCH(bool, installable);
         QFETCH(bool, command); QFETCH(bool, gate); QFETCH(bool, enabled); QFETCH(QString, step); QFETCH(QString, note);
         QFETCH(bool, showsCommand);
         QVERIFY(TlsFixture::selectNativeTestBackend());
         Installer installer;
         installer.open = gate;
         const auto installDir = installer.installDir("installed");
-        const auto directory = cliDirectory(cliEntry(state, host ? hostPlatform() : foreignPlatform(), installDir, installable, command), enabled);
+        const auto directory = cliDirectory(cliEntry(state, platform == "host" ? hostPlatform() : platform == "foreign" ? foreignPlatform() : QString(), installDir, installable, command), enabled);
         ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
         server.directory = directory;
         QTemporaryDir dir;
@@ -651,6 +673,67 @@ private slots:
         QCOMPARE(server.reads.size(), reads + 2);
         QCOMPARE(server.refreshes, 1);
         for (const auto &note : notes) QVERIFY2(!note.contains("doesn't see it"), qPrintable(note));
+    }
+
+    void succeededInstallOwesOneRefresh_data() {
+        QTest::addColumn<QString>("blocker");
+        QTest::newRow("usage-in-flight") << "usage";
+        QTest::newRow("rate-limited") << "limited";
+        QTest::newRow("connection-changed") << "connection";
+    }
+    void succeededInstallOwesOneRefresh() {
+        QFETCH(QString, blocker);
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        ProviderServer other; QVERIFY(other.listen(QHostAddress::LocalHost));
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("wait")));
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        QTRY_VERIFY(!controller.state()["loading"].toBool());
+        controller.requestProviderCliInstall("antigravity");
+        controller.confirmProviderCliInstall();
+        QTRY_COMPARE(controller.providerCliInstall()["status_text"].toString(), QStringLiteral("Downloading agy… 50 of 127 MB"));
+        if (blocker == "limited") {
+            server.refreshStatus = 429;
+            server.refreshBody = R"({"error":"refresh rate limited","retry_after_seconds":2})";
+            controller.requestRefresh();
+            QTRY_COMPARE(server.refreshes, 1);
+            QTRY_VERIFY(controller.refreshStatus()["retrySeconds"].toInt() > 0);
+            QTRY_VERIFY(!controller.state()["loading"].toBool());
+            server.refreshStatus = 202;
+            server.refreshBody = R"({"status":"accepted","retry_after_seconds":1})";
+        } else {
+            server.holdUsage = true;
+            const auto usageReads = server.usageReads;
+            controller.refresh();
+            QTRY_COMPARE(server.usageReads, usageReads + 1);
+        }
+        const int before = server.refreshes;
+        QSignalSpy finished(installer.service.get(), &ToolInstallService::finished);
+        installer.release();
+        QVERIFY(finished.wait(10000));
+        QCOMPARE(controller.providerCliInstall()["state"].toString(), QStringLiteral("succeeded"));
+        QTest::qWait(200);
+        // Nothing can be sent yet.
+        QCOMPARE(server.refreshes, before);
+        if (blocker == "connection") {
+            QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", other.url()}}).isEmpty());
+            server.releaseUsage();
+            QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+            QTest::qWait(2500);
+            QCOMPARE(server.refreshes, before);
+            QCOMPARE(other.refreshes, 0);
+            return;
+        }
+        server.releaseUsage();
+        QTRY_COMPARE_WITH_TIMEOUT(server.refreshes, before + 1, 5000);
+        QTest::qWait(2500);
+        QCOMPARE(server.refreshes, before + 1);
     }
 
     void finishedInstallRechecksTheServer_data() {

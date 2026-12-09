@@ -102,6 +102,7 @@ void Controller::clearProviderDirectory() {
     m_providerUsageWanted = false;
     m_cliConsent.reset();
     m_cliAwaitingDirectory.clear();
+    m_cliRefreshOwed = false;
     m_cliUnseen.clear();
     m_providerCliNotes.clear();
     // A helper still running for the previous connection runs out unseen and is dismissed when it ends.
@@ -227,7 +228,8 @@ QVariantMap Controller::providerCliRow(const ProviderDirectory::Entry &entry) co
     const auto state = cli.value("state").toString();
     if (!entry.enabled || (state != QStringLiteral("missing") && state != QStringLiteral("managed"))) return {};
     const bool local = m_mode == QStringLiteral("local");
-    const bool here = local && platformIsThisComputer(cli.value("platform").toString());
+    // The bundled server runs here whatever platform it reports; an attached one may be in WSL.
+    const bool here = local && (m_server.ownsProcess() || platformIsThisComputer(cli.value("platform").toString()));
     const bool offered = providerCliOffered(entry);
     const QString where = here ? QStringLiteral("on this computer")
         : local ? QStringLiteral("on the computer running the server") : QStringLiteral("on the server");
@@ -356,7 +358,10 @@ void Controller::finishProviderCliInstall() {
     if (m_toolInstaller->state() == QStringLiteral("succeeded")) m_cliAwaitingDirectory = m_cliInstallId;
     requestProviderDirectory();
     if (earlierRead) m_providerDirectoryWanted = true;
-    if (m_toolInstaller->state() == QStringLiteral("succeeded")) requestRefresh();
+    if (m_toolInstaller->state() == QStringLiteral("succeeded")) {
+        m_cliRefreshOwed = true;
+        sendOwedRefresh();
+    }
 }
 
 void Controller::finishProviderRequest(QNetworkReply *reply, const QString &id, quint64 directoryRead) {

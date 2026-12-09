@@ -214,6 +214,7 @@ private:
     bool providerCliOffered(const ProviderDirectory::Entry &entry) const;
     QVariantMap providerCliRow(const ProviderDirectory::Entry &entry) const;
     void finishProviderCliInstall();
+    void sendOwedRefresh();
     QNetworkRequest backendRequest(const QUrl &url, const ServerConnection &transport) const;
     QNetworkAccessManager *transportNetwork();
     void guardReply(QNetworkReply *reply, const ServerConnection &transport, int deadlineMs, qint64 maximumBytes);
@@ -289,6 +290,8 @@ private:
     // numbered after m_cliAwaitingAfter, which was sent once the helper had finished.
     quint64 m_providerDirectoryReads = 0, m_cliAwaitingAfter = 0;
     QString m_cliAwaitingDirectory;
+    // A successful install wants one reading; sent as soon as a refresh is allowed.
+    bool m_cliRefreshOwed = false;
     QSet<QString> m_cliUnseen;
     QHash<QString, QString> m_providerCliNotes;
     bool m_backendOutage = false;

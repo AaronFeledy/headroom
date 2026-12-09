@@ -391,9 +391,10 @@ from another desktop or the CLI appears the next time Settings opens.
 
 Antigravity's limits come from Google's `agy` CLI on the server's computer. While
 Antigravity is on, the server reports whether it found one, and the row adds a
-note. *Where* is **on this computer** (Local mode, server on this operating
-system), **on the computer running the server** (Local mode, another operating
-system, such as a Windows desktop attached to a server in WSL), or
+note. *Where* is **on this computer** (Local mode, Headroom's own server or a
+server on this operating system), **on the computer running the server** (Local
+mode, an attached server on another operating system or one that reports no
+platform, such as a Windows desktop attached to a server in WSL), or
 **on the server** (SSH and HTTP(S)).
 
 | Server reports | Row shows |
@@ -458,16 +459,18 @@ unknown), **Unpacking…**, and **Finishing…**. A result stays until **Done**,
 | agy wasn't installed. Nothing was changed. Try again. | Any other failure. A failure never replaces a copy that was already installed. |
 | The installer stopped before reporting a result, so the outcome is unknown. Headroom is checking whether agy is installed. | The helper ended without a final line, sent something outside its protocol, was stopped 3 seconds after an unanswered **Cancel**, or ran past 50 minutes. Headroom asks the server again and never claims nothing changed. |
 
-After a success Headroom reloads the provider list and asks for a reading; after
-any other result it reloads the list only. Following a first install the row
-becomes **Not found**, **Needs sign-in** with `headroom providers login
-antigravity` to copy, or **Connected** when an `agy` sign-in already exists. The
-first reading can take a minute or two. After an update the previous reading
-stays until the server's next Antigravity run. A provider list that was already
-loading when the installer finished was answered before the switch, so Headroom
-loads it again afterwards and only that later answer counts. If it still reports
-`missing` after a success, the note reads **agy was installed on this computer,
-but this server doesn't see it. It may be running somewhere else.**
+After a success Headroom reloads the provider list and asks for a reading; if a
+reading is already in progress or refreshes are briefly rate limited, it asks
+once as soon as that allows. After any other result it reloads the list only.
+Following a first install the row becomes **Not found**, **Needs sign-in** with
+`headroom providers login antigravity` to copy, or **Connected** when an `agy`
+sign-in already exists. The first reading can take a minute or two. After an
+update the previous reading stays until the server's next Antigravity run. A
+provider list that was already loading when the installer finished was answered
+before the switch, so Headroom loads it again afterwards and only that later
+answer counts. If it still reports `missing` after a success, the note reads
+**agy was installed on this computer, but this server doesn't see it. It may be
+running somewhere else.**
 
 An install belongs to the connection it was confirmed on. Switch servers while
 it runs and the helper finishes unseen: the new connection's row shows no
