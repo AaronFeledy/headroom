@@ -210,7 +210,7 @@ func (p *Provider) fetchWithToken(ctx context.Context, data usage.UsageData, cre
 		data.Error = strPtr(fmt.Sprintf("Grok billing request failed (%d). Try again later.", billingResp.StatusCode))
 		return data, nil
 	}
-	body, readErr := io.ReadAll(billingResp.Body)
+	body, readErr := io.ReadAll(io.LimitReader(billingResp.Body, 4<<20))
 	if readErr != nil {
 		data.FetchFailure = usage.TransportFailure(readErr)
 		if closeErr := drainAndClose(billingResp); closeErr != nil {

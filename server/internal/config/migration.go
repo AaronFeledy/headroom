@@ -22,7 +22,7 @@ type configMigration struct {
 }
 
 func (m configMigration) resolve(flags flagValues, envList []string) (string, error) {
-	env := parseEnv(envList)
+	env := parseEnvForOS(m.goos, envList)
 	path := env["USAGE_CONFIG"]
 	explicit := path != ""
 	if flags.Set["config"] {

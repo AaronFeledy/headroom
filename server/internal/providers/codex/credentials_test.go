@@ -177,3 +177,44 @@ func readFile(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+func Test_Credentials_removal_clears_loaded_state_and_rediscovers_fallback(t *testing.T) {
+	home := t.TempDir()
+	codexPath := filepath.Join(home, ".codex", "auth.json")
+	openCodePath := filepath.Join(home, ".local", "share", "opencode", "auth.json")
+	writeFile(t, codexPath, `{"tokens":{"access_token":"codex-token","refresh_token":"r","account_id":"acct"}}`)
+
+	client := New(Options{
+		Discovery: DiscoveryOptions{
+			HomeDir:          home,
+			OpenCodeAuthPath: openCodePath,
+			Env:              map[string]string{},
+			WSLAuthPath:      func(context.Context) (string, error) { return "", nil },
+		},
+	})
+	if _, err := client.store.Current(context.Background()); err != nil {
+		t.Fatalf("initial load failed: %v", err)
+	}
+	if err := os.Remove(codexPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// After removal with no fallback, Fetch must report signed_out (not stale signed_in).
+	data, err := client.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch error = %v", err)
+	}
+	if data.Auth.State != "signed_out" || data.Auth.SignInCommand == nil {
+		t.Fatalf("removed credentials reported auth = %+v, want signed_out with sign_in_command", data.Auth)
+	}
+
+	// Once a fallback OpenCode file appears, Current rediscovers it without restart.
+	writeFile(t, openCodePath, `{"openai":{"access":"opencode-token","refresh":"r2","accountId":"acct2","expires":4102444800000}}`)
+	creds, err := client.store.Current(context.Background())
+	if err != nil {
+		t.Fatalf("rediscovery failed: %v", err)
+	}
+	if creds.AccessToken != "opencode-token" || creds.Source != CredentialSourceOpenCode {
+		t.Fatalf("rediscovered creds = %+v, want opencode-token from OpenCode", creds)
+	}
+}

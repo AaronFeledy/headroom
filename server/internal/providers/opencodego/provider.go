@@ -201,10 +201,13 @@ func (p *Provider) send(ctx context.Context, creds credential) (*http.Response, 
 }
 
 // keepCredentialHost never follows a redirect away from the usage origin, so a
-// bearer token cannot be carried to another host.
+// bearer token cannot be carried to another host, and preserves Go's 10-hop cap.
 func keepCredentialHost(request *http.Request, via []*http.Request) error {
 	if len(via) == 0 {
 		return nil
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
 	}
 	origin := via[0].URL
 	if request.URL.Scheme != origin.Scheme || request.URL.Host != origin.Host {

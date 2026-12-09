@@ -6,7 +6,7 @@ import (
 )
 
 func DefaultPath(goos string, env []string) (string, error) {
-	base, err := configBase(goos, parseEnv(env))
+	base, err := configBase(goos, parseEnvForOS(goos, env))
 	if err != nil {
 		return "", err
 	}

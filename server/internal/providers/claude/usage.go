@@ -54,7 +54,7 @@ func (e statusError) message() string {
 	if e.statusCode == http.StatusTooManyRequests {
 		return "Rate limited. Will retry."
 	}
-	return fmt.Sprintf("API error (%d): %s", e.statusCode, e.body)
+	return fmt.Sprintf("API error (%d)", e.statusCode)
 }
 
 func parseUsageResponse(body []byte, subscription *string) (usage.UsageData, error) {

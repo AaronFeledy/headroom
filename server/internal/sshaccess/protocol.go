@@ -195,6 +195,8 @@ func doRequest(ctx context.Context, home string, request requestFrame) (int, []b
 	requestTimeout := 10 * time.Second
 	if request.Method == http.MethodPost && (request.Path == "/api/v1/providers/codex/reset" || request.Path == "/api/v1/providers/claude/reset") {
 		requestTimeout = 70 * time.Second
+	} else if request.Method == http.MethodPut && (request.Path == "/api/v1/providers/cursor/credentials" || request.Path == "/api/v1/providers/grok/credentials" || request.Path == "/api/v1/providers/muse/credentials") {
+		requestTimeout = 95 * time.Second
 	}
 	client := &http.Client{Transport: transport, Timeout: requestTimeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return errors.New("redirect disabled")

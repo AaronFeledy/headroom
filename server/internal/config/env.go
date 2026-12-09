@@ -1,12 +1,22 @@
 package config
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+)
 
 func parseEnv(env []string) map[string]string {
+	return parseEnvForOS(runtime.GOOS, env)
+}
+
+func parseEnvForOS(goos string, env []string) map[string]string {
 	vars := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, found := strings.Cut(entry, "=")
 		if found {
+			if goos == "windows" {
+				key = strings.ToUpper(key)
+			}
 			vars[key] = value
 		}
 	}

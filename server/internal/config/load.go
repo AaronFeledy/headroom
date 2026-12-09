@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strconv"
@@ -108,8 +109,15 @@ func ReadRegularFile(path string) ([]byte, error) {
 }
 
 func parseFlags(args []string) (flagValues, error) {
+	return parseFlagsWithOutput(args, nil)
+}
+
+func parseFlagsWithOutput(args []string, output io.Writer) (flagValues, error) {
 	values := flagValues{Set: map[string]bool{}}
 	fs := flag.NewFlagSet("usage-server", flag.ContinueOnError)
+	if output != nil {
+		fs.SetOutput(output)
+	}
 	fs.StringVar(&values.ConfigPath, "config", "", "path to config.yaml")
 	fs.StringVar(&values.ListenAddr, "listen-addr", "", "address for the HTTP server")
 	fs.StringVar(&values.AuthToken, "auth-token", "", "optional bearer token")
@@ -125,6 +133,16 @@ func parseFlags(args []string) (flagValues, error) {
 	}
 	fs.Visit(func(f *flag.Flag) { values.Set[f.Name] = true })
 	return values, nil
+}
+
+// IsNonServingArgs reports whether args select a flag mode that does not bind
+// or run a managed server (--help, --check-config, or --desktop-session).
+func IsNonServingArgs(args []string) bool {
+	values, err := parseFlagsWithOutput(args, io.Discard)
+	if errors.Is(err, flag.ErrHelp) {
+		return true
+	}
+	return err == nil && (values.CheckConfig || values.DesktopSession)
 }
 
 func applyYAML(data []byte, path string, cfg *Config) error {
@@ -205,6 +223,9 @@ func applyEnv(env map[string]string, cfg *Config) error {
 func applyProviderEnv(env map[string]string, cfg *Config) error {
 	for key, value := range env {
 		if strings.HasPrefix(key, "USAGE_PROVIDER_") && strings.HasSuffix(key, "_BROWSER_CREDENTIALS") {
+			if value == "" {
+				continue
+			}
 			name := providerNameFromEnv(key, "USAGE_PROVIDER_", "_BROWSER_CREDENTIALS")
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {
@@ -215,6 +236,9 @@ func applyProviderEnv(env map[string]string, cfg *Config) error {
 			cfg.Providers[name] = current
 		}
 		if providerEnabledEnv(key) {
+			if value == "" {
+				continue
+			}
 			name := providerNameFromEnv(key, providerEnvPrefix, providerEnabledSuffix)
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {

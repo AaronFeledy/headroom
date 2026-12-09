@@ -39,6 +39,7 @@ func (p *Poller) Run(ctx context.Context, interval time.Duration) error {
 		p.serviceCtx = nil
 		p.mu.Unlock()
 		p.workers.Wait()
+		p.observers.Wait()
 	}()
 	ticker := p.newTicker(min(interval, time.Second))
 	defer ticker.Stop()

@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/api"
@@ -119,12 +120,17 @@ func (b *builtPoller) registerProvider(name string, cfg config.ProviderConfig, r
 	return nil
 }
 
-// lookupEnv reads a variable from env, the last entry winning.
+// lookupEnv reads a variable from env, the last entry winning. Keys compare
+// case-insensitively on Windows.
 func lookupEnv(env []string) func(string) string {
 	return func(name string) string {
 		value := ""
 		for _, entry := range env {
-			if key, entryValue, ok := strings.Cut(entry, "="); ok && key == name {
+			key, entryValue, ok := strings.Cut(entry, "=")
+			if !ok {
+				continue
+			}
+			if key == name || (runtime.GOOS == "windows" && strings.EqualFold(key, name)) {
 				value = entryValue
 			}
 		}

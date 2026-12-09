@@ -19,13 +19,30 @@ func (c *Client) candidates(ctx context.Context) []credential {
 	var result []credential
 	for _, candidate := range files {
 		if _, err := os.Stat(candidate.path); os.IsNotExist(err) {
+			delete(c.fileCache, candidate.path)
 			if _, parentErr := os.Stat(filepath.Dir(candidate.path)); parentErr == nil {
 				candidate.status = "signed_out"
 				result = append(result, candidate)
 			}
 			continue
 		}
-		result = append(result, c.discovery.readCredential(ctx, candidate))
+		fileStamp := browsercookie.StampOf(candidate.path)
+		walStamp := browsercookie.StampOf(candidate.path + "-wal")
+		if cached, ok := c.fileCache[candidate.path]; ok && cached.fileStamp == fileStamp && cached.walStamp == walStamp {
+			result = append(result, cached.credential)
+			continue
+		}
+		loaded := c.discovery.readCredential(ctx, candidate)
+		if loaded.status == "signed_in" || loaded.status == "signed_out" {
+			c.fileCache[candidate.path] = cachedFileCredential{
+				fileStamp:  fileStamp,
+				walStamp:   walStamp,
+				credential: loaded,
+			}
+		} else {
+			delete(c.fileCache, candidate.path)
+		}
+		result = append(result, loaded)
 	}
 	browserFiles := c.discovery.browserFiles()
 	changed := c.discovery.Now().Sub(c.browserScanned) >= 5*time.Minute || c.browserScanned.IsZero()

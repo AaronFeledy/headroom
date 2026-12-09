@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -17,7 +18,7 @@ type storeCandidate struct {
 	checked usage.AuthChecked
 }
 
-func (c *Client) credentialCandidates() []storeCandidate {
+func (c *Client) credentialCandidates(ctx context.Context) []storeCandidate {
 	opts := c.paths
 	file := func(path string, source credentialSource) storeCandidate {
 		store := fileStore{path: path, source: source, lockConfig: c.lockConfig, warn: func(err error) { c.refreshLog.SavedWithError(path, err) }}
@@ -54,7 +55,7 @@ func (c *Client) credentialCandidates() []storeCandidate {
 	if c.goos == "windows" {
 		wslHome = opts.wslHomeDir
 		if wslHome == "" {
-			wslHome = defaultWSLHome()
+			wslHome = defaultWSLHome(ctx)
 		}
 		if wslHome != "" {
 			candidate := file(filepath.Join(wslHome, ".claude", ".credentials.json"), credentialSourceClaude)
@@ -75,7 +76,7 @@ func (c *Client) loadCredentials(ctx context.Context) (resolved *credentials, er
 		c.stateMu.Unlock()
 	}()
 	var keychainErr error
-	for _, candidate := range c.credentialCandidates() {
+	for index, candidate := range c.credentialCandidates(ctx) {
 		snapshot, loadErr := candidate.store.load(ctx)
 		entry := candidate.checked
 		entry.Status = "unreadable"
@@ -100,7 +101,7 @@ func (c *Client) loadCredentials(ctx context.Context) (resolved *credentials, er
 			return nil, parseErr
 		}
 		parsed.store = candidate.store
-		parsed.rediscover = keychainErr != nil
+		parsed.rediscover = keychainErr != nil || index > 0
 		checked[len(checked)-1].Status = "signed_in"
 		return parsed, nil
 	}
@@ -121,11 +122,42 @@ func (c *Client) currentCredentials(ctx context.Context) (*credentials, error) {
 }
 
 func (c *Client) ensureFreshCredentials(ctx context.Context, creds *credentials) (*credentials, error) {
-	unchanged, err := creds.store.unchanged(ctx, creds.snapshot)
-	if err != nil || !unchanged || creds.rediscover {
+	if creds.rediscover {
+		var err error
 		creds, err = c.loadCredentials(ctx)
 		if err != nil {
 			return nil, err
+		}
+	} else if ks, ok := creds.store.(keychainStore); ok {
+		current, err := ks.load(ctx)
+		if err != nil {
+			creds, err = c.loadCredentials(ctx)
+			if err != nil {
+				return nil, err
+			}
+		} else if !bytes.Equal(current.Data, creds.snapshot.Data) {
+			parsed, parseErr := parseCredentials(creds.path, creds.source, current)
+			if parseErr != nil {
+				c.stateMu.Lock()
+				c.loaded = nil
+				c.checked = []usage.AuthChecked{{Kind: "keychain", Name: "Claude Code", Status: "unreadable"}}
+				c.stateMu.Unlock()
+				return nil, parseErr
+			}
+			parsed.store = ks
+			c.stateMu.Lock()
+			c.loaded = parsed
+			c.checked = []usage.AuthChecked{{Kind: "keychain", Name: "Claude Code", Status: "signed_in"}}
+			c.stateMu.Unlock()
+			creds = parsed
+		}
+	} else {
+		unchanged, err := creds.store.unchanged(ctx, creds.snapshot)
+		if err != nil || !unchanged {
+			creds, err = c.loadCredentials(ctx)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if creds.expiresAt.After(time.Now().UTC().Add(expirySkew)) {

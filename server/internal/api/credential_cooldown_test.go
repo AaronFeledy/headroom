@@ -217,3 +217,232 @@ func Test_Credentials_rejected_replacement_preserves_previous_context(t *testing
 		t.Fatal("rejected replacement triggered a fetch")
 	}
 }
+
+type drawnScheduleProvider struct {
+	mu      sync.Mutex
+	calls   int
+	cookie  string
+	fail401 bool
+}
+
+func (p *drawnScheduleProvider) Name() string { return "Muse" }
+func (p *drawnScheduleProvider) PollPolicy() usage.PollPolicy {
+	return usage.PollPolicy{MinSpacing: 5 * time.Minute, ScheduledMin: 30 * time.Minute, ScheduledMax: 60 * time.Minute}
+}
+func (p *drawnScheduleProvider) SetDesktopCookie(cookie, _ string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cookie = cookie
+	p.fail401 = false
+}
+func (p *drawnScheduleProvider) Fetch(context.Context) (usage.UsageData, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if p.fail401 {
+		msg := "Sign in to muse.ai"
+		return usage.UsageData{
+			ProviderName: "Muse",
+			Error:        &msg,
+			Auth:         usage.NewAuth("Muse", "signed_out", nil),
+			FetchFailure: &usage.FetchFailure{Kind: usage.FailureAuth, Responded: true},
+		}, nil
+	}
+	return usage.UsageData{
+		ProviderName: "Muse",
+		Auth:         usage.NewAuth("Muse", "signed_in", &usage.AuthSource{Kind: "desktop", Name: "Chrome"}),
+	}.WithBuckets([]usage.Bucket{{ID: usage.BucketWeekly, Label: "Weekly", Utilization: 12}}), nil
+}
+
+func Test_Credentials_spacing_preserves_present_auth_and_pulls_next_due_to_spacing_end(t *testing.T) {
+	clock := &credentialClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	provider := &drawnScheduleProvider{fail401: true}
+	p := poller.New(poller.Options{
+		Clock:     clock,
+		DrawDelay: func(_, maximum time.Duration) time.Duration { return maximum },
+	})
+	if err := p.Register(provider, true); err != nil {
+		t.Fatal(err)
+	}
+	// Initial failed poll responds at t=0:00 and draws nextDue = t+60m.
+	if _, _, err := p.PollProvider(context.Background(), "Muse"); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(time.Minute) // t=0:01, inside 5m spacing window.
+
+	h := api.NewHandler(api.Options{Cache: p, Poller: p, Muse: provider, ProviderNames: []string{"Muse"}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/providers/muse/credentials", strings.NewReader(`{"cookie":"fresh-cookie"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d", rec.Code)
+	}
+	var putResp struct {
+		Refetched bool `json:"refetched"`
+		Usage     struct {
+			AccountPresence string `json:"account_presence"`
+			Auth            struct {
+				State string `json:"state"`
+			} `json:"auth"`
+		} `json:"usage"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&putResp); err != nil {
+		t.Fatal(err)
+	}
+	if putResp.Refetched {
+		t.Fatal("credential push bypassed 5m spacing")
+	}
+	if putResp.Usage.AccountPresence != usage.PresencePresent {
+		t.Fatalf("account_presence = %q, want %q", putResp.Usage.AccountPresence, usage.PresencePresent)
+	}
+	if putResp.Usage.Auth.State != "signed_in" {
+		t.Fatalf("auth.state = %q, want signed_in", putResp.Usage.Auth.State)
+	}
+
+	// Verify Run dispatches at t=0:05 (end of spacing), NOT waiting until t=0:60.
+	tick := make(chan time.Time, 1)
+	p2 := poller.New(poller.Options{
+		Clock:     clock,
+		DrawDelay: func(_, maximum time.Duration) time.Duration { return maximum },
+		NewTicker: func(time.Duration) poller.Ticker { return channelTicker{c: tick} },
+	})
+	provider2 := &drawnScheduleProvider{fail401: true}
+	if err := p2.Register(provider2, true); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, _, err := p2.PollProvider(context.Background(), "Muse"); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(time.Minute)
+	if _, _, err := p2.UpdateCredentials(context.Background(), "Muse", func() error {
+		provider2.SetDesktopCookie("fresh", "Chrome")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- p2.Run(runCtx, time.Minute) }()
+	// Advance to t=0:05 (end of 5m spacing, 55m before the original 60m draw).
+	clock.now = time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)
+	tick <- clock.now
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		entry, ok := p2.Get("Muse")
+		if ok && entry.Data.Error == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	entry, ok := p2.Get("Muse")
+	if !ok || entry.Data.Error != nil {
+		t.Fatalf("Muse did not refetch at end of 5m spacing: ok=%v data=%+v", ok, entry.Data)
+	}
+}
+
+type channelTicker struct{ c chan time.Time }
+
+func (t channelTicker) C() <-chan time.Time { return t.c }
+func (t channelTicker) Stop()               {}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlineSet chan time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	select {
+	case d.deadlineSet <- deadline:
+	default:
+	}
+	return nil
+}
+
+type blockingCredentialProvider struct {
+	name    string
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingCredentialProvider) Name() string                    { return p.name }
+func (p *blockingCredentialProvider) SetCookieHeader(string)          {}
+func (p *blockingCredentialProvider) SetDesktopCookie(string, string) {}
+func (p *blockingCredentialProvider) SetAccessToken(string) error     { return nil }
+func (p *blockingCredentialProvider) Fetch(ctx context.Context) (usage.UsageData, error) {
+	if p.started != nil {
+		blocked := false
+		p.once.Do(func() {
+			close(p.started)
+			blocked = true
+		})
+		if blocked {
+			select {
+			case <-p.release:
+			case <-ctx.Done():
+				return usage.UsageData{}, ctx.Err()
+			}
+		}
+	}
+	return usage.UsageData{ProviderName: p.name}.WithBuckets([]usage.Bucket{{ID: usage.BucketWeekly, Label: "Weekly", Utilization: 10}}), nil
+}
+
+func Test_Credentials_extend_write_deadline_before_waiting_on_mutex(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstPath, secondPath, body string
+	}{
+		{"CursorBehindGrok", "/api/v1/providers/grok/credentials", "/api/v1/providers/cursor/credentials", `{"cookie":"fresh"}`},
+		{"MuseBehindMuse", "/api/v1/providers/muse/credentials", "/api/v1/providers/muse/credentials", `{"cookie":"fresh"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grok := &blockingCredentialProvider{name: "Grok", started: make(chan struct{}), release: make(chan struct{})}
+			cursor := &blockingCredentialProvider{name: "Cursor"}
+			muse := &blockingCredentialProvider{name: "Muse", started: make(chan struct{}), release: make(chan struct{})}
+			activeStarted, activeRelease := grok.started, grok.release
+			if tc.name == "MuseBehindMuse" {
+				activeStarted, activeRelease = muse.started, muse.release
+			}
+			p := poller.New(poller.Options{})
+			for _, prov := range []*blockingCredentialProvider{grok, cursor, muse} {
+				if err := p.Register(prov, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := api.NewHandler(api.Options{Cache: p, Poller: p, Cursor: cursor, Grok: grok, Muse: muse, ProviderNames: []string{"Cursor", "Grok", "Muse"}})
+
+			firstDone := make(chan int, 1)
+			go func() {
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, tc.firstPath, strings.NewReader(tc.body)))
+				firstDone <- rec.Code
+			}()
+			<-activeStarted
+
+			secondRec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder(), deadlineSet: make(chan time.Time, 2)}
+			secondDone := make(chan int, 1)
+			go func() {
+				h.ServeHTTP(secondRec, httptest.NewRequest(http.MethodPut, tc.secondPath, strings.NewReader(tc.body)))
+				secondDone <- secondRec.Code
+			}()
+
+			select {
+			case deadline := <-secondRec.deadlineSet:
+				if time.Until(deadline) < 30*time.Second {
+					t.Fatalf("write deadline not extended before waiting on mutex: remaining=%v", time.Until(deadline))
+				}
+			case <-time.After(time.Second):
+				t.Fatal("waiting credential PUT did not extend write deadline before acquiring mutex")
+			}
+
+			close(activeRelease)
+			if code := <-firstDone; code != http.StatusOK {
+				t.Fatalf("first status = %d", code)
+			}
+			if code := <-secondDone; code != http.StatusOK {
+				t.Fatalf("second status = %d", code)
+			}
+		})
+	}
+}

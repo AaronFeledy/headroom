@@ -112,3 +112,13 @@ func (t *processTree) close() {
 		t.job = 0
 	}
 }
+
+// HideWindow prevents a child process from flashing a console window on
+// Windows while preserving any existing SysProcAttr flags.
+func HideWindow(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+	cmd.SysProcAttr.HideWindow = true
+}

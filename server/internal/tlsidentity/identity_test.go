@@ -200,3 +200,62 @@ func Test_Listener_recovers_from_temporary_accept_errors(t *testing.T) {
 		t.Fatal("listener stopped accepting after temporary errors")
 	}
 }
+
+func Test_Listener_shutdown_keeps_accepted_request_alive(t *testing.T) {
+	certificate, _, err := Load(Options{Directory: t.TempDir(), Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := Listen(tcp, certificate)
+	inHandler := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(inHandler)
+		<-releaseHandler
+		w.WriteHeader(http.StatusNoContent)
+	}), ReadHeaderTimeout: time.Second}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve(listener) }()
+
+	respCh := make(chan int, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		client := &http.Client{Timeout: 3 * time.Second}
+		resp, reqErr := client.Get("http://" + tcp.Addr().String())
+		if reqErr != nil {
+			errCh <- reqErr
+			return
+		}
+		resp.Body.Close()
+		respCh <- resp.StatusCode
+	}()
+
+	<-inHandler
+	shutdownDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		shutdownDone <- server.Shutdown(ctx)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	close(releaseHandler)
+
+	select {
+	case reqErr := <-errCh:
+		t.Fatalf("in-flight request failed during graceful shutdown: %v", reqErr)
+	case status := <-respCh:
+		if status != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", status)
+		}
+	}
+	if err := <-shutdownDone; err != nil {
+		t.Fatalf("Shutdown error: %v", err)
+	}
+	if err := <-serveDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("Serve error: %v", err)
+	}
+}

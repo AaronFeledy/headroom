@@ -46,6 +46,7 @@ type Poller struct {
 	refreshUntil   time.Time
 	round          map[*providerState]bool
 	workers        sync.WaitGroup
+	observers      sync.WaitGroup
 	beforeReserve  func()
 	launchObserver func(func())
 }
@@ -91,7 +92,7 @@ func (p *Poller) Register(provider usage.Provider, enabled bool) error {
 		}
 		account = ap.Account().Clone()
 	}
-	state := &providerState{name: name, providerType: providerType, account: account, provider: provider, enabled: enabled, owner: p, interval: p.interval}
+	state := &providerState{name: name, providerType: providerType, account: account, provider: provider, enabled: enabled, owner: p, interval: p.interval, fetchMu: newFetchLock()}
 	state.policy = providerPolicy(provider)
 	state.spacing = state.policy.MinSpacing
 	p.providers[key] = state
@@ -130,7 +131,11 @@ func (p *Poller) notifyAfterPoll(state enabledSnapshot, entry Entry) {
 		p.launchObserver(deliver)
 		return
 	}
-	go deliver()
+	p.observers.Add(1)
+	go func() {
+		defer p.observers.Done()
+		deliver()
+	}()
 }
 
 func (p *Poller) Snapshot() []Entry {

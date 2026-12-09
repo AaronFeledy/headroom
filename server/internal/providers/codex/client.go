@@ -163,7 +163,7 @@ func (c *Client) Fetch(ctx context.Context) (result usage.UsageData, fetchErr er
 		}
 		return data, nil
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	closeErr := closeResponseBody(resp, "close codex usage response body")
 	if err != nil {
 		return data, usage.TransportFailure(err)

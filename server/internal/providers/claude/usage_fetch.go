@@ -38,7 +38,7 @@ func (c *Client) requestUsage(ctx context.Context, endpoint string, creds *crede
 		return usage.UsageData{}, nil, nil, usage.TransportFailure(err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		failure := usage.HTTPFailure(resp)
 		return usage.UsageData{}, nil, &statusError{statusCode: resp.StatusCode, body: string(body), failure: failure}, nil

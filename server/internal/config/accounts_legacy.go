@@ -13,8 +13,8 @@ import (
 // the file name and its separator removed, no trailing slash added) because
 // Keychain service names and sign-in commands use config_dir verbatim;
 // filepath.Dir would clean it and, on Windows, rewrite its separators.
-func legacyAccountConfigDir(prefix, credentialsPath string) (string, error) {
-	expanded, err := expandHomePath(credentialsPath)
+func legacyAccountConfigDir(prefix, credentialsPath, goos string, env map[string]string) (string, error) {
+	expanded, err := expandHomePath(credentialsPath, goos, env)
 	if err != nil {
 		return "", fmt.Errorf("%s: credentials_path: %v: %w: %w", prefix, err, ErrInvalidConfig, ErrInvalidAccountDir)
 	}
@@ -36,8 +36,8 @@ func legacyAccountConfigDir(prefix, credentialsPath string) (string, error) {
 // legacyCredentialsMatchesConfigDir reports whether the deprecated
 // credentials_path names the file inside config_dir, so both-present configs
 // only warn when the two disagree.
-func legacyCredentialsMatchesConfigDir(credentialsPath, configDir string) bool {
-	expanded, err := expandHomePath(credentialsPath)
+func legacyCredentialsMatchesConfigDir(credentialsPath, configDir, goos string, env map[string]string) bool {
+	expanded, err := expandHomePath(credentialsPath, goos, env)
 	if err != nil {
 		return false
 	}

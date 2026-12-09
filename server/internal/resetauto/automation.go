@@ -183,9 +183,10 @@ func spendConfirmation(provider string, record Record, kind string, now func() t
 }
 
 func (a *Automation) finish(provider string, event *usage.ResetAutomationEvent) {
-	// The spend may consume the whole firing budget; the local receipt write
-	// still needs its own bound so a completed reset is always recorded.
-	ctx, cancel := context.WithTimeout(a.lifetime, stateWriteBound)
+	// The spend may consume the whole firing budget and the process may already
+	// be shutting down; detach from lifetime cancellation so the receipt is
+	// still persisted within stateWriteBound.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifetime), stateWriteBound)
 	defer cancel()
 	if err := a.store.FinishFire(ctx, provider, event); err != nil {
 		a.log("automatic reset result was not saved", provider, err)
@@ -246,6 +247,27 @@ func (a *Automation) State(provider string) (*usage.ResetAutomationState, bool) 
 		return &usage.ResetAutomationState{}, true
 	}
 	return Project(records[provider], a.now().UTC()), true
+}
+
+// States reports stored authorizations for all providers from a single disk
+// load so collection responses do not read and parse the state file per row.
+func (a *Automation) States(providers ...string) (map[string]*usage.ResetAutomationState, bool) {
+	if a == nil || !a.store.Available() {
+		return nil, false
+	}
+	records, err := a.store.Load()
+	states := make(map[string]*usage.ResetAutomationState, len(providers))
+	if err != nil {
+		for _, provider := range providers {
+			states[provider] = &usage.ResetAutomationState{}
+		}
+		return states, true
+	}
+	now := a.now().UTC()
+	for _, provider := range providers {
+		states[provider] = Project(records[provider], now)
+	}
+	return states, true
 }
 
 // Project converts a stored record into the API state. A window that has ended
