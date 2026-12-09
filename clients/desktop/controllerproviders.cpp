@@ -345,6 +345,9 @@ void Controller::dismissProviderCliInstall() {
 }
 
 void Controller::finishProviderCliInstall() {
+    // Whichever connection started it, the installation that made a row busy has ended.
+    if (m_providerCliNotes.removeIf([](const auto &note) { return note.value() == cliBusyNote(); }))
+        emit providersChanged();
     if (m_cliInstallId.isEmpty() || m_cliInstallGeneration != m_connectionGeneration) {
         m_cliInstallId.clear();
         m_toolInstaller->dismiss();

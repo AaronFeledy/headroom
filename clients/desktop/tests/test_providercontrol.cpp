@@ -581,6 +581,38 @@ private slots:
             qunsetenv(name);
     }
 
+    void busyNoteClearsWhenAnEarlierInstallFinishes() {
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("wait")));
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(),
+            SshOptions{QCoreApplication::applicationFilePath(), 2000}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        controller.requestProviderCliInstall("antigravity");
+        controller.confirmProviderCliInstall();
+        QTRY_VERIFY(installer.service->running());
+
+        // A later connection to the same server asks while the first install still runs.
+        QVERIFY(controller.saveSettings({{"mode", "ssh"}, {"sshUrl", "ssh://record"}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+        const QString busy = QStringLiteral("Another agy installation is running. Try again when it finishes.");
+        controller.requestProviderCliInstall("antigravity");
+        QCOMPARE(entry(controller, "Antigravity")["cli_note"].toString(), busy);
+
+        QSignalSpy finished(installer.service.get(), &ToolInstallService::finished);
+        installer.release();
+        QVERIFY(finished.wait(10000));
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_note"].toString(), QStringLiteral("agy isn't installed on this computer."));
+        QCOMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+    }
+
     void consentDoesNotSurviveAChangedConnection() {
         Installer installer;
         ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
