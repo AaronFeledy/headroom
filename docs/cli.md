@@ -100,8 +100,11 @@ WSL for a WSL server). It edits the local config, not a remote server's API.
 
 ```text
 headroom providers list [--config PATH]
-headroom providers enable <id> [--accept-terms] [--config PATH]
+headroom providers enable <id> [--accept-terms] [--install-cli | --no-install-cli] [--config PATH]
 headroom providers disable <id> [--config PATH]
+headroom providers install <id> [--yes]
+headroom providers uninstall <id>
+headroom providers login <id>
 ```
 
 `list` shows the effective config, not the running server's state. Without
@@ -110,8 +113,10 @@ default config when none is running. As with `headroom accounts`, resolving
 the config path may first migrate a legacy config location.
 An environment override shown in the list prevents changing that provider.
 Antigravity and Muse are opt-in. `headroom providers enable antigravity` needs
-no extra flag; see
-[what enabling it involves](../server/README.md#muse-code-and-antigravity).
+no terms flag; see
+[what enabling it involves](../server/README.md#muse-code-and-antigravity) and
+[the Antigravity CLI](#the-antigravity-cli) below for `install`, `uninstall`,
+and `login`.
 Enabling Muse prints a notice: read it and its links before re-running the
 command with `--accept-terms`. Disabling `claude` leaves any extra
 Claude accounts enabled.
@@ -131,6 +136,110 @@ or redeems a reset. A running server can use a different state directory or
 arm a reset after the check. Every permitted disable therefore ends with a
 warning to cancel any armed reset on the running server first, even when
 the config was already off or the CLI restarted the server.
+
+### The Antigravity CLI
+
+Headroom reads Antigravity's limits by running Google's `agy` CLI. If you
+already have `agy`, Headroom runs yours and nothing here is needed. If you
+don't, Headroom can keep a private copy for you. `install`, `uninstall`, and
+`login` act on this computer only, so run them where the server runs, as the
+server's user. They take no `--config`, and `antigravity` is the only ID they
+accept.
+
+```sh
+headroom providers enable antigravity    # offers the download when agy is missing
+headroom providers install antigravity   # install the copy, or update it
+headroom providers login antigravity     # sign in
+headroom providers uninstall antigravity # remove the copy
+```
+
+**Turning it on.** When `agy` is missing, `enable antigravity` in a terminal
+shows the download notice and asks `Download it now? [y/N]`. Without a terminal
+it never downloads unless you pass `--install-cli`, which installs without
+asking. `--no-install-cli` skips the question. Either way the provider is still
+turned on, and when nothing was installed the command prints:
+
+```text
+agy isn't installed. To install Headroom's copy: headroom providers install antigravity
+```
+
+If the download fails, Antigravity is still turned on; the command ends with an
+error that gives the reason and the same `install` command to try again. Where
+Google publishes no `agy` for the computer, the command says so and turns the
+provider on without a copy.
+
+**Installing and updating.** `install` first prints what it is about to do, with
+the real folder:
+
+```text
+Headroom can download Google's official Antigravity CLI (agy), about 320 MB, from storage.googleapis.com and keep a private copy in <folder>. Nothing else on this computer is changed, and agy is not added to your PATH.
+```
+
+In a terminal it then asks `Download it now? [y/N]`. In a script, pass `--yes`;
+without it the command stops with `Re-run with --yes to download it.` Headroom
+downloads Google's unmodified release, checks it against Google's checksum, and
+doesn't run it while installing. It ends with one of:
+
+```text
+Installed agy <version> in <folder>.
+Updated Headroom's copy of agy from <old> to <new>.
+Headroom's copy of agy is already the latest release (<version>).
+```
+
+followed by `Sign in once: headroom providers login antigravity`. A warning on
+standard error means the copy was installed but Headroom couldn't confirm it is
+safely on disk. A failed or interrupted download leaves the previous copy as it
+was.
+
+`install` is also how you update: run it again to get Google's latest release.
+Headroom never checks for updates in the background.
+
+**Your own `agy` comes first.** Headroom looks in `agy`'s usual locations, then
+`PATH`, and only then uses its copy. When both exist, `install` ends with
+`Headroom uses your own agy at <path> first.`
+
+**Signing in.** `login` starts the `agy` the server would use, yours or
+Headroom's copy, with no arguments on your terminal, so you sign in through
+`agy` itself. `USAGE_AUTH_TOKEN`, `HEADROOM_AUTH_TOKEN`, and
+`HEADROOM_AUTH_TOKEN_FILE` are removed from its environment. For Headroom's copy
+only, `agy`'s own auto-update is turned off (`AGY_CLI_DISABLE_AUTO_UPDATE=true`);
+your own `agy` runs with your settings. When `agy` exits, the command prints
+`Headroom reads Antigravity's limits at its next check.` It doesn't restart the
+server or check that the sign-in worked. With no `agy` at all it prints the
+`install` command instead.
+
+**Removing the copy.** `uninstall` prints
+`Removed Headroom's copy of agy from <folder>.` or
+`Headroom has no copy of agy.` It leaves the empty folder and its `install.lock`
+file behind, and doesn't touch your own `agy`, your Antigravity sign-in, or the
+provider setting; use `headroom providers disable antigravity` for that. On
+Linux and macOS the copy's folders are read-only, so deleting them by hand
+fails. Use `uninstall`.
+
+**Where the copy lives.** `tools/antigravity/<platform>/` under Headroom's data
+folder:
+
+| System | Data folder |
+| --- | --- |
+| Linux and WSL | `$XDG_DATA_HOME/headroom`, or `~/.local/share/headroom` |
+| macOS | `~/Library/Application Support/Headroom` |
+| Windows | `%LOCALAPPDATA%\Headroom` |
+
+An absolute `HEADROOM_INSTALL_ROOT` replaces the data folder, as it does in a
+managed installation.
+
+Headroom only uses a copy that another user of the computer couldn't replace.
+On Linux and macOS, every folder from the filesystem root down to the data
+folder must be a real folder, not a link, owned by you or root, and not writable
+by group or others (a root-owned sticky folder such as `/tmp` is allowed).
+Windows applies the matching rule to each folder's owner and permissions. If a
+folder fails, `install` refuses and names it, and the server ignores any copy
+already there. On Linux and macOS, fix it and install again:
+
+```sh
+chmod go-w <folder>
+headroom providers install antigravity
+```
 
 ## Read-only details and older servers
 

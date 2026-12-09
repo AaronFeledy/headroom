@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/accountconfig"
+	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
 )
 
 // RunProviders changes built-in provider settings in this computer's server config.
@@ -22,6 +23,15 @@ func RunProviders(ctx context.Context, options Options) error {
 	}
 	if err != nil {
 		return err
+	}
+	// These act on this computer's CLI copy, never on a server config.
+	switch c.action {
+	case "install":
+		return o.runInstall(ctx, c)
+	case "uninstall":
+		return o.runUninstall(ctx, c)
+	case "login":
+		return o.runToolSignIn(ctx, c)
 	}
 	target, record, err := o.target(c.config)
 	if err != nil {
@@ -113,6 +123,21 @@ func (o Options) changeProvider(ctx context.Context, selected selection, c provi
 		// The CLI checks once, using its own environment, never after a restart.
 		request.OffGuard = nil
 	}
+	if request.Enabled {
+		offer, err := o.offerBeforeEnable(ctx, selected.target, c)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			switch {
+			case runErr != nil:
+			case offer.err != nil:
+				runErr = offer.err
+			case offer.followUp != "":
+				_, runErr = fmt.Fprintln(o.Stdout, offer.followUp)
+			}
+		}()
+	}
 	edit, err := accountconfig.SetProviderEnabled(ctx, selected.target, request)
 	var terms *accountconfig.TermsRequiredError
 	if errors.As(err, &terms) {
@@ -144,6 +169,30 @@ func (o Options) changeProvider(ctx context.Context, selected selection, c provi
 		return err
 	}
 	return o.finishProviderChange(ctx, selected, edit)
+}
+
+// offerBeforeEnable offers the provider's CLI once the enable is known to be
+// allowed, so a restarted server's first poll finds an installed copy. A terms
+// notice still to accept is left to the enable, which shows it.
+func (o Options) offerBeforeEnable(ctx context.Context, target accountconfig.Target, c providerCommand) (toolOffer, error) {
+	tool, ok := providercli.Lookup(c.id)
+	if !ok {
+		return toolOffer{}, nil
+	}
+	request := accountconfig.ProviderRequest{ID: c.id, Enabled: true}
+	err := accountconfig.CheckProviderEnabled(ctx, target, request)
+	var terms *accountconfig.TermsRequiredError
+	if errors.As(err, &terms) {
+		if !c.acceptTerms {
+			return toolOffer{}, nil
+		}
+		request.TermsID = terms.Terms.ID
+		err = accountconfig.CheckProviderEnabled(ctx, target, request)
+	}
+	if err != nil {
+		return toolOffer{}, err
+	}
+	return o.offerTool(ctx, c, tool), nil
 }
 
 func (o Options) finishProviderChange(ctx context.Context, selected selection, edit accountconfig.ProviderEdit) error {

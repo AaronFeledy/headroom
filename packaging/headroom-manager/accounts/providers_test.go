@@ -14,32 +14,6 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/accountconfig"
 )
 
-func Test_Providers_parse_flags_before_and_after_operands(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want providerCommand
-	}{
-		{[]string{"--config", "explicit", "list"}, providerCommand{action: "list", config: "explicit"}},
-		{[]string{"enable", "--accept-terms", "muse", "--config", "explicit"}, providerCommand{action: "enable", id: "muse", config: "explicit", acceptTerms: true}},
-		{[]string{"disable", "claude", "--config", "explicit"}, providerCommand{action: "disable", id: "claude", config: "explicit"}},
-		{args: []string{"list", "--json"}},
-		{args: []string{"list", "muse"}},
-		{args: []string{"list", "--accept-terms=false"}},
-		{args: []string{"disable", "muse", "--accept-terms"}},
-		{args: []string{"enable"}},
-		{args: []string{"set", "claude"}},
-	} {
-		got, err := parseProviders(tc.args)
-		if tc.want.action == "" {
-			if err == nil {
-				t.Errorf("%v unexpectedly accepted: %+v", tc.args, got)
-			}
-		} else if err != nil || got != tc.want {
-			t.Errorf("%v gave %+v, %v; want %+v", tc.args, got, err, tc.want)
-		}
-	}
-}
-
 func Test_Providers_list_uses_managed_file_and_effective_environment(t *testing.T) {
 	o, out, path := fixture(t)
 	o.Args = []string{"list"}

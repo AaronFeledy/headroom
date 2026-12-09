@@ -27,6 +27,12 @@ type Options struct {
 	SignIn         func(context.Context, string) accountconfig.SignIn
 	Service        Service
 	Desktop        Desktop
+	// Tools finds, installs, and removes provider CLIs for headroom providers.
+	Tools Tools
+	// Interactive reports whether the user can answer a question on stdin.
+	Interactive func() bool
+	// ToolLogin runs a provider CLI at path with no arguments, for sign-in.
+	ToolLogin func(ctx context.Context, path string, stdin io.Reader, stdout, stderr io.Writer, env []string) error
 }
 
 const usage = `Usage: headroom accounts list [--config PATH] [--json]
@@ -124,6 +130,15 @@ func (o Options) defaults() Options {
 	}
 	if o.SignIn == nil {
 		o.SignIn = accountconfig.ClaudeSignIn
+	}
+	if o.Tools == nil {
+		o.Tools = hostTools{env: o.Env}
+	}
+	if o.Interactive == nil {
+		o.Interactive = terminalSession(o.Stdin, o.Stdout)
+	}
+	if o.ToolLogin == nil {
+		o.ToolLogin = runToolLogin
 	}
 	return o
 }
