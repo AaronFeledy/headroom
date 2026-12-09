@@ -871,7 +871,7 @@ private slots:
         QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
 
         QVERIFY(controller.setProviderEnabled("antigravity", true, {}).isEmpty());
-        QTRY_VERIFY(entry(controller, "Antigravity")["enabled"].toBool());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
         controller.requestProviderCliInstall("antigravity");
         QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
         controller.fail(QStringLiteral("Temporary outage"), QStringLiteral("network"));
