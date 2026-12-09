@@ -79,7 +79,6 @@ ColumnLayout {
     }
     Item {
         id: graph
-        property string notchLabel: ""
         objectName: "usageGraph_" + meter.providerName + "_" + meter.bucket.id
         visible: !meter.statusOnly
         Layout.fillWidth: true; implicitHeight: 12
@@ -87,7 +86,6 @@ ColumnLayout {
         Accessible.name: backend.displayName(meter.providerName) + " " + meter.bucket.label
         Accessible.description: meter.usageDetails
         Rectangle {
-            id: track
             objectName: "meterTrack_" + meter.providerName + "_" + meter.bucket.id
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width; height: 6; radius: 3; color: Theme.selection
@@ -97,25 +95,6 @@ ColumnLayout {
                 height: parent.height; radius: 3
                 color: meter.stale ? Theme.comment : meter.usageColor
                 Behavior on width { objectName: "meterFillBehavior_" + meter.providerName + "_" + meter.bucket.id; enabled: !captureMode && !Theme.reducedMotion; NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
-            }
-            Repeater {
-                objectName: "meterNotches_" + meter.providerName + "_" + meter.bucket.id
-                model: backend.notches(meter.providerName, meter.bucket)
-                Item {
-                    required property var modelData
-                    required property int index
-                    objectName: "meterNotch_" + meter.providerName + "_" + meter.bucket.id + "_" + index
-                    x: modelData.fraction * track.width - width / 2
-                    width: 12; height: 12; y: -3
-                    Rectangle { anchors.centerIn: parent; width: 1; height: 6; color: Theme.foreground; opacity: notchHover.hovered ? 0.9 : 0.30 }
-                    HoverHandler {
-                        id: notchHover
-                        onHoveredChanged: {
-                            if (hovered) graph.notchLabel = modelData.label
-                            else if (graph.notchLabel === modelData.label) graph.notchLabel = ""
-                        }
-                    }
-                }
             }
         }
         Rectangle {
@@ -134,7 +113,7 @@ ColumnLayout {
         HoverHandler { id: graphHover }
         MeterToolTip {
             visible: graphHover.hovered
-            text: graph.notchLabel || meter.usageDetails
+            text: meter.usageDetails
         }
     }
     GridLayout {

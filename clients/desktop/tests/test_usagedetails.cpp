@@ -177,7 +177,6 @@ private slots:
             b["utilization"] = 100;
             if (measurement.isValid() && !measurement.isNull()) {
                 QCOMPARE(Usage::concern("Cursor", b)["severity"].toInt(), 0);
-                QVERIFY(Usage::notches("Cursor", b).isEmpty());
                 const auto tray = TrayVisual::build({{"status", "ready"}}, {QVariantMap{{"provider_name", "Cursor"}, {"is_success", true}, {"buckets", QVariantList{b}}}}, "Cursor", {},
                     [](const QString &name, const QVariantMap &bucket) { return Usage::concern(name, bucket); });
                 QCOMPARE(tray.kind, TrayVisual::Kind::Idle);

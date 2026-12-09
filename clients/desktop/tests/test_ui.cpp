@@ -748,20 +748,6 @@ private slots:
         QVERIFY(label->property("text").toString().contains("behind pace"));
         const double markerFraction = (marker->x() + marker->width() / 2) / marker->parentItem()->width();
         QVERIFY(std::abs(markerFraction - (1.0 - 8400.0 / 18000)) < 0.01);
-        auto verifyNotches = [&]() {
-            struct Scale { QString name; int count; double step; };
-            for (const auto &scale : {Scale{"Claude_session", 4, 1.0 / 5},
-                    Scale{"Claude_weekly", 6, 1.0 / 7}, Scale{"Cursor_auto", 4, 7.0 / 30}}) {
-                QTRY_VERIFY_WITH_TIMEOUT(findItem(window->contentItem(), "meter_" + scale.name), 1000);
-                auto scaleMeter = findItem(window->contentItem(), "meter_" + scale.name); QVERIFY(scaleMeter);
-                const auto ticks = controller.notches(scale.name.section('_', 0, 0), scaleMeter->property("bucket").toMap());
-                QCOMPARE(ticks.size(), scale.count);
-                for (int i = 0; i < scale.count; ++i) {
-                    QVERIFY(std::abs(ticks[i].toMap()["fraction"].toDouble() - scale.step * (i + 1)) < 0.000001);
-                }
-            }
-        };
-        verifyNotches();
         auto cursorLabel = findItem(window->contentItem(), "meterLabel_Cursor_auto");
         QVERIFY(cursorLabel); QCOMPARE(cursorLabel->property("text").toString(), QString("Cursor Models"));
         QVERIFY(findItem(window->contentItem(), "meter_Claude_weekly_fable"));

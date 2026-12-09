@@ -855,7 +855,6 @@ QString Controller::trayMeter() const {
         if (Usage::rowKey(value.toMap()) == m_tray.key) return m_tray.meter;
     return {};
 }
-QVariantList Controller::notches(const QString &provider, const QVariantMap &bucket) const { return Usage::notches(providerTypeFor(provider), bucket); }
 QVariantMap Controller::pacing(const QString &provider, const QVariantMap &bucket) const { return Usage::pacing(providerTypeFor(provider), bucket); }
 QString Controller::countdown(const QString &timestamp) const { return Usage::countdown(timestamp); }
 QString Controller::resetTimeLabel(const QString &timestamp) const { return Usage::resetTimeLabel(timestamp); }

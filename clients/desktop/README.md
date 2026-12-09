@@ -783,16 +783,12 @@ Muse (muse.ai, a different product from Muse Code) also keeps its name and
 appears only after it is [enabled on the server](../../server/README.md#muse);
 read the terms note there first.
 
-## Period divisions and parity
+## Usage periods and parity
 
-Meter notches represent hours in five-hour windows, days in weekly windows,
-and seven-day boundaries in monthly windows. Monthly meters leave a shorter
-final segment after day 28 when needed. Hover a notch to see its boundary.
-The notches and pacing marker use the same period calculation, preferring a
-validated reported start/end. Legacy Cursor monthly meters use a 30-day billing
-estimate; legacy Grok and OpenCode Go monthly meters use a calendar-month
-estimate. Weekly allowances retain weekly divisions independently of monetary
-ledger periods. Unknown periods have no time notches.
+The pacing marker prefers a validated reported start/end. Legacy Cursor monthly
+meters use a 30-day billing estimate; legacy Grok and OpenCode Go monthly meters
+use a calendar-month estimate. Weekly allowances otherwise use seven days,
+independently of monetary ledger periods. Unknown periods have no pacing marker.
 
 See the [desktop parity audit](../../docs/desktop-parity.md) for restored features,
 remaining omissions, and intentional differences.

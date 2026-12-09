@@ -53,10 +53,9 @@ closing it exits.
 ## Meter layout and appearance
 
 Headroom preserves the legacy client's variable API bucket counts while using a
-responsive layout. Rows span the popup width and wrap meters for narrow windows. Period
-notches mark hours in a five-hour estimate, days in a weekly estimate, and
-seven-day boundaries in a monthly estimate. Unknown periods have no invented
-notches or pace marker.
+responsive layout. Rows span the popup width and wrap meters for narrow windows.
+The legacy client's period notches are intentionally omitted to keep the bars
+uncluttered. Unknown periods have no invented pace marker.
 
 The Dracula-based palette and provider icons are shared across Windows and Linux.
 The tray intentionally omits a numeric label. Pressure below 10% remains purple;
