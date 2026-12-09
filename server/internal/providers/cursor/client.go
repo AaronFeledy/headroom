@@ -40,6 +40,12 @@ type Options struct {
 	BrowserCredentials *bool
 }
 
+type cachedFileCredential struct {
+	fileStamp  browsercookie.Stamp
+	walStamp   browsercookie.Stamp
+	credential credential
+}
+
 type Client struct {
 	baseURL        string
 	rpcBaseURL     string
@@ -54,6 +60,7 @@ type Client struct {
 	active         credential
 	pushed         credential
 	rejected       [][32]byte
+	fileCache      map[string]cachedFileCredential
 	browsers       []credential
 	browserScanned time.Time
 	stamps         map[string]browsercookie.Stamp
@@ -95,7 +102,9 @@ func NewClient(opts Options) *Client {
 		}
 	}
 	return &Client{
-		discovery: discovery, logger: logger, stamps: map[string]browsercookie.Stamp{},
+		discovery: discovery, logger: logger,
+		fileCache:  map[string]cachedFileCredential{},
+		stamps:     map[string]browsercookie.Stamp{},
 		baseURL:    baseURL,
 		rpcBaseURL: rpcBaseURL,
 		authPath:   opts.AuthPath,
@@ -156,7 +165,7 @@ func (c *Client) fetchUsageSummary(ctx context.Context, cookieHeader string) (cu
 		return cursorUsageSummary{}, resp.StatusCode, usage.HTTPFailure(resp)
 	}
 	var summary cursorUsageSummary
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return cursorUsageSummary{}, resp.StatusCode, usage.TransportFailure(err)
 	}

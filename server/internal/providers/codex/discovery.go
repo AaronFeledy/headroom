@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/clirun"
 )
 
 type WSLAuthPathFunc func(context.Context) (string, error)
@@ -79,33 +82,62 @@ func homeDir(configured string) (string, error) {
 	return home, nil
 }
 
+var wslAuthPathCache struct {
+	mu      sync.Mutex
+	path    string
+	expires time.Time
+}
+
+const wslAuthPathCacheTTL = 5 * time.Minute
+
 func defaultWSLAuthPath(ctx context.Context) (string, error) {
 	if runtime.GOOS != "windows" {
 		return "", nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	now := time.Now()
+	wslAuthPathCache.mu.Lock()
+	if now.Before(wslAuthPathCache.expires) {
+		path := wslAuthPathCache.path
+		wslAuthPathCache.mu.Unlock()
+		return path, nil
+	}
+	wslAuthPathCache.mu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "wsl.exe", "sh", "-lc", "printf '%s\n%s\n%s' \"$WSL_DISTRO_NAME\" \"$HOME\" \"$CODEX_HOME\"")
+	cmd := exec.CommandContext(probeCtx, "wsl.exe", "sh", "-lc", "printf '%s\n%s\n%s' \"$WSL_DISTRO_NAME\" \"$HOME\" \"$CODEX_HOME\"")
+	cmd.Env = clirun.Env(os.Environ(), nil)
+	clirun.HideWindow(cmd)
 	output, err := cmd.Output()
+	if probeCtx.Err() != nil {
+		return "", probeCtx.Err()
+	}
+	path := ""
+	if err == nil {
+		lines := strings.Split(strings.ReplaceAll(string(output), "\r", ""), "\n")
+		if len(lines) >= 2 && strings.TrimSpace(lines[0]) != "" && strings.TrimSpace(lines[1]) != "" {
+			distro := strings.TrimSpace(lines[0])
+			codexHome := ""
+			if len(lines) > 2 {
+				codexHome = strings.TrimSpace(lines[2])
+			}
+			base := strings.TrimSpace(lines[1])
+			segments := []string{".codex", "auth.json"}
+			if codexHome != "" {
+				base = codexHome
+				segments = []string{"auth.json"}
+			}
+			path = combineWSLPath(distro, base, segments...)
+		}
+	}
+	wslAuthPathCache.mu.Lock()
+	wslAuthPathCache.path = path
+	wslAuthPathCache.expires = time.Now().Add(wslAuthPathCacheTTL)
+	wslAuthPathCache.mu.Unlock()
 	if err != nil {
 		return "", fmt.Errorf("resolve WSL codex auth: %w", err)
 	}
-	lines := strings.Split(strings.ReplaceAll(string(output), "\r", ""), "\n")
-	if len(lines) < 2 || strings.TrimSpace(lines[0]) == "" || strings.TrimSpace(lines[1]) == "" {
-		return "", nil
-	}
-	distro := strings.TrimSpace(lines[0])
-	codexHome := ""
-	if len(lines) > 2 {
-		codexHome = strings.TrimSpace(lines[2])
-	}
-	base := strings.TrimSpace(lines[1])
-	segments := []string{".codex", "auth.json"}
-	if codexHome != "" {
-		base = codexHome
-		segments = []string{"auth.json"}
-	}
-	return combineWSLPath(distro, base, segments...), nil
+	return path, nil
 }
 
 func combineWSLPath(distro string, linuxBase string, segments ...string) string {

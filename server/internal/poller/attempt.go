@@ -9,6 +9,43 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
 
+type fetchLock struct {
+	sem chan struct{}
+}
+
+func newFetchLock() fetchLock {
+	return fetchLock{sem: make(chan struct{}, 1)}
+}
+
+func (l fetchLock) Lock() {
+	l.sem <- struct{}{}
+}
+
+func (l fetchLock) LockContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case l.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l fetchLock) TryLock() bool {
+	select {
+	case l.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (l fetchLock) Unlock() {
+	<-l.sem
+}
+
 type providerState struct {
 	name         string
 	providerType string
@@ -20,7 +57,7 @@ type providerState struct {
 	enabled    bool
 	generation uint64
 
-	fetchMu          sync.Mutex
+	fetchMu          fetchLock
 	lookInFlight     bool // guarded by owner.mu
 	mu               sync.RWMutex
 	entry            Entry
@@ -67,6 +104,16 @@ func (s enabledSnapshot) reserve() bool {
 	result := s.validateReservationLocked()
 	s.owner.mu.Unlock()
 	return result == reservationGranted
+}
+
+func (s enabledSnapshot) reserveContext(ctx context.Context) (bool, error) {
+	if err := s.fetchMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	s.owner.mu.Lock()
+	result := s.validateReservationLocked()
+	s.owner.mu.Unlock()
+	return result == reservationGranted, nil
 }
 
 func (s enabledSnapshot) tryReserveLocked() reservation {

@@ -226,3 +226,50 @@ func Test_Client_failed_reload_clears_prior_credentials(t *testing.T) {
 		t.Fatal("malformed reload retained prior credentials")
 	}
 }
+
+func Test_Client_promotes_higher_priority_source_and_reads_keychain_once_on_rotation(t *testing.T) {
+	t.Run("promotes newly created Claude Code file over OpenCode", func(t *testing.T) {
+		home := t.TempDir()
+		openCodePath := writeOpenCodeCredentialsIn(t, filepath.Join(home, "opencode", "auth.json"), credentialFixture{Access: "opencode", Refresh: "r1", ExpiresAt: futureMillis(t)})
+		want := "opencode"
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+want {
+				t.Errorf("Authorization = %q, want Bearer %s", r.Header.Get("Authorization"), want)
+			}
+			writeResponse(t, w, `{"five_hour":{"utilization":1}}`)
+		}))
+		defer server.Close()
+		client := New(Options{HomeDir: home, OpenCodePath: openCodePath, UsageURL: server.URL, HTTPClient: server.Client()})
+		client.goos = "linux"
+		if got, err := client.Fetch(context.Background()); err != nil || got.Error != nil {
+			t.Fatalf("initial OpenCode fetch failed: %+v, %v", got, err)
+		}
+		writeClaudeCredentialsIn(t, filepath.Join(home, ".claude", ".credentials.json"), credentialFixture{Access: "claude-code", Refresh: "r2", ExpiresAt: futureMillis(t)})
+		want = "claude-code"
+		if got, err := client.Fetch(context.Background()); err != nil || got.Error != nil {
+			t.Fatalf("promoted fetch failed: %+v, %v", got, err)
+		}
+	})
+
+	t.Run("single Keychain read on token rotation", func(t *testing.T) {
+		home := t.TempDir()
+		keychain := &fakeKeychain{data: []byte(claudeCredentialsJSON(credentialFixture{Access: "k1", Refresh: "r1", ExpiresAt: futureMillis(t)}))}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeResponse(t, w, `{"five_hour":{"utilization":1}}`)
+		}))
+		defer server.Close()
+		client := New(Options{HomeDir: home, Keychain: keychain, UsageURL: server.URL, HTTPClient: server.Client()})
+		client.goos = "darwin"
+		if got, err := client.Fetch(context.Background()); err != nil || got.Error != nil {
+			t.Fatalf("initial keychain fetch failed: %+v, %v", got, err)
+		}
+		keychain.services = nil
+		keychain.data = []byte(claudeCredentialsJSON(credentialFixture{Access: "k2", Refresh: "r2", ExpiresAt: futureMillis(t)}))
+		if got, err := client.Fetch(context.Background()); err != nil || got.Error != nil {
+			t.Fatalf("rotated keychain fetch failed: %+v, %v", got, err)
+		}
+		if len(keychain.services) != 1 {
+			t.Fatalf("keychain reads on rotation = %d, want 1", len(keychain.services))
+		}
+	})
+}

@@ -11,14 +11,15 @@ import (
 )
 
 type CredentialStore struct {
-	mu        sync.RWMutex
-	path      string
-	source    CredentialSource
-	discovery DiscoveryOptions
-	creds     Credentials
-	snapshot  credstore.Snapshot
-	loaded    bool
-	warn      func(path string, err error)
+	mu             sync.RWMutex
+	configuredPath string
+	path           string
+	source         CredentialSource
+	discovery      DiscoveryOptions
+	creds          Credentials
+	snapshot       credstore.Snapshot
+	loaded         bool
+	warn           func(path string, err error)
 }
 
 func NewCredentialStore(opts CredentialOptions) *CredentialStore {
@@ -26,7 +27,7 @@ func NewCredentialStore(opts CredentialOptions) *CredentialStore {
 	if source != CredentialSourceOpenCode {
 		source = CredentialSourceCodex
 	}
-	return &CredentialStore{path: opts.Path, source: source, discovery: opts.Discovery}
+	return &CredentialStore{configuredPath: opts.Path, path: opts.Path, source: source, discovery: opts.Discovery}
 }
 
 func (s *CredentialStore) Load(ctx context.Context) (Credentials, error) {
@@ -43,12 +44,25 @@ func (s *CredentialStore) Current(ctx context.Context) (Credentials, error) {
 	}
 	info, err := os.Stat(s.path)
 	if err != nil {
+		s.clearLocked()
+		if s.configuredPath == "" {
+			return s.loadLocked(ctx)
+		}
 		return Credentials{}, fmt.Errorf("stat codex credentials %s: %w", s.path, ErrCredentialsMissing)
 	}
 	if !info.ModTime().Equal(s.snapshot.ModTime) {
 		return s.loadLocked(ctx)
 	}
 	return s.creds, nil
+}
+
+func (s *CredentialStore) clearLocked() {
+	s.loaded = false
+	s.creds = Credentials{}
+	s.snapshot = credstore.Snapshot{}
+	if s.configuredPath == "" {
+		s.path = ""
+	}
 }
 
 // NeedsRefresh reports an OpenCode-style expiry that has already passed. Codex
@@ -127,11 +141,12 @@ func tokenCodec(path string, source CredentialSource, warn func(path string, err
 }
 
 func (s *CredentialStore) loadLocked(ctx context.Context) (Credentials, error) {
-	path := s.path
+	path := s.configuredPath
 	source := s.source
 	if path == "" {
 		discovered, err := DiscoverAuthPath(ctx, s.discovery)
 		if err != nil {
+			s.clearLocked()
 			return Credentials{}, err
 		}
 		path = discovered.Path
@@ -139,10 +154,12 @@ func (s *CredentialStore) loadLocked(ctx context.Context) (Credentials, error) {
 	}
 	snapshot, err := credstore.LoadSnapshot(ctx, path)
 	if err != nil {
+		s.clearLocked()
 		return Credentials{}, fmt.Errorf("load codex credentials %s: %w", path, ErrCredentialsMissing)
 	}
 	creds, err := parseCredentials(snapshot.Data, path, source)
 	if err != nil {
+		s.clearLocked()
 		return Credentials{}, err
 	}
 	s.path = path

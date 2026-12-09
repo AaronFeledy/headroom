@@ -14,7 +14,8 @@ import (
 var accountIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 func validateAccounts(cfg Config, goos string, opts LoadOptions) error {
-	validator := accountValidator{logger: opts.Logger}
+	env := parseEnvForOS(goos, opts.Env)
+	validator := accountValidator{logger: opts.Logger, goos: goos, env: env}
 	for name, provider := range cfg.Providers {
 		if len(provider.Accounts) == 0 {
 			continue
@@ -39,11 +40,13 @@ func validateAccounts(cfg Config, goos string, opts LoadOptions) error {
 			}
 		}
 	}
-	return validateAccountCredentialUniqueness(cfg, goos, opts.Dir)
+	return validateAccountCredentialUniqueness(cfg, goos, opts.Dir, env)
 }
 
 type accountValidator struct {
 	logger *slog.Logger
+	goos   string
+	env    map[string]string
 }
 
 func (v accountValidator) validateEntry(name string, index int, provider *ProviderConfig) error {
@@ -59,7 +62,7 @@ func (v accountValidator) validateEntry(name string, index int, provider *Provid
 		if account.legacyCredentialsPath == "" {
 			return fmt.Errorf("%s: config_dir is required: %w: %w", prefix, ErrInvalidConfig, ErrInvalidAccountDir)
 		}
-		dir, err := legacyAccountConfigDir(prefix, account.legacyCredentialsPath)
+		dir, err := legacyAccountConfigDir(prefix, account.legacyCredentialsPath, v.goos, v.env)
 		if err != nil {
 			return err
 		}
@@ -68,7 +71,7 @@ func (v accountValidator) validateEntry(name string, index int, provider *Provid
 			"claude account uses deprecated credentials_path", "config_dir: "+dir)
 		return nil
 	}
-	expanded, err := expandHomePath(account.ConfigDir)
+	expanded, err := expandHomePath(account.ConfigDir, v.goos, v.env)
 	if err != nil {
 		return fmt.Errorf("%s: config_dir: %v: %w: %w", prefix, err, ErrInvalidConfig, ErrInvalidAccountDir)
 	}
@@ -77,7 +80,7 @@ func (v accountValidator) validateEntry(name string, index int, provider *Provid
 	}
 	// Keep the raw expanded spelling (trailing slash included) for Keychain and commands.
 	account.ConfigDir = expanded
-	if account.legacyCredentialsPath != "" && !legacyCredentialsMatchesConfigDir(account.legacyCredentialsPath, account.ConfigDir) {
+	if account.legacyCredentialsPath != "" && !legacyCredentialsMatchesConfigDir(account.legacyCredentialsPath, account.ConfigDir, v.goos, v.env) {
 		logAccountWarning(v.logger, account.ID,
 			"claude account credentials_path is ignored because config_dir is set",
 			"remove credentials_path or make it <config_dir>/.credentials.json")
@@ -97,20 +100,34 @@ func validateAccountLabel(prefix, label string) error {
 	return nil
 }
 
-// expandHomePath replaces a leading ~ with $HOME without cleaning, so a trailing
-// slash is preserved for Keychain service hashing.
-func expandHomePath(path string) (string, error) {
+// expandHomePath replaces a leading ~ with home from env (falling back to
+// os.UserHomeDir) without cleaning, so a trailing slash is preserved for
+// Keychain service hashing.
+func expandHomePath(path, goos string, env map[string]string) (string, error) {
+	if path != "~" && (len(path) < 2 || path[0] != '~' || (path[1] != '/' && path[1] != '\\')) {
+		return path, nil
+	}
+	home, err := envHomeDir(goos, env)
+	if err != nil {
+		return "", err
+	}
 	if path == "~" {
-		return os.UserHomeDir()
+		return home, nil
 	}
-	if len(path) >= 2 && path[0] == '~' && (path[1] == '/' || path[1] == '\\') {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
+	return home + path[1:], nil
+}
+
+func envHomeDir(goos string, env map[string]string) (string, error) {
+	if goos == "windows" {
+		if home := env["USERPROFILE"]; home != "" {
+			return home, nil
 		}
-		return home + path[1:], nil
+	} else {
+		if home := env["HOME"]; home != "" {
+			return home, nil
+		}
 	}
-	return path, nil
+	return os.UserHomeDir()
 }
 
 type accountLocation struct {
@@ -120,14 +137,14 @@ type accountLocation struct {
 	source  string
 }
 
-func validateAccountCredentialUniqueness(cfg Config, goos, dir string) error {
+func validateAccountCredentialUniqueness(cfg Config, goos, dir string, env map[string]string) error {
 	claude := cfg.Providers["claude"]
 	if len(claude.Accounts) == 0 {
 		return nil
 	}
 	var refs []accountLocation
 	if claude.Enabled {
-		defaultFile, err := defaultClaudeCredentialsFile(claude.CredentialsPath, dir)
+		defaultFile, err := defaultClaudeCredentialsFile(claude.CredentialsPath, dir, goos, env)
 		if err != nil {
 			return err
 		}
@@ -151,12 +168,12 @@ func validateAccountCredentialUniqueness(cfg Config, goos, dir string) error {
 	return rejectDuplicateAccountLocations(refs, goos)
 }
 
-func defaultClaudeCredentialsFile(credentialsPath, dir string) (string, error) {
+func defaultClaudeCredentialsFile(credentialsPath, dir, goos string, env map[string]string) (string, error) {
 	defaultPath := strings.TrimSpace(credentialsPath)
 	if defaultPath == "" {
 		defaultPath = "~/.claude/.credentials.json"
 	}
-	expanded, err := expandHomePath(defaultPath)
+	expanded, err := expandHomePath(defaultPath, goos, env)
 	if err != nil {
 		return "", fmt.Errorf("providers.claude.credentials_path: %v: %w", err, ErrInvalidConfig)
 	}

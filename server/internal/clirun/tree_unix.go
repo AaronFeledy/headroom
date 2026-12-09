@@ -31,3 +31,7 @@ func (t *processTree) close() {
 		_ = syscall.Kill(-t.pgid, syscall.SIGKILL)
 	}
 }
+
+// HideWindow prevents a child process from flashing a console window on
+// Windows. It is a no-op on Unix.
+func HideWindow(_ *exec.Cmd) {}

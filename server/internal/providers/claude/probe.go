@@ -20,7 +20,7 @@ type SignInProbe struct {
 func (c *Client) ProbeSignIn(ctx context.Context) SignInProbe {
 	result := SignInProbe{State: "signed_out", Checked: []usage.AuthChecked{}}
 	var unavailable *usage.AuthSource
-	for _, candidate := range c.credentialCandidates() {
+	for _, candidate := range c.credentialCandidates(ctx) {
 		snapshot, err := candidate.store.load(ctx)
 		entry := candidate.checked
 		entry.Status = "unreadable"

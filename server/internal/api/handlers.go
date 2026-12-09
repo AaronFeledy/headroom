@@ -20,6 +20,7 @@ import (
 )
 
 const maxCredentialBodyBytes = 1 << 20
+const credentialWriteTimeout = 95 * time.Second
 const maxResetBodyBytes = 1024
 const resetOperationTimeout = 60 * time.Second
 const resetWriteTimeout = 65 * time.Second
@@ -29,23 +30,24 @@ var accountFingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var resetKindPattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 
 type handler struct {
-	authToken       string
-	tlsFingerprint  string
-	cache           Cache
-	cursor          CursorCredentials
-	grok            GrokCredentials
-	muse            MuseCredentials
-	codex           ProviderResetter
-	claude          ProviderResetter
-	poller          ProviderPoller
-	version         string
-	providerNames   []string
-	credentialMu    sync.Mutex
-	reset           *ResetCore
-	automation      *resetauto.Automation
-	enablement      ProviderEnablement
-	providerControl ProviderControl
-	admission       *ProviderAdmission
+	authToken        string
+	tlsFingerprint   string
+	cache            Cache
+	cursor           CursorCredentials
+	grok             GrokCredentials
+	muse             MuseCredentials
+	codex            ProviderResetter
+	claude           ProviderResetter
+	poller           ProviderPoller
+	version          string
+	providerNames    []string
+	credentialMu     sync.Mutex
+	museCredentialMu sync.Mutex
+	reset            *ResetCore
+	automation       *resetauto.Automation
+	enablement       ProviderEnablement
+	providerControl  ProviderControl
+	admission        *ProviderAdmission
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -345,6 +347,7 @@ func (h *handler) grokCredentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) writeRefetchedProvider(w http.ResponseWriter, r *http.Request, providerName string, update func() error) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(credentialWriteTimeout))
 	var setterErr error
 	entry, ok, err := h.poller.UpdateCredentials(r.Context(), providerName, func() error {
 		setterErr = update()
@@ -421,12 +424,25 @@ func (h *handler) attachResetAutomation(data []usage.UsageData) {
 	if h.automation == nil {
 		return
 	}
+	var providers []string
+	for index := range data {
+		if provider := resetAutomationProvider(data[index]); provider != "" {
+			providers = append(providers, provider)
+		}
+	}
+	if len(providers) == 0 {
+		return
+	}
+	states, ok := h.automation.States(providers...)
+	if !ok {
+		return
+	}
 	for index := range data {
 		provider := resetAutomationProvider(data[index])
 		if provider == "" {
 			continue
 		}
-		if state, ok := h.automation.State(provider); ok {
+		if state, found := states[provider]; found {
 			data[index].ResetAutomation = state
 		}
 	}

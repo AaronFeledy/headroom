@@ -47,6 +47,7 @@ func (c *Client) Fetch(ctx context.Context) (usage.UsageData, error) {
 	for _, candidate := range candidates {
 		if candidate.path != "" {
 			c.stamps[candidate.path] = browsercookie.StampOf(candidate.path)
+			c.stamps[candidate.path+"-wal"] = browsercookie.StampOf(candidate.path + "-wal")
 		}
 	}
 	for _, index := range order {

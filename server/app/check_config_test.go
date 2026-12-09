@@ -102,3 +102,26 @@ func Test_Run_check_config_creates_no_provider_presence_state(t *testing.T) {
 		t.Fatalf("check-config created %s: %v", wantDir, err)
 	}
 }
+
+func Test_IsNonServingArgs_classifies_modes_without_flag_value_spoofing(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"--listen-addr", "127.0.0.1:7823"}, false},
+		{[]string{"--config", "--check-config"}, false},
+		{[]string{"--config", "--help"}, false},
+		{[]string{"--check-config"}, true},
+		{[]string{"--config", "/tmp/c.yaml", "--check-config"}, true},
+		{[]string{"--config", "/tmp/c.yaml", "--help"}, true},
+		{[]string{"-h"}, true},
+		{[]string{"--ssh-stdio"}, true},
+		{[]string{"--desktop-session"}, true},
+	}
+	for _, tc := range cases {
+		if got := IsNonServingArgs(tc.args); got != tc.want {
+			t.Errorf("IsNonServingArgs(%q) = %v, want %v", tc.args, got, tc.want)
+		}
+	}
+}

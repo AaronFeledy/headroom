@@ -49,6 +49,18 @@ func RunWithReady(ctx context.Context, args, env []string, logger *slog.Logger, 
 	})
 }
 
+// IsNonServingArgs reports whether args select a mode that exits without
+// listening as a managed server (--help, --check-config, --ssh-stdio, or
+// --desktop-session), using the server's exact flag definitions so flag values
+// cannot spoof a non-serving command.
+func IsNonServingArgs(args []string) bool {
+	stdioMode, err := sshaccess.IsStdioMode(args)
+	if stdioMode || err != nil {
+		return true
+	}
+	return config.IsNonServingArgs(args)
+}
+
 func runContext(ctx context.Context, args []string, env []string, logger *slog.Logger, desktopOptions desktopSessionOptions) error {
 	desktopOptions = desktopOptions.withDefaults()
 	stdioMode, err := sshaccess.IsStdioMode(args)
@@ -119,18 +131,20 @@ func runContext(ctx context.Context, args []string, env []string, logger *slog.L
 	if err != nil {
 		return errors.Join(err, listener.Close())
 	}
-	handler := runtimeHandler(ctx, cfg, built, target, api.Options{
+	appCtx, cancelApp := context.WithCancel(ctx)
+	defer cancelApp()
+	handler := runtimeHandler(appCtx, cfg, built, target, api.Options{
 		Logger: logger, AuthToken: cfg.AuthToken, Version: desktopOptions.version, TLSCertificateSHA256: fingerprint,
 	})
 	defer listener.Close()
-	if err := acknowledgeReady(ctx, desktopOptions.ready, Ready{ConfigPath: cfg.ConfigPath}); err != nil {
+	if err := acknowledgeReady(appCtx, desktopOptions.ready, Ready{ConfigPath: cfg.ConfigPath}); err != nil {
 		return err
 	}
 	servers := []server.RunOptions{{Listener: listener, Handler: handler, Logger: logger, TLSCertificateSHA256: fingerprint}}
 	if sshListener != nil {
 		servers = append(servers, server.RunOptions{Listener: sshListener, Handler: sshProviderHandler(cfg.AuthToken, handler), Logger: logger})
 	}
-	return runServerAndPoller(ctx, appRuntime{servers: servers, poller: providerPoller, interval: cfg.PollInterval})
+	return runServerAndPoller(appCtx, cancelApp, appRuntime{servers: servers, poller: providerPoller, interval: cfg.PollInterval})
 }
 
 func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logger, options desktopSessionOptions, target accountconfig.Target) error {
@@ -147,14 +161,16 @@ func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return err
 	}
 	providerPoller := built.poller
-	handler := runtimeHandler(ctx, cfg, built, target, api.Options{Logger: logger, AuthToken: cfg.AuthToken, Version: options.version})
+	appCtx, cancelApp := context.WithCancel(ctx)
+	defer cancelApp()
+	handler := runtimeHandler(appCtx, cfg, built, target, api.Options{Logger: logger, AuthToken: cfg.AuthToken, Version: options.version})
 	if err := prepared.publishIdentity(cfg.ConfigPath); err != nil {
 		return err
 	}
-	if err := acknowledgeReady(ctx, options.ready, Ready{ConfigPath: cfg.ConfigPath}); err != nil {
+	if err := acknowledgeReady(appCtx, options.ready, Ready{ConfigPath: cfg.ConfigPath}); err != nil {
 		return err
 	}
-	return runServerAndPoller(ctx, appRuntime{
+	return runServerAndPoller(appCtx, cancelApp, appRuntime{
 		servers:  []server.RunOptions{{Listener: prepared.listener, Handler: handler, Logger: logger}},
 		poller:   providerPoller,
 		interval: cfg.PollInterval,
@@ -198,8 +214,7 @@ type appRuntime struct {
 	interval time.Duration
 }
 
-func runServerAndPoller(ctx context.Context, runtime appRuntime) error {
-	appCtx, cancel := context.WithCancel(ctx)
+func runServerAndPoller(appCtx context.Context, cancel context.CancelFunc, runtime appRuntime) error {
 	defer cancel()
 	errCh := make(chan error, len(runtime.servers)+1)
 	go func() {

@@ -119,7 +119,7 @@ func (c *Client) requestRefresh(ctx context.Context, refreshToken string) (refre
 		return refreshResponse{}, fmt.Errorf("refresh token: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return refreshResponse{}, fmt.Errorf("read refresh response: %w", err)
 	}
@@ -166,14 +166,26 @@ func updateSection(raw json.RawMessage, fields sectionFields, update credentialU
 	if err := json.Unmarshal(raw, &section); err != nil {
 		return nil, fmt.Errorf("parse credential section: %w", err)
 	}
-	section[fields.access] = jsonString(update.refreshed.AccessToken)
-	section[fields.refresh] = jsonString(update.refreshed.RefreshToken)
+	accessRaw, err := jsonString(update.refreshed.AccessToken)
+	if err != nil {
+		return nil, fmt.Errorf("encode access token: %w", err)
+	}
+	refreshRaw, err := jsonString(update.refreshed.RefreshToken)
+	if err != nil {
+		return nil, fmt.Errorf("encode refresh token: %w", err)
+	}
+	section[fields.access] = accessRaw
+	section[fields.refresh] = refreshRaw
 	section[fields.expires] = jsonNumber(update.expiresAtMillis)
 	return json.Marshal(section)
 }
 
-func jsonString(value string) json.RawMessage {
-	return json.RawMessage(strconv.Quote(value))
+func jsonString(value string) (json.RawMessage, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(encoded), nil
 }
 
 func jsonNumber(value int64) json.RawMessage {

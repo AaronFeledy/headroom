@@ -12,8 +12,8 @@ const providerEnabledSuffix = "_ENABLED"
 
 // ProviderEnabledOverride reports whether env overrides the YAML setting.
 func ProviderEnabledOverride(env []string, id string) bool {
-	for key := range parseEnv(env) {
-		if providerEnabledEnv(key) && providerNameFromEnv(key, providerEnvPrefix, providerEnabledSuffix) == id {
+	for key, value := range parseEnv(env) {
+		if value != "" && providerEnabledEnv(key) && providerNameFromEnv(key, providerEnvPrefix, providerEnabledSuffix) == id {
 			return true
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/clirun"
 )
 
 type credentialPathProbes struct {
@@ -22,6 +24,8 @@ func resolveCredentialsPath(ctx context.Context, override string) (string, error
 	if runtime.GOOS == "windows" {
 		probes.wsl = func(ctx context.Context) ([]byte, error) {
 			cmd := exec.CommandContext(ctx, "wsl.exe", "sh", "-lc", `printf '%s\n%s' "$WSL_DISTRO_NAME" "$HOME"`)
+			cmd.Env = clirun.Env(os.Environ(), nil)
+			clirun.HideWindow(cmd)
 			return runWSLGrokPath(ctx, cmd)
 		}
 	}
@@ -94,7 +98,7 @@ func probeCredentialsPath(ctx context.Context, path string, stat func(string) (o
 }
 
 func expandHome(path string) (string, error) {
-	if path == "~" || strings.HasPrefix(path, "~/") {
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("resolve home directory: %w", err)
@@ -102,7 +106,7 @@ func expandHome(path string) (string, error) {
 		if path == "~" {
 			return home, nil
 		}
-		return filepath.Join(home, strings.TrimPrefix(path, "~/")), nil
+		return filepath.Join(home, path[2:]), nil
 	}
 	return path, nil
 }

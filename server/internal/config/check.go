@@ -59,7 +59,7 @@ func buildConfig(data []byte, opts LoadOptions, source buildContext) (Config, er
 	if err := applyYAML(data, source.path, &cfg); err != nil {
 		return Config{}, err
 	}
-	if err := applyEnv(parseEnv(opts.Env), &cfg); err != nil {
+	if err := applyEnv(parseEnvForOS(source.goos, opts.Env), &cfg); err != nil {
 		return Config{}, err
 	}
 	if err := applyFlags(source.flags, &cfg); err != nil {

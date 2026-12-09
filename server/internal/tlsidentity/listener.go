@@ -77,7 +77,6 @@ func (l *sniffListener) run() {
 
 func (l *sniffListener) detect(conn net.Conn) {
 	defer l.wg.Done()
-	defer func() { l.mu.Lock(); delete(l.pending, conn); l.mu.Unlock() }()
 	reader := bufio.NewReader(conn)
 	err := conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var first []byte
@@ -87,11 +86,24 @@ func (l *sniffListener) detect(conn net.Conn) {
 	if err == nil {
 		err = conn.SetReadDeadline(time.Time{})
 	}
+	// Remove conn from l.pending before handing it to l.ready so Close() during
+	// graceful http.Server.Shutdown cannot close a connection already accepted.
+	l.mu.Lock()
+	delete(l.pending, conn)
+	l.mu.Unlock()
 	if err != nil {
 		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 			l.setError(closeErr)
 		}
 		return
+	}
+	select {
+	case <-l.done:
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			l.setError(err)
+		}
+		return
+	default:
 	}
 	var accepted net.Conn = &bufferedConn{Conn: conn, reader: reader}
 	if first[0] == 0x16 {

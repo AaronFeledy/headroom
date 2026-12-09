@@ -6,12 +6,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
+
+const maxSnapshotBytes int64 = 256 << 20
 
 var ErrTooLarge = errors.New("SQLite snapshot exceeds 256 MiB")
 
@@ -33,23 +37,17 @@ func Snapshot(ctx context.Context, path string, query func(*sql.DB) error) (err 
 		if statErr != nil {
 			return fmt.Errorf("stat snapshot: %w", statErr)
 		}
-		total += info.Size()
-		if total > 256<<20 {
+		if total+info.Size() > maxSnapshotBytes {
 			return ErrTooLarge
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		data, readErr := os.ReadFile(path + suffix)
-		if readErr != nil {
-			return fmt.Errorf("read snapshot: %w", readErr)
+		copied, copyErr := copyBoundedFile(ctx, path+suffix, filepath.Join(dir, "cookies.sqlite")+suffix, maxSnapshotBytes-total)
+		if copyErr != nil {
+			return copyErr
 		}
-		if int64(len(data))+total-info.Size() > 256<<20 {
-			return ErrTooLarge
-		}
-		if err := os.WriteFile(filepath.Join(dir, "cookies.sqlite")+suffix, data, 0o600); err != nil {
-			return fmt.Errorf("write snapshot: %w", err)
-		}
+		total += copied
 	}
 	db, err := sql.Open("sqlite", filepath.Join(dir, "cookies.sqlite"))
 	if err != nil {
@@ -60,10 +58,58 @@ func Snapshot(ctx context.Context, path string, query func(*sql.DB) error) (err 
 	return query(db)
 }
 
+func copyBoundedFile(ctx context.Context, srcPath, dstPath string, remaining int64) (int64, error) {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return 0, fmt.Errorf("read snapshot: %w", err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, fmt.Errorf("write snapshot: %w", err)
+	}
+	defer dst.Close()
+	buf := make([]byte, 64<<10)
+	var written int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return written, err
+		}
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			if written+int64(n) > remaining {
+				return written, ErrTooLarge
+			}
+			if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
+				return written, fmt.Errorf("write snapshot: %w", writeErr)
+			}
+			written += int64(n)
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return written, fmt.Errorf("read snapshot: %w", readErr)
+		}
+	}
+	if err := dst.Close(); err != nil {
+		return written, fmt.Errorf("write snapshot: %w", err)
+	}
+	return written, nil
+}
+
+func readOnlySQLiteURI(path string) string {
+	slash := filepath.ToSlash(path)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	return (&url.URL{Scheme: "file", Path: slash}).String() + "?mode=ro"
+}
+
 func AppToken(ctx context.Context, path string) (token string, err error) {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-	db, err := sql.Open("sqlite", u.String()+"?mode=ro")
+	db, err := sql.Open("sqlite", readOnlySQLiteURI(path))
 	if err == nil {
+		db.SetMaxOpenConns(1)
 		err = db.QueryRowContext(ctx, `SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken'`).Scan(&token)
 		err = errors.Join(err, db.Close())
 		if err == nil || errors.Is(err, sql.ErrNoRows) {

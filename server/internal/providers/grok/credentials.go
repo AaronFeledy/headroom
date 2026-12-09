@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,11 +101,11 @@ func parseCredentials(data []byte) (credentials, error) {
 	if err := json.Unmarshal(data, &root); err != nil {
 		return credentials{}, fmt.Errorf("parse Grok auth: %w", err)
 	}
-	for entryKey, raw := range root {
+	for _, entryKey := range slices.Sorted(maps.Keys(root)) {
 		if !strings.Contains(strings.ToLower(entryKey), "auth.x.ai") {
 			continue
 		}
-		creds, err := parseCredentialEntry(entryKey, raw)
+		creds, err := parseCredentialEntry(entryKey, root[entryKey])
 		if err != nil {
 			return credentials{}, err
 		}
