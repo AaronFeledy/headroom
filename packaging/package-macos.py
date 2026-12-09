@@ -162,21 +162,11 @@ def main():
     attribution = json.loads((share / "licenses/qt/attributions/index.json").read_text())
     if attribution.get("qt_version") != metadata["qt_version"]:
         raise ValueError("Qt attribution version does not match the desktop")
-    go = json.loads(subprocess.check_output(["go", "env", "-json", "GOROOT", "GOMODCACHE"], text=True))
-    copy_file(Path(go["GOROOT"]) / "LICENSE", share / "licenses/go/runtime/LICENSE")
-    module_cache = Path(go["GOMODCACHE"])
-    for module, destination, names in (
-        ("google.golang.org/protobuf@v1.36.11", "protobuf", ("LICENSE",)),
-        ("gopkg.in/yaml.v3@v3.0.1", "yaml", ("LICENSE", "NOTICE")),
-    ):
-        for name in names:
-            copy_file(module_cache / module / name, share / "licenses/go" / destination / name)
-    # The manager's Darwin process identity uses x/sys. Derive its pinned
-    # module location rather than guessing a version here.
-    for module in ("sys", "term"):
-        info = json.loads(subprocess.check_output(
-            ["go", "list", "-m", "-json", "golang.org/x/" + module], cwd="packaging/headroom-manager", text=True))
-        copy_file(Path(info["Dir"]) / "LICENSE", share / f"licenses/go/x-{module}/LICENSE")
+    run(sys.executable, "packaging/go_licenses.py",
+        "--output", share / "licenses/go",
+        "--platform", "macos", "--arch", args.architecture,
+        "--module", "server", "./cmd/usage-server",
+        "--module", "packaging/headroom-manager", "./cmd/headroom", "./cmd/headroom-manager")
 
     # Keep native framework symlinks intact. They are part of Apple's signing
     # format and are checked by the manager's scoped macOS link contract.

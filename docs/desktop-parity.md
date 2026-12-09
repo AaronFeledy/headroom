@@ -1,8 +1,9 @@
 # Headroom desktop parity audit
 
 Audited against the retained Windows WinForms source on 2026-09-09. Headroom is
-the shared Qt desktop for Windows and Linux. The older client remains a reference
-and rollback implementation; differences below are intentional unless stated.
+the shared Qt desktop for Windows, macOS (Intel and Apple Silicon), and Linux.
+The older client remains a reference and rollback implementation; differences
+below are intentional unless stated.
 
 ## Shared product behavior
 
@@ -15,19 +16,21 @@ and rollback implementation; differences below are intentional unless stated.
 | Polling | Retains last good data on failure, distinguishes setup/auth/network/provider states, backs off to five minutes or the configured interval, and lets manual Refresh bypass the delay |
 | Local mode | Probes `127.0.0.1:7823` without secrets; attaches without saved auth, or starts the adjacent bundle with a private, verified TLS session; owns and stops only its child |
 | Remote mode | Accepts normalized HTTP(S) base URLs and bearer auth; the server still requires authentication for non-loopback binds |
-| SSH mode | Windows/Linux clients use existing OpenSSH keys and trusted host keys to reach an opted-in Linux/WSL backend through its protected socket; saved HTTP settings remain separate |
+| SSH mode | Windows, macOS, and Linux clients use existing OpenSSH keys and trusted host keys to reach an opted-in Linux/WSL backend through its protected socket; saved HTTP settings remain separate |
 | Startup | Registers the stable package launcher, or the current executable for a source/system build, with `--background` |
 | Diagnostics | Keeps 500 controlled session events with UTC timestamps; copy and clear are available; tokens, URLs, raw bodies, credentials, and account output are omitted |
 | Updates | Official packages make one delayed check, automatically download and verify newer native packages, and apply them transactionally on restart; exact-version repair is available for a trusted incomplete auxiliary component |
 
-Both platforms default to Local mode; saved remote settings override it. Windows
-can use the packaged current-user helper to forward supported Cursor, Grok, and
-Muse browser cookies to its verified bundled server session, configured HTTPS, or SSH
-receiver. The [SSH setup guide](ssh.md) covers the same-account requirement and
-server opt-in.
+All three platforms default to Local mode; saved remote settings override it.
+Windows can use the packaged current-user helper to forward supported Cursor,
+Grok, and Muse browser cookies to its verified bundled server session,
+configured HTTPS, or SSH receiver. The [SSH setup guide](ssh.md) covers the
+same-account requirement and server opt-in.
 Unlike the retained Windows implementation, Headroom does not send browser
 cookies or saved tokens to an unverified attached localhost HTTP listener.
-Linux uses server-side credential files or the WSL sync helper.
+macOS and Linux have no browser helper: macOS reads server-side credential
+sources (including read-only Claude Code macOS Keychain lookup) and Linux uses
+server-side credential files or the WSL sync helper.
 
 ## Tray and window behavior
 
@@ -58,7 +61,7 @@ notches mark hours in a five-hour estimate, days in a weekly estimate, and
 seven-day boundaries in a monthly estimate. Unknown periods have no invented
 notches or pace marker.
 
-The Dracula-based palette and provider icons are shared across Windows and Linux.
+The Dracula-based palette and provider icons are shared across Windows, macOS, and Linux.
 The tray intentionally omits a numeric label. Pressure below 10% remains purple;
 Watch begins at 10%, Warning at 25%, and Critical at 50%, with lower recovery
 thresholds. Low-capacity and no-period fallbacks are documented in the
@@ -67,10 +70,17 @@ thresholds. Low-capacity and no-period fallbacks are documented in the
 ## Installation differences and limits
 
 Official per-user packages use the same verified manifest and immutable
-installation model on both systems. Windows packages include the browser helper,
-MSVC runtime, and Start menu shortcut. Linux x86_64 packages target the Ubuntu
-22.04 desktop ABI, include X11/Wayland Qt plugins, and add an XDG application
-entry. Source and system-managed builds do not use public self-update traffic.
+installation model across Windows, macOS, and Linux. Windows x64 and ARM64
+packages include the browser helper, MSVC runtime, and Start menu shortcut.
+macOS Intel (`x86_64`) and Apple Silicon (`arm64`) packages target macOS 14.4+
+and bundle `Headroom.app` with native Cocoa and Secure Transport TLS plugins.
+They install managed generations under `~/Library/Application Support/Headroom`,
+expose a stable Finder launcher at `~/Applications/Headroom.app`, and register
+login startup via `~/Library/LaunchAgents/io.headroom.Headroom.plist` for the
+next login. Official macOS bundles are ad-hoc signed rather than Developer ID
+signed or Apple notarized. Linux `x86_64` packages target the Ubuntu 22.04
+desktop ABI, include X11/Wayland Qt plugins, and add an XDG application entry.
+Source and system-managed builds do not use public self-update traffic.
 
 Rerunning an external installer stages the package and asks a healthy running
 managed desktop to apply it through the existing restart transaction. The manager

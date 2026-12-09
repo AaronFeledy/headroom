@@ -31,8 +31,8 @@ import urllib.request
 from pathlib import Path
 
 REPOSITORY = "AaronFeledy/headroom"
-DOWNLOAD_HOSTS = {"github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
-                  "release-assets.githubusercontent.com"}
+DOWNLOAD_HOSTS = {"github.com", "raw.githubusercontent.com", "github-releases.githubusercontent.com",
+                  "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 PROVIDERS = ("claude", "codex", "cursor", "grok", "opencodego", "musecode", "antigravity", "muse")
 MAX_MANIFEST_BYTES = 4 << 20
 ACCOUNT_KEY = re.compile(r"^\s*(?:#\s*)?(config_dir|credentials_path):", re.MULTILINE)

@@ -74,7 +74,7 @@ install -m 0755 "$cli_launcher" "$package_root/bootstrap/headroom-cli"
 install -m 0755 "$cli_launcher" "$package_root/bundle/bin/headroom-cli-launcher"
 install -m 0644 packaging/THIRD_PARTY_NOTICES.txt "$package_root/bundle/share/headroom/THIRD_PARTY_NOTICES.txt"
 install -Dm0644 LICENSE "$package_root/bundle/share/licenses/headroom/LICENSE"
-mkdir -p "$package_root/bundle/share/licenses/qt" "$package_root/bundle/share/licenses/go/runtime" "$package_root/bundle/share/licenses/go/protobuf" "$package_root/bundle/share/licenses/go/yaml" "$package_root/bundle/share/licenses/openssl"
+mkdir -p "$package_root/bundle/share/licenses/qt" "$package_root/bundle/share/licenses/openssl"
 find packaging/licenses/qt -maxdepth 1 -type f -exec install -Dm0644 '{}' "$package_root/bundle/share/licenses/qt/" \;
 mapfile -d '' qt_licenses < <(find "$qt_root/LICENSES" "$qt_root/licenses" -type f \( -name 'LICENSE*' -o -name '*NOTICE*' -o -name '*.txt' \) -print0 2>/dev/null || true)
 for license in "${qt_licenses[@]}"; do relative=${license#"$qt_root"/}; install -Dm0644 "$license" "$package_root/bundle/share/licenses/qt/$relative"; done
@@ -87,15 +87,11 @@ import json, sys
 d=json.load(open(sys.argv[1], encoding='utf-8'))
 if d.get('qt_version') != sys.argv[2]: raise SystemExit('Qt attribution version does not match deployed Qt')
 PY
-install -m 0644 "$(go env GOROOT)/LICENSE" "$package_root/bundle/share/licenses/go/runtime/LICENSE"
-module_cache=$(go env GOMODCACHE)
-install -m 0644 "$module_cache/google.golang.org/protobuf@v1.36.11/LICENSE" "$package_root/bundle/share/licenses/go/protobuf/LICENSE"
-install -m 0644 "$module_cache/gopkg.in/yaml.v3@v3.0.1/LICENSE" "$package_root/bundle/share/licenses/go/yaml/LICENSE"
-install -m 0644 "$module_cache/gopkg.in/yaml.v3@v3.0.1/NOTICE" "$package_root/bundle/share/licenses/go/yaml/NOTICE"
-for module in sys term; do
-  module_dir=$(cd packaging/headroom-manager && go list -m -f '{{.Dir}}' "golang.org/x/$module")
-  install -Dm0644 "$module_dir/LICENSE" "$package_root/bundle/share/licenses/go/x-$module/LICENSE"
-done
+python3 packaging/go_licenses.py \
+  --output "$package_root/bundle/share/licenses/go" \
+  --platform linux --arch x86_64 \
+  --module server ./cmd/usage-server \
+  --module packaging/headroom-manager ./cmd/headroom ./cmd/headroom-manager
 openssl_license=
 for candidate in /usr/share/doc/libssl3/copyright /usr/share/licenses/openssl/LICENSE.txt /usr/share/licenses/openssl/LICENSE; do
   if [[ -f "$candidate" ]]; then openssl_license=$candidate; break; fi

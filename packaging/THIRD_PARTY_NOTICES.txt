@@ -29,11 +29,12 @@ license text under share/licenses/nuget.
 
 Go runtime and server dependencies
 ----------------------------------
-The stable launcher, package validator and usage-server include the Go runtime.
-The Go runtime license and the exact protobuf v1.36.11 and YAML v3.0.1 license
-and notice files are included under share/licenses/go. The CLI and manager also
-include golang.org/x/sys and golang.org/x/term for native process identity and
-terminal handling; their BSD licenses are preserved under share/licenses/go.
+The stable launcher, package validator, CLI, and usage-server include the Go
+runtime and third-party Go modules (such as gopkg.in/yaml.v3,
+google.golang.org/protobuf, golang.org/x packages, and modernc.org/sqlite).
+The Go runtime license and the license, notice, copyright, and patent files for
+every third-party Go module linked into the package's binaries are included
+under share/licenses/go.
 
 Microsoft Visual C++ runtime (Windows packages)
 -----------------------------------------------
