@@ -20,6 +20,7 @@
 #include "resetpolicy.h"
 #include "reminders.h"
 #include "trayvisual.h"
+#include "toolinstall.h"
 
 class QWindow;
 
@@ -37,6 +38,9 @@ class Controller : public QObject {
     Q_PROPERTY(QString providersCapability READ providersCapability NOTIFY providersChanged)
     Q_PROPERTY(QString providersHint READ providersHint NOTIFY providersChanged)
     Q_PROPERTY(QVariantList hiddenWithoutRow READ hiddenWithoutRow NOTIFY providersChanged)
+    // The open install consent and this connection's CLI install: consent_id,
+    // provider_id, state, status_text, bytes_done, bytes_total.
+    Q_PROPERTY(QVariantMap providerCliInstall READ providerCliInstall NOTIFY providerCliInstallChanged)
     Q_PROPERTY(QVariantMap refreshStatus READ refreshStatus NOTIFY refreshStatusChanged)
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
@@ -136,6 +140,18 @@ public:
     Q_INVOKABLE void requestProviderDirectory();
     // Returns a synchronous refusal, or an empty string if handled.
     Q_INVOKABLE QString setProviderEnabled(const QString &id, bool enabled, const QString &termsId);
+    // C++ integration only: the installer of a provider's CLI in Local mode.
+    void setToolInstaller(ToolInstallService *installer);
+    // C++ integration only: whether the installer may run changed outside the controller.
+    void providerCliGateChanged() { emit providersChanged(); }
+    QVariantMap providerCliInstall() const;
+    // Opens consent for the row's install or update, snapshotting the directory entry.
+    Q_INVOKABLE void requestProviderCliInstall(const QString &id);
+    // Starts the helper only while the consent's connection and entry are unchanged.
+    Q_INVOKABLE void confirmProviderCliInstall();
+    Q_INVOKABLE void cancelProviderCliConsent();
+    Q_INVOKABLE void cancelProviderCliInstall();
+    Q_INVOKABLE void dismissProviderCliInstall();
     Q_INVOKABLE void copyText(const QString &text);
     QString primary() const;
     QString trayProvider() const;
@@ -149,6 +165,7 @@ signals:
     void settingsChanged();
     void refreshStatusChanged();
     void providerTermsRequired(const QString &id, const QVariantMap &terms);
+    void providerCliInstallChanged();
 protected:
     void acceptSnapshot(const QVariantList &providers);
     bool acceptProviderDirectory(const QJsonObject &reply);
@@ -193,7 +210,11 @@ private:
     void clearProviderDirectory();
     std::optional<ServerConnection> verifiedProviderTransport() const;
     void sendProviderRequest(const ServerConnection &transport, const QString &id, const QByteArray &body);
-    void finishProviderRequest(QNetworkReply *reply, const QString &id);
+    void finishProviderRequest(QNetworkReply *reply, const QString &id, quint64 directoryRead);
+    bool providerCliOffered(const ProviderDirectory::Entry &entry) const;
+    QVariantMap providerCliRow(const ProviderDirectory::Entry &entry) const;
+    void finishProviderCliInstall();
+    void sendOwedRefresh();
     QNetworkRequest backendRequest(const QUrl &url, const ServerConnection &transport) const;
     QNetworkAccessManager *transportNetwork();
     void guardReply(QNetworkReply *reply, const ServerConnection &transport, int deadlineMs, qint64 maximumBytes);
@@ -259,6 +280,20 @@ private:
     QString m_providerBusyId;
     QHash<QString, QString> m_providerNotes, m_providerErrors;
     bool m_providerDirectoryWanted = false, m_providerUsageWanted = false;
+    struct CliConsent { QString id, state, platform, installDir; quint64 generation = 0; };
+    QPointer<ToolInstallService> m_toolInstaller;
+    std::optional<CliConsent> m_cliConsent;
+    // The install started on m_cliInstallGeneration; a later connection never acts on it.
+    QString m_cliInstallId;
+    quint64 m_cliInstallGeneration = 0;
+    // Directory reads sent so far; an install's outcome is checked only by a read
+    // numbered after m_cliAwaitingAfter, which was sent once the helper had finished.
+    quint64 m_providerDirectoryReads = 0, m_cliAwaitingAfter = 0;
+    QString m_cliAwaitingDirectory;
+    // A successful install wants one reading; sent as soon as a refresh is allowed.
+    bool m_cliRefreshOwed = false;
+    QSet<QString> m_cliUnseen;
+    QHash<QString, QString> m_providerCliNotes;
     bool m_backendOutage = false;
     // Explicit refresh bookkeeping. Timers are bounded and never repeat the POST.
     QTimer m_recovery, m_refreshClock;

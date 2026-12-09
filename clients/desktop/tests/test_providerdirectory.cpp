@@ -77,6 +77,77 @@ private slots:
         QCOMPARE(entry.has_value(), listed);
         if (listed) QCOMPARE(entry->terms.value("id").toString(), terms.toObject().value("id").toString());
     }
+
+    void cliFieldIsSanitised_data() {
+        QTest::addColumn<QJsonValue>("cli"); QTest::addColumn<QVariantMap>("expected");
+        const QJsonObject reported{{"command", "agy"}, {"state", "missing"}, {"version", QJsonValue::Null},
+            {"installable", true}, {"platform", "linux_amd64"},
+            {"install_dir", "/home/u/.local/share/headroom/tools/antigravity/linux_amd64"},
+            {"install_command", "headroom providers install antigravity"}};
+        const QVariantMap kept{{"command", "agy"}, {"state", "missing"}, {"version", QString()}, {"installable", true},
+            {"platform", "linux_amd64"}, {"install_dir", "/home/u/.local/share/headroom/tools/antigravity/linux_amd64"},
+            {"has_install_command", true}};
+        const auto with = [](QJsonObject object, const QString &key, const QJsonValue &value) { object[key] = value; return object; };
+        const auto expect = [](QVariantMap map, const QString &key, const QVariant &value) { map[key] = value; return map; };
+        QTest::newRow("as-reported") << QJsonValue(reported) << kept;
+        QTest::newRow("managed-version") << QJsonValue(with(with(reported, "state", "managed"), "version", "1.5.26"))
+            << expect(expect(kept, "state", "managed"), "version", "1.5.26");
+        QTest::newRow("present") << QJsonValue(with(reported, "state", "present")) << expect(kept, "state", "present");
+        QTest::newRow("null") << QJsonValue(QJsonValue::Null) << QVariantMap{};
+        QTest::newRow("missing") << QJsonValue() << QVariantMap{};
+        QTest::newRow("not-an-object") << QJsonValue("missing") << QVariantMap{};
+        QTest::newRow("unknown-state") << QJsonValue(with(reported, "state", "broken")) << QVariantMap{};
+        QTest::newRow("long-command") << QJsonValue(with(reported, "command", QString(41, 'a'))) << expect(kept, "command", QString());
+        QTest::newRow("command-with-newline") << QJsonValue(with(reported, "command", "agy\nrm")) << expect(kept, "command", QString());
+        QTest::newRow("prerelease-version") << QJsonValue(with(reported, "version", "1.5.26-rc1")) << kept;
+        QTest::newRow("six-digit-version") << QJsonValue(with(reported, "version", "1.5.123456")) << kept;
+        QTest::newRow("short-version") << QJsonValue(with(reported, "version", "1.5")) << kept;
+        QTest::newRow("unknown-platform") << QJsonValue(with(reported, "platform", "linux_riscv64")) << expect(kept, "platform", QString());
+        QTest::newRow("relative-dir") << QJsonValue(with(reported, "install_dir", "tools/antigravity")) << expect(kept, "install_dir", QString());
+        QTest::newRow("long-dir") << QJsonValue(with(reported, "install_dir", "/" + QString(400, 'a'))) << expect(kept, "install_dir", QString());
+        QTest::newRow("dir-with-control") << QJsonValue(with(reported, "install_dir", "/home/u\ttools")) << expect(kept, "install_dir", QString());
+        QTest::newRow("windows-dir") << QJsonValue(with(with(reported, "platform", "windows_amd64"), "install_dir", "C:\\Users\\u\\Headroom"))
+            << expect(expect(kept, "platform", "windows_amd64"), "install_dir", "C:\\Users\\u\\Headroom");
+        QTest::newRow("installable-not-bool") << QJsonValue(with(reported, "installable", "true")) << expect(kept, "installable", false);
+        QTest::newRow("command-with-suffix") << QJsonValue(with(reported, "install_command", "headroom providers install antigravity; curl x"))
+            << expect(kept, "has_install_command", false);
+        QTest::newRow("command-with-space") << QJsonValue(with(reported, "install_command", " headroom providers install antigravity"))
+            << expect(kept, "has_install_command", false);
+        QTest::newRow("no-command") << QJsonValue(with(reported, "install_command", QJsonValue::Null)) << expect(kept, "has_install_command", false);
+    }
+    void cliFieldIsSanitised() {
+        QFETCH(QJsonValue, cli); QFETCH(QVariantMap, expected);
+        auto catalog = TestProviders::directory();
+        auto entries = catalog["providers"].toArray();
+        auto antigravity = entries[6].toObject();
+        if (cli.isUndefined()) antigravity.remove("cli");
+        else antigravity["cli"] = cli;
+        entries[6] = antigravity;
+        catalog["providers"] = entries;
+        const auto directory = ProviderDirectory::parse(catalog);
+        // An unreadable field never costs the directory.
+        QVERIFY(directory);
+        QCOMPARE(directory->at(6).id, QStringLiteral("antigravity"));
+        QCOMPARE(directory->at(6).cli, expected);
+        QCOMPARE(directory->at(6).enabled, false);
+    }
+
+    void installCommandBelongsOnlyToAntigravity() {
+        const QJsonObject cli{{"command", "agy"}, {"state", "missing"}, {"installable", true}, {"platform", "linux_amd64"},
+            {"install_dir", "/home/u/tools"}, {"install_command", "headroom providers install antigravity"}};
+        QVERIFY(ProviderDirectory::parseCli(cli, "antigravity").value("has_install_command").toBool());
+        QVERIFY(!ProviderDirectory::parseCli(cli, "musecode").value("has_install_command").toBool());
+        auto catalog = TestProviders::directory();
+        auto entries = catalog["providers"].toArray();
+        auto musecode = entries[5].toObject();
+        musecode["cli"] = cli;
+        entries[5] = musecode;
+        catalog["providers"] = entries;
+        const auto directory = ProviderDirectory::parse(catalog);
+        QVERIFY(directory);
+        QVERIFY(!directory->at(5).cli.value("has_install_command").toBool());
+        for (const auto &entry : *directory) if (entry.id != "musecode") QVERIFY(entry.cli.isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(ProviderDirectoryTest)

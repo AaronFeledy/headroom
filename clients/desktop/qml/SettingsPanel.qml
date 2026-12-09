@@ -277,6 +277,10 @@ Popup {
                             readonly property bool connect: entry.status === "needs_sign_in" || entry.status === "not_found"
                             readonly property bool termsOpen: toggle && !entry.enabled && !!entry.terms.id
                                 && panel.termsProviderId === entry.id
+                            readonly property bool cliConsentOpen: entry.id.length > 0 && backend.providerCliInstall.consent_id === entry.id
+                            // This row's CLI install on the current connection; "idle" when there is none.
+                            readonly property string cliState: entry.id.length > 0 && backend.providerCliInstall.provider_id === entry.id
+                                ? backend.providerCliInstall.state : "idle"
                             objectName: "providerSetting_" + entry.provider_name
                             Layout.fillWidth: true; spacing: 4
                             RowLayout {
@@ -374,6 +378,117 @@ Popup {
                                 textFormat: Text.PlainText
                                 color: entry.error.length > 0 ? Theme.orange : Theme.muted
                                 font.pixelSize: 11; wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                objectName: "providerCliNote_" + entry.provider_name
+                                visible: text.length > 0
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent
+                                text: entry.cli_note || ""; textFormat: Text.PlainText
+                                color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
+                            }
+                            RowLayout {
+                                visible: (entry.cli_command || "").length > 0
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent; spacing: 8
+                                Rectangle {
+                                    Layout.fillWidth: true; implicitHeight: 26; radius: 6
+                                    color: Theme.inset; border.color: Theme.selection
+                                    Text {
+                                        objectName: "providerCliCommand_" + entry.provider_name
+                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                                        text: entry.cli_command || ""; textFormat: Text.PlainText
+                                        color: Theme.muted; font.family: Theme.monospaceFamily; font.pixelSize: 11
+                                        elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
+                                    }
+                                }
+                                ActionButton {
+                                    objectName: "providerCliCopy_" + entry.provider_name
+                                    Layout.preferredWidth: panel.providerActionWidth
+                                    text: "Copy"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                    Accessible.name: "Copy install command for " + entry.display_name
+                                    onClicked: backend.copyText(entry.cli_command)
+                                }
+                            }
+                            ActionButton {
+                                objectName: "providerCliAction_" + entry.provider_name
+                                visible: (entry.cli_step === "install" || entry.cli_step === "update")
+                                    && row.cliState === "idle" && !row.cliConsentOpen
+                                Layout.leftMargin: panel.providerIndent
+                                text: entry.cli_step === "install" ? "Install agy…" : "Update"
+                                quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                Accessible.name: entry.cli_step === "install" ? "Install agy for " + entry.display_name
+                                    : "Update agy for " + entry.display_name
+                                onClicked: backend.requestProviderCliInstall(entry.id)
+                            }
+                            Rectangle {
+                                objectName: "providerCliConsent_" + entry.provider_name
+                                visible: row.cliConsentOpen
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent; Layout.topMargin: 4
+                                implicitHeight: cliConsentBody.implicitHeight + 24
+                                radius: 9; color: Theme.inset
+                                ColumnLayout {
+                                    id: cliConsentBody
+                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                                    spacing: 8
+                                    Text {
+                                        objectName: "providerCliConsentText_" + entry.provider_name
+                                        text: entry.cli_consent || ""; textFormat: Text.PlainText
+                                        color: Theme.foreground; font.pixelSize: 12; lineHeight: 1.3
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        ActionButton {
+                                            objectName: "providerCliConfirm_" + entry.provider_name
+                                            text: entry.cli_step === "update" ? "Download update" : "Download and install"
+                                            implicitHeight: 32; font.pixelSize: 12
+                                            onClicked: backend.confirmProviderCliInstall()
+                                        }
+                                        ActionButton {
+                                            objectName: "providerCliCancel_" + entry.provider_name
+                                            text: "Cancel"; quiet: true; implicitHeight: 32; font.pixelSize: 12
+                                            onClicked: backend.cancelProviderCliConsent()
+                                        }
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                visible: row.cliState !== "idle"
+                                Layout.fillWidth: true; Layout.leftMargin: panel.providerIndent; spacing: 4
+                                Text {
+                                    objectName: "providerCliStatus_" + entry.provider_name
+                                    text: backend.providerCliInstall.status_text || ""; textFormat: Text.PlainText
+                                    color: row.cliState === "failed" || row.cliState === "unconfirmed" ? Theme.orange : Theme.muted
+                                    font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                }
+                                RowLayout {
+                                    spacing: 4
+                                    ActionButton {
+                                        objectName: "providerCliStop_" + entry.provider_name
+                                        visible: row.cliState === "running"
+                                        text: "Cancel"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                        Accessible.name: "Cancel the agy installation"
+                                        onClicked: backend.cancelProviderCliInstall()
+                                    }
+                                    ActionButton {
+                                        objectName: "providerCliDone_" + entry.provider_name
+                                        visible: row.cliState === "succeeded"
+                                        text: "Done"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                        onClicked: backend.dismissProviderCliInstall()
+                                    }
+                                    ActionButton {
+                                        objectName: "providerCliRetry_" + entry.provider_name
+                                        visible: row.cliState === "failed" || row.cliState === "cancelled" || row.cliState === "unconfirmed"
+                                        text: "Try again"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                        Accessible.name: "Try installing agy again"
+                                        onClicked: backend.requestProviderCliInstall(entry.id)
+                                    }
+                                    ActionButton {
+                                        objectName: "providerCliDismiss_" + entry.provider_name
+                                        visible: row.cliState === "failed" || row.cliState === "cancelled" || row.cliState === "unconfirmed"
+                                        text: "Dismiss"; quiet: true; implicitHeight: 26; font.pixelSize: 11
+                                        onClicked: backend.dismissProviderCliInstall()
+                                    }
+                                }
                             }
                             Rectangle {
                                 objectName: "providerTerms_" + entry.provider_name

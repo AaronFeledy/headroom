@@ -128,7 +128,12 @@ int main(int argc, char **argv)
                 } else if (mode == QStringLiteral("controller-recovery") && request.startsWith("PUT /api/v1/providers/cursor/credentials ")) {
                     body = R"({"provider":"Cursor","refetched":true,"usage":{"provider_name":"Cursor","subtitle":null,"error":null,"needs_reauth":false,"is_success":true,"buckets":[{"id":"weekly","label":"Weekly","utilization":22,"resets_at":null,"status_text":null}]}})";
                 } else if (mode == "provider-control" && request.startsWith("GET /api/v1/providers ")) {
-                    body = TestProviders::json(TestProviders::directory());
+                    // A test may serve its own directory, reread on every request.
+                    QFile directory(qEnvironmentVariable("HEADROOM_FIXTURE_DIRECTORY_FILE"));
+                    body = !directory.fileName().isEmpty() && directory.open(QIODevice::ReadOnly)
+                        ? directory.readAll() : TestProviders::json(TestProviders::directory());
+                } else if (mode == "provider-control" && request.startsWith("POST /api/v1/usage/refresh ")) {
+                    status = 202; body = R"({"status":"accepted"})";
                 } else if (mode == "provider-control" && providerPut) {
                     const QString id = QString::fromLatin1(request.split(' ').value(1)).section('/', 4, 4);
                     body = TestProviders::changed(id, request.sliced(headersEnd));

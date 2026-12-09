@@ -593,6 +593,33 @@ Settings at Providers. With no rows at all, the dashboard shows "Checking your
 providers" and no action while the capability is `unknown`; `unsupported`,
 `insecure`, and `unavailable` keep the "No providers enabled" copy.
 
+An enabled row whose directory `cli.state` is `missing` or `managed` offers
+**Install agy…** or **Update** only when all of these hold: Local mode with an
+owned or attached server, a verified provider transport,
+`UpdateService::verifiedCliAvailable()` with no Headroom update busy, an
+executable `headroom-cli` beside the application, a server `platform` on this
+computer's operating system, `installable`, and a nonempty `install_dir`.
+Opening the consent snapshots the entry's `state`, `platform`, `install_dir`,
+and the connection generation; confirming repeats the whole test and starts
+nothing when any of them changed. The desktop then runs only the adjacent
+`headroom-cli providers install antigravity --yes --progress-json` with
+`--expect-dir <install_dir>`. The helper compares that folder with its own and
+refuses a difference; a directory value is never a write target. Its JSON-lines
+protocol (schema 1, one final `done` or `failed` line, closing stdin cancels) is
+private to the two: the desktop shows only text it authored and never shows or
+logs helper stderr. A helper that ends without a valid final line is `unconfirmed`:
+the row says the outcome is unknown, never that nothing changed. Every finished
+install refetches the directory, and a completion from an older connection
+generation is dismissed unseen. Every other case shows guidance only. **Copy**
+is offered for an install command only when the `antigravity` entry's
+`install_command` is byte-for-byte `headroom providers install antigravity`, and
+the desktop shows and copies its own constant, never the server's bytes. SSH and
+HTTP(S) modes therefore show where `agy` is missing, or that Headroom's copy is
+in use on the server, with at most that command and never Install or Update. The
+desktop never starts `agy`, has no remove or sign-in button, starts no helper in
+capture mode, and makes no manifest request, including when Settings opens.
+Quitting during an install closes the helper's stdin and waits up to 3 seconds.
+
 The directory GET and the on/off PUT are sent only over a verified transport,
 checked before a request is built: Ready on the current connection generation
 after an accepted snapshot, no TLS proof in flight or upgrade due, and Local

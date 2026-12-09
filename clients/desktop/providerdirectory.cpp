@@ -2,7 +2,9 @@
 #include "settings.h"
 #include "usage.h"
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QUrl>
+#include <algorithm>
 
 namespace ProviderDirectory {
 namespace {
@@ -10,6 +12,36 @@ const QList<QPair<QString, QString>> catalog{
     {"claude", "Claude"}, {"codex", "Codex"}, {"cursor", "Cursor"}, {"grok", "Grok"},
     {"opencodego", "OpenCodeGo"}, {"musecode", "MuseCode"}, {"antigravity", "Antigravity"}, {"muse", "Muse"}
 };
+const QStringList cliPlatforms{"linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl",
+    "darwin_amd64", "darwin_arm64", "windows_amd64", "windows_arm64"};
+
+bool printable(const QString &text) {
+    return std::all_of(text.begin(), text.end(), [](QChar character) { return character.isPrint(); });
+}
+
+// Absolute on the server's own platform, which may not be this computer's.
+bool absolutePath(const QString &path) {
+    static const QRegularExpression windows(QStringLiteral("\\A(?:[A-Za-z]:[\\\\/]|\\\\\\\\)"));
+    return path.startsWith('/') || windows.match(path).hasMatch();
+}
+}
+
+QVariantMap parseCli(const QJsonValue &value, const QString &id) {
+    const auto cli = value.toObject();
+    const auto state = cli.value("state").toString();
+    if (state != "present" && state != "managed" && state != "missing") return {};
+    static const QRegularExpression version(QStringLiteral("\\A\\d{1,5}\\.\\d{1,5}\\.\\d{1,5}\\z"));
+    const auto command = cli.value("command").toString();
+    const auto reported = cli.value("version").toString();
+    const auto platform = cli.value("platform").toString();
+    const auto directory = cli.value("install_dir").toString();
+    return {{"state", state},
+        {"command", command.size() <= 40 && printable(command) ? command : QString()},
+        {"version", version.match(reported).hasMatch() ? reported : QString()},
+        {"installable", cli.value("installable").toBool(false)},
+        {"platform", cliPlatforms.contains(platform) ? platform : QString()},
+        {"install_dir", directory.size() <= 400 && printable(directory) && absolutePath(directory) ? directory : QString()},
+        {"has_install_command", id == "antigravity" && cli.value("install_command").toString() == installCommand}};
 }
 
 QVariantMap parseTerms(const QJsonValue &value) {
@@ -38,7 +70,7 @@ std::optional<Entry> parseEntry(const QJsonValue &value) {
     const auto termsValue = object.value("terms");
     const auto terms = parseTerms(termsValue);
     if ((id == "muse" || termsValue.isObject()) && terms.isEmpty()) return std::nullopt;
-    return Entry{id, name, enabled.toBool(), object.value("locked_by").toString(), terms};
+    return Entry{id, name, enabled.toBool(), object.value("locked_by").toString(), terms, parseCli(object.value("cli"), id)};
 }
 
 std::optional<QList<Entry>> parse(const QJsonObject &reply) {

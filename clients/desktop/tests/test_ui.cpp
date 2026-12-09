@@ -7,6 +7,7 @@
 #include "popup.h"
 #include "updateservice.h"
 #include "remoteupdate.h"
+#include "toolinstall.h"
 #include "palette.h"
 #include "scripted_backend.h"
 #include "providerfixture.h"
@@ -34,6 +35,7 @@
 #include "statemachine_assertions.h"
 #include <QAccessible>
 #include <cmath>
+#include <cstring>
 
 QQuickItem *findItem(QQuickItem *root, const QString &name) {
     if (root->objectName() == name) return root;
@@ -86,6 +88,7 @@ public:
     QString saved = QStringLiteral("confirmed");
     bool hold = false, holdDirectory = false;
     QList<Edit> edits;
+    int directoryReads = 0, refreshes = 0;
 
     ProviderBackend() {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -121,7 +124,13 @@ private:
         const auto line = request.first(request.indexOf("\r\n")).split(' ');
         const QString path = QString::fromLatin1(line.value(1));
         if (line.value(0) == "GET" && path == QStringLiteral("/api/v1/usage")) send(socket, 200, usage);
-        else if (line.value(0) == "GET" && path == QStringLiteral("/api/v1/providers")) {
+        else if (line.value(0) == "GET" && path == QStringLiteral("/api/v1/health"))
+            send(socket, 200, R"({"status":"ok","version":"fixture","providers":[]})");
+        else if (line.value(0) == "POST" && path == QStringLiteral("/api/v1/usage/refresh")) {
+            ++refreshes;
+            send(socket, 202, R"({"status":"accepted"})");
+        } else if (line.value(0) == "GET" && path == QStringLiteral("/api/v1/providers")) {
+            ++directoryReads;
             if (holdDirectory) m_heldDirectory = socket;
             else sendDirectory(socket);
         } else if (line.value(0) == "PUT" && path.startsWith(QStringLiteral("/api/v1/providers/")) && path.endsWith(QStringLiteral("/enabled"))) {
@@ -3319,6 +3328,149 @@ private slots:
         board.capture(dir, QStringLiteral("settings-connect-%1").arg(QTest::currentDataTag()), "providersHeading");
     }
 
+    void agyInstallRunsFromSettingsInLocalMode_data() {
+        QTest::addColumn<QString>("script"); QTest::addColumn<QString>("status"); QTest::addColumn<int>("refreshes");
+        QTest::newRow("installed") << "installed" << "Installed agy 1.5.26. The first reading can take a minute or two." << 1;
+        QTest::newRow("unconfirmed") << "no-terminal" << "The installer stopped before reporting a result, so the outcome is unknown. "
+            "Headroom is checking whether agy is installed." << 0;
+    }
+    void agyInstallRunsFromSettingsInLocalMode() {
+        QFETCH(QString, script); QFETCH(QString, status); QFETCH(int, refreshes);
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("bin")));
+        QVERIFY(QFile::copy(QStringLiteral(TOOL_INSTALL_FIXTURE_PATH), dir.filePath(helperName())));
+        const QString record = dir.filePath("record.jsonl");
+        qputenv("HEADROOM_TOOL_FIXTURE_RECORD", record.toUtf8());
+        ToolInstallOptions options;
+        options.applicationPath = dir.filePath("bin/headroom");
+        options.gate = [] { return true; };
+        ToolInstallService installer(options);
+        const QString installDir = QDir(dir.path()).filePath("tools/" + script);
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = agyDirectory(hostPlatform(), installDir);
+        ManagedServerOptions local; local.localUrl = QUrl(server.url());
+        local.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, local, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(&installer);
+        QVERIFY(controller.saveSettings({{"mode", "local"}, {"notifications", false}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(board.shows("providerCliAction_Antigravity"));
+        QCOMPARE(board.text("providerCliAction_Antigravity"), QStringLiteral("Install agy…"));
+        QCOMPARE(board.text("providerCliNote_Antigravity"), QStringLiteral("agy isn't installed on this computer."));
+        QVERIFY(!board.shows("providerCliCommand_Antigravity"));
+        QVERIFY(!board.shows("providerCliConsent_Antigravity"));
+        QVERIFY(board.click("providerCliAction_Antigravity"));
+        QTRY_VERIFY(board.shows("providerCliConsent_Antigravity"));
+        QVERIFY(!board.shows("providerCliAction_Antigravity"));
+        QVERIFY(board.text("providerCliConsentText_Antigravity").contains(installDir));
+        QCOMPARE(board.text("providerCliConfirm_Antigravity"), QStringLiteral("Download and install"));
+        board.capture(dir, QStringLiteral("settings-agy-consent-%1").arg(QTest::currentDataTag()), "providersHeading");
+        QVERIFY(!QFile::exists(record));
+        // Settings is open, so the directory read it asked for is already counted.
+        QTRY_VERIFY(!controller.state()["loading"].toBool());
+        const int reads = server.directoryReads;
+        QSignalSpy finished(&installer, &ToolInstallService::finished);
+        QVERIFY(board.click("providerCliConfirm_Antigravity"));
+        QVERIFY(finished.wait(10000));
+        QTRY_VERIFY(board.shows("providerCliStatus_Antigravity"));
+        QCOMPARE(board.text("providerCliStatus_Antigravity"), status);
+        QVERIFY(QFile::exists(record));
+        QTRY_COMPARE(server.directoryReads, reads + 1);
+        QTRY_COMPARE(server.refreshes, refreshes);
+        QTest::qWait(100);
+        QCOMPARE(server.directoryReads, reads + 1);
+        QCOMPARE(server.refreshes, refreshes);
+        const bool unknown = refreshes == 0;
+        QCOMPARE(board.shows("providerCliDone_Antigravity"), !unknown);
+        QCOMPARE(board.shows("providerCliRetry_Antigravity"), unknown);
+        QCOMPARE(board.shows("providerCliDismiss_Antigravity"), unknown);
+        QVERIFY(!board.shows("providerCliStop_Antigravity"));
+        QVERIFY(!board.shows("providerCliAction_Antigravity"));
+        board.capture(dir, QStringLiteral("settings-agy-%1").arg(QTest::currentDataTag()), "providersHeading");
+        QVERIFY(board.click(unknown ? "providerCliDismiss_Antigravity" : "providerCliDone_Antigravity"));
+        QTRY_VERIFY(!board.shows("providerCliStatus_Antigravity"));
+        QTRY_VERIFY(board.shows("providerCliAction_Antigravity"));
+        qunsetenv("HEADROOM_TOOL_FIXTURE_RECORD");
+    }
+
+    void agyGuidanceOverSshHasACommandAndNoInstall() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("bin")));
+        QVERIFY(QFile::copy(QStringLiteral(TOOL_INSTALL_FIXTURE_PATH), dir.filePath(helperName())));
+        ToolInstallOptions options;
+        options.applicationPath = dir.filePath("bin/headroom");
+        options.gate = [] { return true; };
+        ToolInstallService installer(options);
+        const auto directoryFile = dir.filePath("directory.json");
+        QFile file(directoryFile); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(TestProviders::json(agyDirectory(hostPlatform(), QDir(dir.path()).filePath("tools/installed")))); file.close();
+        qputenv("HEADROOM_UI_SSH_DIRECTORY", directoryFile.toUtf8());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, TestUsage::disabledCredentials(),
+            SshOptions{QCoreApplication::applicationFilePath(), 2000}, false);
+        controller.setToolInstaller(&installer);
+        QVERIFY(controller.saveSettings({{"mode", "ssh"}, {"sshUrl", "ssh://agy-guide"}, {"notifications", false}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(board.shows("providerCliNote_Antigravity"));
+        QCOMPARE(board.text("providerCliNote_Antigravity"),
+            QStringLiteral("agy isn't installed on the server. To install Headroom's copy, run this there:"));
+        QVERIFY(board.shows("providerCliCommand_Antigravity"));
+        QCOMPARE(board.text("providerCliCommand_Antigravity"), QStringLiteral("headroom providers install antigravity"));
+        QVERIFY(!board.shows("providerCliAction_Antigravity"));
+        QVERIFY(!board.shows("providerCliConsent_Antigravity"));
+        QGuiApplication::clipboard()->clear();
+        QVERIFY(board.click("providerCliCopy_Antigravity"));
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("headroom providers install antigravity"));
+        board.capture(dir, "settings-agy-ssh", "providersHeading");
+        qunsetenv("HEADROOM_UI_SSH_DIRECTORY");
+    }
+
+private:
+    static QString helperName() {
+#ifdef Q_OS_WIN
+        return QStringLiteral("bin/headroom-cli.exe");
+#else
+        return QStringLiteral("bin/headroom-cli");
+#endif
+    }
+    static QString hostPlatform() {
+#if defined(Q_OS_WIN)
+        return QStringLiteral("windows_amd64");
+#elif defined(Q_OS_MACOS)
+        return QStringLiteral("darwin_arm64");
+#else
+        return QStringLiteral("linux_amd64");
+#endif
+    }
+    static QJsonObject agyDirectory(const QString &platform, const QString &installDir) {
+        return patchedDirectory(TestProviders::directory(), "antigravity", {{"enabled", true}, {"cli", QJsonObject{
+            {"command", "agy"}, {"state", "missing"}, {"version", QJsonValue::Null}, {"installable", true},
+            {"platform", platform}, {"install_dir", installDir}, {"install_command", "headroom providers install antigravity"}}}});
+    }
 };
-int main(int argc, char **argv) { QQuickStyle::setStyle("Basic"); QQuickWindow::setDefaultAlphaBuffer(true); QApplication app(argc, argv); app.setPalette(headroomPalette()); app.setApplicationVersion(HEADROOM_VERSION); UiTest test; return QTest::qExec(&test, argc, argv); }
+// Answers one SSH receiver frame when this binary stands in for ssh.
+int replyToSshFrame() {
+    QFile input, output;
+    if (!input.open(stdin, QIODevice::ReadOnly) || !output.open(stdout, QIODevice::WriteOnly)) return 2;
+    const auto frame = QJsonDocument::fromJson(input.readAll()).object();
+    const auto method = frame.value("method").toString(), path = frame.value("path").toString();
+    QByteArray body;
+    QFile directory(qEnvironmentVariable("HEADROOM_UI_SSH_DIRECTORY"));
+    if (method == "GET" && path == "/api/v1/usage") body = TestUsage::snapshot();
+    else if (method == "GET" && path == "/api/v1/providers" && directory.open(QIODevice::ReadOnly)) body = directory.readAll();
+    else return 2;
+    const auto reply = TestProviders::json({{"schema", 1}, {"status", 200}, {"body", QString::fromLatin1(body.toBase64())}}) + '\n';
+    return output.write(reply) == reply.size() && output.flush() ? 0 : 2;
+}
+int main(int argc, char **argv) {
+    for (int i = 1; i + 2 < argc; ++i)
+        if (std::strcmp(argv[i], "--") == 0 && i + 3 == argc && std::strcmp(argv[argc - 1], "usage-server --ssh-stdio") == 0) {
+            QCoreApplication app(argc, argv);
+            return replyToSshFrame();
+        } QQuickStyle::setStyle("Basic"); QQuickWindow::setDefaultAlphaBuffer(true); QApplication app(argc, argv); app.setPalette(headroomPalette()); app.setApplicationVersion(HEADROOM_VERSION); UiTest test; return QTest::qExec(&test, argc, argv); }
 #include "test_ui.moc"

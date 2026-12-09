@@ -49,6 +49,8 @@ public:
     bool restartAvailable() const { return m_allowed && m_state == State::Staged; }
     QString updateMethod() const { return m_method; }
     bool publicUpdatesAllowed() const { return m_allowed && m_official; }
+    // The last inspection hashed every packaged file, headroom-cli included, and the public CLI is registered.
+    bool verifiedCliAvailable() const { return m_allowed && m_official && m_cliAvailable; }
     QString trustedLauncherPath() const { return m_trustedLauncherPath; }
     QJsonObject verifiedStage() const { return m_verifiedStage; }
     Q_INVOKABLE void checkForUpdates();

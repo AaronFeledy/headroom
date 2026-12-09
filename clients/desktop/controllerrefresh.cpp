@@ -141,9 +141,22 @@ bool Controller::refreshObserved(const QVariantList &providers) const {
     return true;
 }
 
+// The refresh clock retries an owed refresh each second until requestRefresh() would send it.
+void Controller::sendOwedRefresh() {
+    if (!m_cliRefreshOwed) return;
+    if (m_captureMode) { m_cliRefreshOwed = false; return; }
+    if (m_request != Request::None || m_resetBusy || QDateTime::currentMSecsSinceEpoch() < m_refreshAllowedAt) {
+        syncRefreshClock();
+        return;
+    }
+    m_cliRefreshOwed = false;
+    requestRefresh();
+}
+
 void Controller::syncRefreshClock() {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const bool needed = m_recovery.isActive() || now < m_refreshAllowedAt || (!m_refreshSummary.isEmpty() && now < m_refreshNoticeUntil);
+    const bool needed = m_recovery.isActive() || now < m_refreshAllowedAt || m_cliRefreshOwed
+        || (!m_refreshSummary.isEmpty() && now < m_refreshNoticeUntil);
     if (needed) { if (!m_refreshClock.isActive()) m_refreshClock.start(); return; }
     m_refreshClock.stop();
     m_refreshKind.clear(); m_refreshSummary.clear();

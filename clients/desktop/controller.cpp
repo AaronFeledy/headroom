@@ -58,7 +58,7 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
     m_recovery.setTimerType(Qt::PreciseTimer);
     connect(&m_recovery, &QTimer::timeout, this, &Controller::runRecoveryStep);
     m_refreshClock.setInterval(1000);
-    connect(&m_refreshClock, &QTimer::timeout, this, [this] { syncRefreshClock(); emit refreshStatusChanged(); });
+    connect(&m_refreshClock, &QTimer::timeout, this, [this] { sendOwedRefresh(); syncRefreshClock(); emit refreshStatusChanged(); });
     m_localNetwork.setProxy(QNetworkProxy::NoProxy);
     m_server.configure(m_mode, m_token);
     syncConnection();

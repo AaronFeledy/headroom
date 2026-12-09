@@ -387,6 +387,107 @@ checkboxes are missing, one line explains why:
 The list refreshes when Settings opens and after each change, so a change made
 from another desktop or the CLI appears the next time Settings opens.
 
+#### Antigravity's CLI (`agy`)
+
+Antigravity's limits come from Google's `agy` CLI on the server's computer. While
+Antigravity is on, the server reports whether it found one, and the row adds a
+note. *Where* is **on this computer** (Local mode, Headroom's own server or a
+server on this operating system), **on the computer running the server** (Local
+mode, an attached server on another operating system or one that reports no
+platform, such as a Windows desktop attached to a server in WSL), or
+**on the server** (SSH and HTTP(S)).
+
+| Server reports | Row shows |
+| --- | --- |
+| `missing`, install offered | agy isn't installed on this computer. With **Install agy…** |
+| `missing` on this computer, no release for its platform | agy isn't installed on this computer. Google doesn't publish it for this computer, so Headroom can't install it. |
+| `missing`, not offered, server names the install command | agy isn't installed *where*. To install Headroom's copy, run this there: (on this computer the ending is "run this in a terminal:"), then `headroom providers install antigravity` with **Copy** |
+| `missing`, otherwise | agy isn't installed *where*. |
+| `managed` (Headroom's private copy) | Using Headroom's copy of agy *version*. (without a version: Using Headroom's copy of agy.) In Local mode **Update** follows when offered. Over SSH or HTTP(S) the line ends "on the server." |
+| `present` (your own `agy`) | Nothing extra. |
+
+**Install agy…** and **Update** are offered only when all of these hold:
+
+- Local mode, with Headroom's own server or an attached one, after the
+  connection has delivered a reading.
+- An official per-user install whose last inspection verified every packaged
+  file, `headroom-cli` included, with the `headroom` command registered, and no
+  Headroom update in progress.
+- The server's platform is this computer's operating system, and the server
+  says Google publishes `agy` for it.
+
+Source, explicit-config, and system-managed sessions fail the second test and
+show the guidance rows instead. A capture session never asks the server for the
+provider list, so it shows no `agy` note. SSH and HTTP(S) servers always get
+guidance: the desktop never installs anything on another computer.
+
+Either button first shows what will happen, with **Download and install** (or
+**Download update**) and **Cancel**:
+
+> Headroom can download Google's official Antigravity CLI (agy), about 320 MB,
+> from storage.googleapis.com and keep a private copy in *folder*. Nothing else
+> on this computer is changed, and agy is not added to your PATH.
+
+For an update the text starts **Headroom will check Google for a newer
+Antigravity CLI (agy) and download it, about 320 MB,** and continues the same
+way. *Folder* is the one the server reported. Confirming starts nothing if the
+connection, the server's report, or any condition above has changed since the
+text opened, and a connection change closes it.
+
+The row then shows progress with **Cancel**: **Checking Google's release…**,
+**Downloading agy…** *n* **of** *m* **MB** (or *n* **MB** when the size is
+unknown), **Unpacking…**, and **Finishing…**. A result stays until **Done**, or
+**Try again** or **Dismiss** after anything but success:
+
+| Result | Meaning |
+| --- | --- |
+| Installed agy *version*. The first reading can take a minute or two. | First install, or a repair at the same version. |
+| Updated agy to *version*. Headroom uses it at the next reading. | A newer release replaced the copy. |
+| agy *version* is already the latest release. | Nothing was downloaded. |
+| …Headroom couldn't confirm it is safely on disk. | Added to either of the first two lines: the copy is in use, but the write couldn't be confirmed durable. |
+| Installation cancelled. Nothing was changed. | **Cancel** took effect before the new copy was switched in. |
+| Another agy installation is running. Try again when it finishes. | Another install holds the lock, or one started on an earlier connection is still finishing. |
+| This server keeps its tools somewhere else, so installing from here wouldn't help. Run the command on the computer running the server. | The helper's folder isn't the one the server reported. |
+| Google doesn't publish agy for this computer. | No release for this platform. |
+| Couldn't download agy from Google. Check your connection and any proxy, then try again. | The release list or the download couldn't be fetched. |
+| Google's release list wasn't in the expected format, so nothing was installed. Update Headroom, then try again. | |
+| The download didn't match Google's checksum, so nothing was installed. Try again. | |
+| The download wasn't the expected agy package, so nothing was installed. | |
+| Not enough free disk space. Installing agy needs about 1.3 GB free. | |
+| Headroom's tools folder, or a folder above it, can be changed by another user or isn't a regular folder, so nothing was installed. Run headroom providers install antigravity in a terminal to see which folder. | The CLI names the folder; the desktop doesn't. |
+| Couldn't write to Headroom's tools folder. Check its permissions and free space, then try again. | |
+| agy wasn't installed. Nothing was changed. Try again. | Any other failure. A failure never replaces a copy that was already installed. |
+| The installer stopped before reporting a result, so the outcome is unknown. Headroom is checking whether agy is installed. | The helper ended without a final line, sent something outside its protocol, was stopped 3 seconds after an unanswered **Cancel**, or ran past 50 minutes. Headroom asks the server again and never claims nothing changed. |
+
+After a success Headroom reloads the provider list and asks for a reading; if a
+reading is already in progress or refreshes are briefly rate limited, it asks
+once as soon as that allows. After any other result it reloads the list only.
+Following a first install the row becomes **Not found**, **Needs sign-in** with
+`headroom providers login antigravity` to copy, or **Connected** when an `agy`
+sign-in already exists. The first reading can take a minute or two. After an
+update the previous reading stays until the server's next Antigravity run. A
+provider list that was already loading when the installer finished was answered
+before the switch, so Headroom loads it again afterwards and only that later
+answer counts. If it still reports `missing` after a success, the note reads
+**agy was installed on this computer, but this server doesn't see it. It may be
+running somewhere else.**
+
+An install belongs to the connection it was confirmed on. Switch servers while
+it runs and the helper finishes unseen: the new connection's row shows no
+progress, and the completion triggers no reload, reading, or note.
+
+The desktop does the work by running the adjacent `headroom-cli` with a private
+machine-readable protocol, the same installer as `headroom providers install
+antigravity`. It never starts `agy`, and has no button to remove the copy or to
+sign in; use `headroom providers uninstall antigravity` and
+`headroom providers login antigravity`. Every line above is the desktop's own.
+The helper's text is never shown or logged, and diagnostics record only those
+desktop-written lines. **Copy** is offered for an install command only when the
+server sends exactly `headroom providers install antigravity` for Antigravity,
+and the desktop copies its own constant, never the server's bytes. Quitting
+during an install closes the helper's input, which cancels it, and waits up to
+3 seconds for it to stop.
+
 ### When no card is visible
 
 | Dashboard says | When | Action |

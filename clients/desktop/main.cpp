@@ -8,6 +8,7 @@
 #include "appinfo.h"
 #include "updateservice.h"
 #include "remoteupdate.h"
+#include "toolinstall.h"
 #include "popup.h"
 #include "displayplatform.h"
 #include "instance.h"
@@ -120,6 +121,12 @@ int main(int argc, char **argv) {
     QObject::connect(&updateService, &UpdateService::changed, &remoteUpdate, [&] {
         remoteUpdate.setEnabled(updateService.publicUpdatesAllowed() && !updateService.busy());
     });
+    ToolInstallOptions toolOptions;
+    toolOptions.gate = [&] { return updateService.verifiedCliAvailable() && !updateService.busy(); };
+    toolOptions.diagnostic = [&controller](const QString &message) { controller.logUpdate(message); };
+    ToolInstallService toolInstaller(std::move(toolOptions));
+    controller.setToolInstaller(&toolInstaller);
+    QObject::connect(&updateService, &UpdateService::changed, &controller, &Controller::providerCliGateChanged);
     QObject::connect(&remoteUpdate, &RemoteUpdateService::completed, &app, [&] {
         appInfo.refreshServer(); controller.refresh();
     });
