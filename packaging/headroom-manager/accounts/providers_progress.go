@@ -12,7 +12,6 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
 )
 
-// The helper protocol's schema version; see installWithProgressJSON.
 const progressSchema = 1
 
 type progressLine struct {
@@ -127,7 +126,6 @@ func (p *terminalProgress) report(event providertool.Event) {
 	p.width = len(text)
 }
 
-// finish ends the status line so the next output starts on its own line.
 func (p *terminalProgress) finish() {
 	if p.width > 0 {
 		fmt.Fprintln(p.w)

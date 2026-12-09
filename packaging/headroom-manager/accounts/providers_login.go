@@ -55,8 +55,8 @@ func toolLoginEnvironment(env []string, managed bool) []string {
 	return result
 }
 
-// runToolLogin starts the program with no arguments on the caller's terminal.
-// It is not tied to ctx: the program owns the terminal, Ctrl+C included.
+// runToolLogin is not tied to ctx: the program owns the terminal, Ctrl+C
+// included.
 func runToolLogin(_ context.Context, path string, stdin io.Reader, stdout, stderr io.Writer, env []string) error {
 	cmd := exec.Command(path)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
