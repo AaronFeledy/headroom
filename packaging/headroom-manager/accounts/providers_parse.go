@@ -26,7 +26,6 @@ type providerCommand struct {
 	expectDir                string
 }
 
-// providerFlagActions lists the commands that accept each flag.
 var providerFlagActions = map[string][]string{
 	"config":         {"list", "enable", "disable"},
 	"accept-terms":   {"enable"},

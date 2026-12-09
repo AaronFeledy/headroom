@@ -105,7 +105,7 @@ func (o Options) runInstall(ctx context.Context, c providerCommand) error {
 	if err != nil || !agreed {
 		return err
 	}
-	if _, err := o.installTool(ctx, tool); err != nil {
+	if err := o.installTool(ctx, tool); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(o.Stdout, signInLine(tool)); err != nil {
@@ -148,8 +148,7 @@ func (o Options) consent(tool providercli.Tool, dir string, assumeYes bool) (boo
 	}
 }
 
-// installTool installs with terminal progress and prints the outcome.
-func (o Options) installTool(ctx context.Context, tool providercli.Tool) (providertool.Result, error) {
+func (o Options) installTool(ctx context.Context, tool providercli.Tool) error {
 	var progress func(providertool.Event)
 	line := terminalProgress{w: o.Stdout, tool: tool}
 	if o.Interactive() {
@@ -158,7 +157,7 @@ func (o Options) installTool(ctx context.Context, tool providercli.Tool) (provid
 	result, err := o.Tools.Install(ctx, tool.ID, progress)
 	line.finish()
 	if err != nil {
-		return result, err
+		return err
 	}
 	var summary string
 	switch result.Outcome {
@@ -173,7 +172,7 @@ func (o Options) installTool(ctx context.Context, tool providercli.Tool) (provid
 		fmt.Fprintf(o.Stderr, "Warning: installed %s, but could not confirm it is safely on disk.\n", tool.Command)
 	}
 	_, err = fmt.Fprintln(o.Stdout, summary)
-	return result, err
+	return err
 }
 
 func (o Options) runUninstall(ctx context.Context, c providerCommand) error {
@@ -226,7 +225,7 @@ func (o Options) offerTool(ctx context.Context, c providerCommand, tool provider
 	if !agreed {
 		return missing
 	}
-	if _, err := o.installTool(ctx, tool); err != nil {
+	if err := o.installTool(ctx, tool); err != nil {
 		return toolOffer{err: fmt.Errorf("%s is on, but %s was not installed: %v. Try again with: headroom providers install %s",
 			providerLabel(c.id), tool.Command, err, tool.ID)}
 	}

@@ -142,9 +142,9 @@ the config was already off or the CLI restarted the server.
 Headroom reads Antigravity's limits by running Google's `agy` CLI. If you
 already have `agy`, Headroom runs yours and nothing here is needed. If you
 don't, Headroom can keep a private copy for you. `install`, `uninstall`, and
-`login` work on that copy and on this computer only, so run them where the
-server runs, as the server's user. They take no `--config`, and `antigravity` is
-the only ID they accept.
+`login` act on this computer only, so run them where the server runs, as the
+server's user. They take no `--config`, and `antigravity` is the only ID they
+accept.
 
 ```sh
 headroom providers enable antigravity    # offers the download when agy is missing

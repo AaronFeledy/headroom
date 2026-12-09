@@ -16,12 +16,12 @@ const (
 // PlatformFor reports the platform for an OS and architecture. musl applies to
 // Linux only. pageSize matters only for linux/arm64.
 func PlatformFor(goos, goarch string, musl bool, pageSize int) (Platform, bool) {
+	if goarch != "amd64" && goarch != "arm64" {
+		return Platform{}, false
+	}
 	switch goos {
 	case "linux":
 		if goarch == "arm64" && pageSize != linuxARM64PageSize {
-			return Platform{}, false
-		}
-		if goarch != "amd64" && goarch != "arm64" {
 			return Platform{}, false
 		}
 		key := "linux_" + goarch
@@ -30,14 +30,8 @@ func PlatformFor(goos, goarch string, musl bool, pageSize int) (Platform, bool) 
 		}
 		return Platform{Key: key, Executable: unixExecutable}, true
 	case "darwin":
-		if goarch != "amd64" && goarch != "arm64" {
-			return Platform{}, false
-		}
 		return Platform{Key: "darwin_" + goarch, Executable: unixExecutable}, true
 	case "windows":
-		if goarch != "amd64" && goarch != "arm64" {
-			return Platform{}, false
-		}
 		return Platform{Key: "windows_" + goarch, Executable: windowsExecutable}, true
 	}
 	return Platform{}, false
