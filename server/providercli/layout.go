@@ -17,7 +17,6 @@ const (
 	RecordFile  = ".install-complete.json"
 )
 
-// schemaVersion is the only schema of Pointer and Record.
 const schemaVersion = 1
 
 // maxJSONBytes caps active.json and the record.
