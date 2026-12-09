@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/clirun"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/winprofile"
+	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
 )
 
 const (
@@ -31,6 +31,11 @@ const (
 	timeoutMessage     = "Antigravity usage timed out. Will retry."
 	changedMessage     = "Antigravity usage response changed."
 	updateMessage      = "Update the Antigravity CLI to 1.5.22 or newer to read its limits."
+	copySignInPrefix   = "Not signed in to Antigravity. Run: "
+	copyUpdateMessage  = "Headroom's copy of agy is too old. Run: headroom providers install antigravity"
+
+	originUser    = "user"
+	originManaged = "managed"
 )
 
 func signInRequired(text string) bool {
@@ -39,15 +44,21 @@ func signInRequired(text string) bool {
 }
 
 // Options configures the Antigravity provider. It never reads or sends the
-// sign-in token; usage comes only from the user's own agy CLI.
+// sign-in token; usage comes only from running agy. Search's empty Tool, GOOS,
+// Home, and Env are filled from Environment. CopySignInCommand is the sign-in
+// command reported while Headroom's copy is in use; empty means the copy's
+// path form.
 type Options struct {
-	Environment winprofile.Environment
-	Run         clirun.Runner
+	Environment       winprofile.Environment
+	Search            providercli.Search
+	CopySignInCommand string
+	Run               clirun.Runner
 }
 
 type Provider struct {
-	environment winprofile.Environment
-	run         clirun.Runner
+	search            providercli.Search
+	copySignInCommand string
+	run               clirun.Runner
 }
 
 func NewProvider(opts Options) *Provider {
@@ -63,12 +74,29 @@ func NewProvider(opts Options) *Provider {
 			environment.Home = home
 		}
 	}
+	search := opts.Search
+	if search.Tool.ID == "" {
+		search.Tool, _ = providercli.Lookup("antigravity")
+	}
+	if search.GOOS == "" {
+		search.GOOS = environment.GOOS
+	}
+	if search.Home == "" {
+		search.Home = environment.Home
+	}
+	if search.Env == nil {
+		search.Env = environment.Env
+	}
 	run := opts.Run
 	if run == nil {
 		run = clirun.Run
 	}
-	return &Provider{environment: environment, run: run}
+	return &Provider{search: search, copySignInCommand: opts.CopySignInCommand, run: run}
 }
+
+// CLIStatus reports which agy the provider would run and where Headroom's
+// copy belongs. It only reads.
+func (p *Provider) CLIStatus() providercli.Status { return p.search.Status() }
 
 func (p *Provider) Name() string { return providerName }
 
@@ -81,21 +109,32 @@ func (p *Provider) PollPolicy() usage.PollPolicy {
 func (p *Provider) Fetch(ctx context.Context) (result usage.UsageData, fetchErr error) {
 	state := "signed_out"
 	var source *usage.AuthSource
+	var found providercli.Found
 	defer func() {
 		result.Auth = usage.NewAuth(providerName, state, source)
+		if result.Auth.SignInCommand != nil {
+			result.Auth.SignInCommand = p.signInCommand(found)
+		}
 		result.ReauthCommand = result.Auth.SignInCommand
 	}()
 	data := usage.UsageData{ProviderName: providerName, PrimaryLabel: "5-Hour", SecondaryLabel: "Weekly"}
-	binary, err := clirun.Resolve(p.binaryCandidates(), cliName)
+	found, err := p.search.Locate()
 	if err != nil {
 		return failed(data, notFoundMessage), nil
 	}
 	source = &usage.AuthSource{Kind: "cli", Name: cliName}
 	state = "signed_in"
 	// Clients keep last-good meters through a failed poll only while this
-	// identity matches, so it is set before the run can fail.
-	data.CredentialEpoch = usage.CredentialEpoch(providerName, binary)
-	output, err := p.runUsage(ctx, binary)
+	// identity matches, so it is set before the run can fail. The copy's
+	// platform folder survives an update of the copy.
+	notSignedIn, tooOld := notSignedInMessage, updateMessage
+	if found.Origin == originManaged {
+		data.CredentialEpoch = usage.CredentialEpoch(providerName, "headroom-copy", found.Dir)
+		notSignedIn, tooOld = copySignInPrefix+*p.signInCommand(found), copyUpdateMessage
+	} else {
+		data.CredentialEpoch = usage.CredentialEpoch(providerName, found.Path)
+	}
+	output, err := p.runUsage(ctx, found.Path)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return data, ctx.Err()
@@ -109,13 +148,13 @@ func (p *Provider) Fetch(ctx context.Context) (result usage.UsageData, fetchErr 
 		return ranFailed(data, failedMessage), nil
 	}
 	if output.ExitCode != 0 && strings.Contains(strings.ToLower(string(output.Stderr)), `unexpected argument "usage"`) {
-		return ranFailed(data, updateMessage), nil
+		return ranFailed(data, tooOld), nil
 	}
 	decoded, decodeErr := decodeEnvelope(output.Stdout)
 	if signInRequired(string(output.Stderr)) || (decodeErr == nil && decoded.Status != "SUCCESS" && signInRequired(decoded.Error)) {
 		state = "signed_out"
 		source = nil
-		return ranFailed(data, notSignedInMessage), nil
+		return ranFailed(data, notSignedIn), nil
 	}
 	if output.ExitCode != 0 || (decodeErr == nil && decoded.Status != "SUCCESS") {
 		return ranFailed(data, failedMessage), nil
@@ -153,15 +192,22 @@ func (p *Provider) runUsage(ctx context.Context, binary string) (clirun.Result, 
 	})
 }
 
-// binaryCandidates lists the installer locations checked before PATH.
-func (p *Provider) binaryCandidates() []string {
-	if p.environment.GOOS == "windows" {
-		if local := p.environment.Env("LOCALAPPDATA"); local != "" {
-			return []string{filepath.Join(local, "agy", "bin", "agy.exe")}
+// signInCommand is the command that signs in the agy found: none when there
+// is none, agy for the user's own, and Headroom's command or the copy's path
+// form for the copy.
+func (p *Provider) signInCommand(found providercli.Found) *string {
+	command := cliName
+	switch found.Origin {
+	case originUser:
+	case originManaged:
+		command = p.copySignInCommand
+		if command == "" {
+			command = providercli.SignInCommand(p.search.GOOS, found.Path)
 		}
+	default:
 		return nil
 	}
-	return []string{filepath.Join(p.environment.Home, ".local", "bin", "agy"), "/opt/homebrew/bin/agy", "/usr/local/bin/agy"}
+	return &command
 }
 
 // failed reports a reading without meters. CLI failures never use the

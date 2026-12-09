@@ -19,7 +19,7 @@ type ProviderEnablement interface {
 }
 
 type ProviderControl interface {
-	Providers() []Provider
+	Providers(context.Context) []Provider
 	SetEnabled(context.Context, ProviderRequest) (ProviderChange, error)
 }
 
@@ -29,6 +29,20 @@ type Provider struct {
 	Enabled  bool           `json:"enabled"`
 	LockedBy *string        `json:"locked_by"`
 	Terms    *ProviderTerms `json:"terms"`
+	CLI      *ProviderCLI   `json:"cli"`
+}
+
+// ProviderCLI reports the command-line tool a provider runs, for the server's
+// own platform and environment. It is nil for a provider without one and when
+// the lookup did not finish within the request's deadline.
+type ProviderCLI struct {
+	Command        string  `json:"command"`
+	State          string  `json:"state"`
+	Version        *string `json:"version"`
+	Installable    bool    `json:"installable"`
+	Platform       *string `json:"platform"`
+	InstallDir     *string `json:"install_dir"`
+	InstallCommand *string `json:"install_command"`
 }
 
 type ProviderTerms struct {
@@ -96,7 +110,7 @@ func (h *handler) providerDirectory(w http.ResponseWriter, r *http.Request) {
 	if h.providerTransportAllowed(w, r) {
 		writeJSON(w, http.StatusOK, struct {
 			Providers []Provider `json:"providers"`
-		}{Providers: h.providerControl.Providers()})
+		}{Providers: h.providerControl.Providers(r.Context())})
 	}
 }
 

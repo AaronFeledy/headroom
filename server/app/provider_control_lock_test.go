@@ -69,7 +69,7 @@ func Test_ProviderControl_disable_times_out_on_a_held_config_lock(t *testing.T) 
 	}
 	closeControlLock(t, lock)
 	assertControlUnchanged(t, control, "Claude", true, claudeOnConfig)
-	if p := control.Providers()[0]; p.LockedBy != nil {
+	if p := control.Providers(t.Context())[0]; p.LockedBy != nil {
 		t.Fatalf("transient lock timeout was remembered: %+v", p)
 	}
 	other := resetauto.New(resetauto.Options{Dir: cfg.ResetAutomationDir})

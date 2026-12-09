@@ -156,7 +156,7 @@ func Test_ProviderControl_environment_lock_is_reported_and_refuses_edits(t *test
 	if _, err := control.SetEnabled(t.Context(), requestMuse(t)); !errors.Is(err, accountconfig.ErrLockedByEnvironment) {
 		t.Fatalf("env-locked enable = %v", err)
 	}
-	providers := control.Providers()
+	providers := control.Providers(t.Context())
 	if len(providers) != 8 || providers[7].ID != "muse" || providers[7].LockedBy == nil || *providers[7].LockedBy != "environment" {
 		t.Fatalf("directory did not advertise the environment lock: %+v", providers)
 	}
@@ -174,7 +174,7 @@ func Test_ProviderControl_remembers_only_an_unwritable_config_until_a_write_succ
 		t.Fatalf("enable with unwritable lock = %v", err)
 	}
 	assertControlUnchanged(t, control, "Muse", false, providersOff)
-	provider := control.Providers()[7]
+	provider := control.Providers(t.Context())[7]
 	if provider.LockedBy == nil || *provider.LockedBy != "config_unwritable" {
 		t.Fatalf("failure not remembered: %+v", provider)
 	}
