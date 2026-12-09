@@ -42,6 +42,11 @@ func Test_Providers_parse_flags_before_and_after_operands(t *testing.T) {
 		{args: []string{"uninstall", "antigravity", "--yes"}},
 		{args: []string{"install"}},
 		{args: []string{"login", "antigravity", "extra"}},
+		{args: []string{"install", ""}},
+		{args: []string{"uninstall", ""}},
+		{args: []string{"login", ""}},
+		{args: []string{"enable", ""}},
+		{args: []string{"disable", ""}},
 	} {
 		got, err := parseProviders(tc.args)
 		if tc.want.action == "" {
