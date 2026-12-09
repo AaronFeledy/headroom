@@ -128,6 +128,9 @@ func (o Options) changeProvider(ctx context.Context, selected selection, c provi
 		if err != nil {
 			return err
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		defer func() {
 			switch {
 			case runErr != nil:

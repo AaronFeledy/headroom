@@ -17,7 +17,7 @@ func launcherContext(ctx context.Context) (context.Context, context.CancelFunc, 
 		return ctx, func() {}, nil
 	}
 	pid, err := strconv.Atoi(value)
-	expected, _, identityErr := contract.ActiveExecutableForRole(os.Getenv("HEADROOM_INSTALL_ROOT"), contract.RolePublicLauncher)
+	expected, _, identityErr := contract.VerifyRoleExecutable(os.Getenv("HEADROOM_INSTALL_ROOT"), contract.RolePublicLauncher)
 	if err != nil || pid <= 0 || pid != os.Getppid() || identityErr != nil || !sameExecutable(expected, path) {
 		return nil, nil, errors.New("Windows CLI requires its verified public launcher parent")
 	}

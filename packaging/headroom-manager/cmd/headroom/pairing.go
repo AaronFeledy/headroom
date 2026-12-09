@@ -67,9 +67,26 @@ func parseUpdateOptions(args []string) (updateOptions, error) {
 	return options, nil
 }
 
+const updateUsage = `Usage: headroom update [--this-install-only [--version VERSION] | --reconcile]
+  --this-install-only  update only this installation
+  --version VERSION    exact local recovery version (requires --this-install-only)
+  --reconcile          reconcile an unfinished pair at the latest common release
+`
+
+const pairUsage = `Usage: headroom pair windows-wsl --windows-entry PATH --wsl-distribution NAME --wsl-user USER --wsl-entry PATH
+  --windows-entry PATH     absolute native Windows public headroom.exe path
+  --wsl-distribution NAME  exact local WSL distribution
+  --wsl-user USER          exact WSL account
+  --wsl-entry PATH         absolute WSL public headroom path
+`
+
 func coordinatedUpdate(ctx context.Context, args []string) error {
 	options, err := parseUpdateOptions(args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, writeErr := io.WriteString(os.Stdout, updateUsage)
+			return writeErr
+		}
 		return err
 	}
 	root, _, _, err := managedInstall()
@@ -109,16 +126,25 @@ func samePair(left, right pairing.Config) bool {
 }
 
 func pairCommand(ctx context.Context, args []string) error {
+	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
+		_, err := io.WriteString(os.Stdout, pairUsage)
+		return err
+	}
 	if len(args) == 0 || args[0] != "windows-wsl" {
 		return errors.New("usage: headroom pair windows-wsl --windows-entry PATH --wsl-distribution NAME --wsl-user USER --wsl-entry PATH")
 	}
 	set := flag.NewFlagSet("pair windows-wsl", flag.ContinueOnError)
+	set.SetOutput(io.Discard)
 	config := pairing.Config{Schema: 1, Product: "Headroom", State: pairing.StatePending}
 	set.StringVar(&config.WindowsEntry, "windows-entry", "", "absolute native Windows public headroom.exe path")
 	set.StringVar(&config.Distribution, "wsl-distribution", "", "exact local WSL distribution")
 	set.StringVar(&config.User, "wsl-user", "", "exact WSL account")
 	set.StringVar(&config.LinuxEntry, "wsl-entry", "", "absolute WSL public headroom path")
 	if err := set.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			_, writeErr := io.WriteString(os.Stdout, pairUsage)
+			return writeErr
+		}
 		return err
 	}
 	if set.NArg() != 0 {

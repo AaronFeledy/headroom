@@ -5,7 +5,44 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 )
+
+func parseInterleaved(set *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for len(args) > 0 {
+		if args[0] == "--" {
+			positional = append(positional, args[1:]...)
+			break
+		}
+		if !strings.HasPrefix(args[0], "-") || args[0] == "-" {
+			positional = append(positional, args[0])
+			args = args[1:]
+			continue
+		}
+		name := strings.TrimLeft(args[0], "-")
+		hasValue := strings.Contains(name, "=")
+		if hasValue {
+			name, _, _ = strings.Cut(name, "=")
+		}
+		take := 1
+		if !hasValue {
+			if f := set.Lookup(name); f != nil {
+				type boolFlagger interface{ IsBoolFlag() bool }
+				if bf, ok := f.Value.(boolFlagger); !ok || !bf.IsBoolFlag() {
+					if len(args) > 1 {
+						take = 2
+					}
+				}
+			}
+		}
+		if err := set.Parse(args[:take]); err != nil {
+			return nil, err
+		}
+		args = args[take:]
+	}
+	return positional, nil
+}
 
 var errUnknownCommand = errors.New("unknown accounts command; use list, add, login, set, or remove")
 
@@ -21,16 +58,9 @@ func parse(o Options) (command, error) {
 	set.BoolVar(&enable, "enable", false, "enable the account")
 	set.BoolVar(&disable, "disable", false, "disable the account")
 	set.Usage = func() {}
-	var positional []string
-	for args := o.Args; len(args) > 0; {
-		if err := set.Parse(args); err != nil {
-			return c, err
-		}
-		args = set.Args()
-		if len(args) > 0 {
-			positional = append(positional, args[0])
-			args = args[1:]
-		}
+	positional, err := parseInterleaved(set, o.Args)
+	if err != nil {
+		return c, err
 	}
 	if len(positional) == 0 {
 		return c, flag.ErrHelp

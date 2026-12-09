@@ -74,7 +74,14 @@ var errOtherLocation = errors.New("the expected folder is not where this compute
 // stdout ending in exactly one done or failed line, cancelled when stdin ends.
 func (o Options) installWithProgressJSON(ctx context.Context, c providerCommand, tool providercli.Tool) error {
 	out := jsonLines{w: o.Stdout}
-	if c.expectDir != "" && !sameDirectory(c.expectDir, o.Tools.Status(tool.ID).Dir) {
+	status := o.Tools.Status(tool.ID)
+	if !status.Installable {
+		if err := out.write(failedLine{Schema: progressSchema, Event: "failed", Code: "unsupported_platform"}); err != nil {
+			return err
+		}
+		return unsupportedPlatform(tool)
+	}
+	if c.expectDir != "" && (status.Dir == "" || !sameDirectory(c.expectDir, status.Dir)) {
 		if err := out.write(failedLine{Schema: progressSchema, Event: "failed", Code: "other_location"}); err != nil {
 			return err
 		}

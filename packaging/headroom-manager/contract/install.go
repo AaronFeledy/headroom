@@ -313,13 +313,13 @@ func InspectInstall(installRoot string) Inspection {
 	return result
 }
 
-func inspectState(installRoot string, state InstallState) (Inspection, error) {
+func inspectIdentity(installRoot string, state InstallState) (Inspection, PackageManifest, error) {
 	result := Inspection{Installed: true}
 	if err := validateInstallTargets(installRoot, ""); err != nil {
-		return result, err
+		return result, PackageManifest{}, err
 	}
 	if state.Schema != SchemaVersion || state.Product != "Headroom" || !validVersion(state.ActiveVersion) || !validVersionPath(state) {
-		return result, errors.New("installed state identity is invalid")
+		return result, PackageManifest{}, errors.New("installed state identity is invalid")
 	}
 	for _, entry := range []string{state.ApplicationEntryPath, state.CLIEntryPath, state.ServerEntryPath} {
 		if entry == "" {
@@ -327,29 +327,29 @@ func inspectState(installRoot string, state InstallState) (Inspection, error) {
 		}
 		normalized, pathErr := normalizeAbsolutePath(entry, "installed entry path")
 		if pathErr != nil || normalized != entry || validateInstallTargets(installRoot, entry) != nil {
-			return result, errors.New("installed entry path is invalid")
+			return result, PackageManifest{}, errors.New("installed entry path is invalid")
 		}
 	}
 	expectedAsset, err := AssetNameForKind(state.PackageKind, state.ActiveVersion, state.Platform, state.Architecture)
 	if err != nil || expectedAsset != state.PackageAsset || !hashPattern.MatchString(state.ManifestSHA256) {
-		return result, errors.New("installed state package identity is invalid")
+		return result, PackageManifest{}, errors.New("installed state package identity is invalid")
 	}
 	manifestPath := filepath.Join(installRoot, filepath.FromSlash(state.VersionPath), PackageManifestName)
 	if err := validateInstallTargets(manifestPath, ""); err != nil {
-		return result, err
+		return result, PackageManifest{}, err
 	}
 	digest, err := digestFile(manifestPath)
 	if err != nil || digest != state.ManifestSHA256 {
-		return result, errors.New("installed manifest digest is invalid")
+		return result, PackageManifest{}, errors.New("installed manifest digest is invalid")
 	}
 	file, err := os.Open(manifestPath)
 	if err != nil {
-		return result, err
+		return result, PackageManifest{}, err
 	}
 	manifest, err := DecodePackageManifest(file)
 	file.Close()
 	if err != nil || manifest.PackageKind != state.PackageKind || manifest.Version != state.ActiveVersion || manifest.Platform != state.Platform || manifest.Architecture != state.Architecture || manifest.AssetName != state.PackageAsset {
-		return result, errors.New("installed manifest identity is invalid")
+		return result, PackageManifest{}, errors.New("installed manifest identity is invalid")
 	}
 	result.TrustedIdentity = true
 	result.PackageKind = state.PackageKind
@@ -368,8 +368,17 @@ func inspectState(installRoot string, state InstallState) (Inspection, error) {
 	}
 	result.CLIEntryPath = state.CLIEntryPath
 	result.ServerEntryPath = state.ServerEntryPath
-	versionRoot := filepath.Join(installRoot, filepath.FromSlash(state.VersionPath))
 	result.ActiveExecutable = installedComponentPath(installRoot, state.VersionPath, manifest.Components.Application.Path)
+	return result, manifest, nil
+}
+
+func inspectState(installRoot string, state InstallState) (Inspection, error) {
+	result, manifest, err := inspectIdentity(installRoot, state)
+	if err != nil {
+		return result, err
+	}
+	versionRoot := filepath.Join(installRoot, filepath.FromSlash(state.VersionPath))
+	checkedDirs := make(map[string]bool)
 	for _, record := range manifest.Files {
 		if !strings.HasPrefix(record.Path, "bundle/") {
 			continue
@@ -378,9 +387,13 @@ func inspectState(installRoot string, state InstallState) (Inspection, error) {
 		name := filepath.Join(versionRoot, filepath.FromSlash(relative))
 		// Framework symlinks are allowed only as declared leaf records. Never
 		// follow a replaced directory while verifying installed content.
-		if err := validateInstallTargets(filepath.Dir(name), ""); err != nil {
-			result.TrustedIdentity = false
-			return result, err
+		dir := filepath.Dir(name)
+		if !checkedDirs[dir] {
+			if err := validateInstallTargets(dir, ""); err != nil {
+				result.TrustedIdentity = false
+				return result, err
+			}
+			checkedDirs[dir] = true
 		}
 		info, statErr := os.Lstat(name)
 		if record.LinkTarget != "" {
@@ -514,16 +527,18 @@ func ManagerExecutable(installRoot string) (string, Inspection, error) {
 }
 
 const (
-	RoleApplication     = "application"
-	RoleCLI             = "cli"
-	RoleServer          = "server"
-	RolePublicLauncher  = "public_launcher"
-	RoleManagedServer   = "managed_server"
-	RoleManagedLauncher = "managed_launcher"
+	RoleApplication         = "application"
+	RoleCLI                 = "cli"
+	RoleServer              = "server"
+	RolePublicLauncher      = "public_launcher"
+	RoleManagedServer       = "managed_server"
+	RoleManagedLauncher     = "managed_launcher"
+	RoleApplicationLauncher = "application_launcher"
 )
 
-// ActiveExecutableForRole resolves a fixed, inventoried component. A caller
-// cannot make an arbitrary path trusted by labeling it an update participant.
+// ActiveExecutableForRole resolves a fixed, inventoried component after a full
+// installation verification. A caller cannot make an arbitrary path trusted by
+// labeling it an update participant.
 func ActiveExecutableForRole(installRoot, role string) (string, Inspection, error) {
 	canonicalRoot, err := NormalizeInstallRoot(installRoot)
 	if err != nil {
@@ -543,6 +558,33 @@ func ActiveExecutableForRole(installRoot, role string) (string, Inspection, erro
 	if manifestErr != nil {
 		return "", inspection, manifestErr
 	}
+	return resolveVerifiedRole(installRoot, inspection, manifest, role, true)
+}
+
+// VerifyRoleExecutable verifies the installation identity, manifest digest, and
+// the exact requested role executable or stable launcher without re-hashing
+// unrelated files in the desktop runtime bundle.
+func VerifyRoleExecutable(installRoot, role string) (string, Inspection, error) {
+	canonicalRoot, err := NormalizeInstallRoot(installRoot)
+	if err != nil {
+		return "", Inspection{}, err
+	}
+	data, err := readBoundedFile(filepath.Join(canonicalRoot, StateName), maxManifestBytes)
+	if err != nil {
+		return "", Inspection{}, errors.New("Headroom installation identity is not valid")
+	}
+	var state InstallState
+	if json.Unmarshal(data, &state) != nil {
+		return "", Inspection{}, errors.New("Headroom installation identity is not valid")
+	}
+	inspection, manifest, err := inspectIdentity(canonicalRoot, state)
+	if err != nil || !inspection.TrustedIdentity {
+		return "", inspection, errors.New("Headroom installation identity is not valid")
+	}
+	return resolveVerifiedRole(canonicalRoot, inspection, manifest, role, false)
+}
+
+func resolveVerifiedRole(installRoot string, inspection Inspection, manifest PackageManifest, role string, checkBundleMissing bool) (string, Inspection, error) {
 	packagePath := manifest.Components.Application.Path
 	switch role {
 	case "", RoleApplication:
@@ -550,6 +592,18 @@ func ActiveExecutableForRole(installRoot, role string) (string, Inspection, erro
 		packagePath = PackageCLIPath(manifest.Platform, manifest.PackageKind)
 	case RoleServer:
 		packagePath = manifest.Components.Server.Path
+	case RoleApplicationLauncher:
+		if inspection.PackageKind == PackageKindCLI || inspection.LauncherPath == "" {
+			return "", inspection, errors.New("the desktop app is not installed")
+		}
+		record := "bootstrap/headroom"
+		if manifest.Platform == "windows" {
+			record += ".exe"
+		}
+		if err := verifyStableEntry(installRoot, inspection.LauncherPath, manifest, record); err != nil {
+			return "", inspection, err
+		}
+		return inspection.LauncherPath, inspection, nil
 	case RolePublicLauncher, RoleManagedLauncher:
 		if inspection.CLIEntryPath == "" {
 			return "", inspection, errors.New("trusted public CLI entry is not recorded")
@@ -575,14 +629,22 @@ func ActiveExecutableForRole(installRoot, role string) (string, Inspection, erro
 		return "", inspection, errors.New("requested Headroom component is not installed")
 	}
 	executable := installedComponentPath(installRoot, inspection.VersionPath, packagePath)
-	for _, missing := range inspection.Missing {
-		if !isAuxiliaryPath(missing) || missing == strings.TrimPrefix(packagePath, "bundle/") {
-			return "", inspection, fmt.Errorf("Headroom %s runtime is incomplete; reinstall %s", inspection.Version, inspection.PackageAsset)
+	if checkBundleMissing {
+		for _, missing := range inspection.Missing {
+			if !isAuxiliaryPath(missing) || missing == strings.TrimPrefix(packagePath, "bundle/") {
+				return "", inspection, fmt.Errorf("Headroom %s runtime is incomplete; reinstall %s", inspection.Version, inspection.PackageAsset)
+			}
 		}
 	}
+	if err := validateInstallTargets(filepath.Dir(executable), ""); err != nil {
+		return "", inspection, errors.New("requested Headroom component failed verification")
+	}
 	info, err := os.Lstat(executable)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || info.Size() != record.Size {
 		return "", inspection, fmt.Errorf("Headroom %s application is missing; reinstall %s", inspection.Version, inspection.PackageAsset)
+	}
+	if manifest.Platform != "windows" && fmt.Sprintf("%04o", infoMode(info)) != record.Mode {
+		return "", inspection, errors.New("requested Headroom component failed verification")
 	}
 	digest, err := digestFile(executable)
 	if err != nil || digest != record.SHA256 {

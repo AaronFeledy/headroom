@@ -57,6 +57,7 @@ func TestMapDesktopRestartReply(t *testing.T) {
 		{"invalid json", `{not-json`, nil, 0, "invalid restart-server reply"},
 		{"trailing junk", `{"ok":true,"result":"busy"}{"extra":1}`, nil, 0, "invalid restart-server reply"},
 		{"exit 1 with body still fails", `{"ok":true,"result":"busy"}`, exitCode(t, 1), 0, "desktop restart-server request failed"},
+		{"additive field accepted", `{"ok":true,"result":"restarted","config_path":"/cfg.yaml","future_field":1}`, nil, accounts.DesktopRestarted, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,6 +68,10 @@ func TestMapDesktopRestartReply(t *testing.T) {
 				}
 				if got != tt.want {
 					t.Fatalf("result = %v, want %v", got, tt.want)
+				}
+				wantUnknown := !strings.HasPrefix(tt.name, "ok false")
+				if errors.Is(err, accounts.ErrDesktopOutcomeUnknown) != wantUnknown {
+					t.Fatalf("ErrDesktopOutcomeUnknown = %v, want %v (err=%v)", errors.Is(err, accounts.ErrDesktopOutcomeUnknown), wantUnknown, err)
 				}
 				return
 			}

@@ -59,15 +59,9 @@ func parseProviders(args []string) (providerCommand, error) {
 	set.BoolVar(&c.yes, "yes", false, "download without asking")
 	set.BoolVar(&c.progressJSON, "progress-json", false, "report progress as JSON lines")
 	set.StringVar(&c.expectDir, "expect-dir", "", "the folder the caller expects the copy in")
-	var positional []string
-	for len(args) > 0 {
-		if err := set.Parse(args); err != nil {
-			return c, err
-		}
-		args = set.Args()
-		if len(args) > 0 {
-			positional, args = append(positional, args[0]), args[1:]
-		}
+	positional, err := parseInterleaved(set, args)
+	if err != nil {
+		return c, err
 	}
 	if len(positional) == 0 {
 		return c, flag.ErrHelp

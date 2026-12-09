@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -102,6 +103,9 @@ func validatedAssociation(root string) (string, error) {
 
 func readAssociation(path string) ([]byte, error) {
 	linked, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	if err != nil || !linked.Mode().IsRegular() || linked.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("Headroom launcher association is invalid")
 	}

@@ -15,6 +15,18 @@ type warningState struct {
 }
 
 func render(providers []Provider, now time.Time, color bool, warnings map[string]warningState) string {
+	return renderWithWidth(providers, now, color, warnings, 80)
+}
+
+func renderWithWidth(providers []Provider, now time.Time, color bool, warnings map[string]warningState, width int) string {
+	if width <= 0 {
+		width = 80
+	}
+	barWidth := 20
+	if width < 68 {
+		barWidth = max(10, 20-(68-width))
+	}
+	wrapWidth := max(48, min(width-2, 120))
 	var output strings.Builder
 	active := make(map[string]bool)
 	fmt.Fprintf(&output, "Headroom  %s\n", now.Local().Format("15:04:05"))
@@ -73,6 +85,7 @@ func render(providers []Provider, now time.Time, color bool, warnings map[string
 		if len(provider.Buckets) == 0 {
 			output.WriteString("  No usage meters.\n")
 		}
+		detailsRendered, detailsPlain := renderDetailsWithPlain(provider.UsageDetails, wrapWidth)
 		for _, bucket := range provider.Buckets {
 			if statusOnly(bucket) {
 				fmt.Fprintf(&output, "  %s", terminalText(bucket.Label))
@@ -80,7 +93,7 @@ func render(providers []Provider, now time.Time, color bool, warnings map[string
 					fmt.Fprintf(&output, ": %s", terminalText(*bucket.StatusText))
 				}
 				output.WriteByte('\n')
-				if bucket.DetailText != nil && !hasRichEquivalent(provider.UsageDetails, *bucket.DetailText) {
+				if bucket.DetailText != nil && !hasRichEquivalentPlain(detailsPlain, *bucket.DetailText) {
 					fmt.Fprintf(&output, "    %s\n", terminalText(*bucket.DetailText))
 				}
 				continue
@@ -105,12 +118,12 @@ func render(providers []Provider, now time.Time, color bool, warnings map[string
 			warnings[key] = warningState{level: severity, window: window}
 			active[key] = true
 			level := colored(warningNames[severity], severity, color)
-			filled := int(math.Round(bucket.Utilization / 5))
+			filled := int(math.Round(bucket.Utilization * float64(barWidth) / 100))
 			if filled < 0 {
 				filled = 0
 			}
-			if filled > 20 {
-				filled = 20
+			if filled > barWidth {
+				filled = barWidth
 			}
 			label := terminalText(bucket.Label)
 			if utf8.RuneCountInString(label) > 18 {
@@ -119,12 +132,12 @@ func render(providers []Provider, now time.Time, color bool, warnings map[string
 				label = ""
 			}
 			fmt.Fprintf(&output, "  %-18s [%s%s] %5.1f%% used  %s\n", label,
-				colored(strings.Repeat("#", filled), severity, color), strings.Repeat("-", 20-filled), bucket.Utilization, level)
+				colored(strings.Repeat("#", filled), severity, color), strings.Repeat("-", barWidth-filled), bucket.Utilization, level)
 			if pace.available {
-				position := min(19, max(0, int(math.Round(pace.expected/5))))
-				ruler := []rune(strings.Repeat(" ", 20))
+				position := min(barWidth-1, max(0, int(math.Round(pace.expected*float64(barWidth)/100))))
+				ruler := []rune(strings.Repeat(" ", barWidth))
 				for elapsed := pace.step; elapsed > 0 && elapsed < pace.duration; elapsed += pace.step {
-					tick := min(19, int(math.Round(20*float64(elapsed)/float64(pace.duration))))
+					tick := min(barWidth-1, int(math.Round(float64(barWidth)*float64(elapsed)/float64(pace.duration))))
 					ruler[tick] = '·'
 				}
 				ruler[position] = '^'
@@ -135,11 +148,11 @@ func render(providers []Provider, now time.Time, color bool, warnings map[string
 				parts = append(parts, terminalText(*bucket.StatusText))
 			}
 			fmt.Fprintf(&output, "  %18s   %s\n", "", strings.Join(parts, " · "))
-			if bucket.DetailText != nil && !hasRichEquivalent(provider.UsageDetails, *bucket.DetailText) {
+			if bucket.DetailText != nil && !hasRichEquivalentPlain(detailsPlain, *bucket.DetailText) {
 				fmt.Fprintf(&output, "    %s\n", terminalText(*bucket.DetailText))
 			}
 		}
-		output.WriteString(renderDetails(provider.UsageDetails))
+		output.WriteString(detailsRendered)
 		if credits := provider.RateLimitResetCredits; credits != nil && credits.AvailableCount > 0 {
 			noun := "resets"
 			if credits.AvailableCount == 1 {

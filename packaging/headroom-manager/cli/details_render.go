@@ -57,29 +57,43 @@ func boolDetail(label string, value *bool) string {
 }
 
 func renderDetails(details *UsageDetails) string {
+	rendered, _ := renderDetailsWithPlain(details, 78)
+	return rendered
+}
+
+func renderDetailsWithPlain(details *UsageDetails, wrapWidth int) (string, string) {
 	if details == nil {
-		return ""
+		return "", ""
 	}
+	if wrapWidth < 48 {
+		wrapWidth = 48
+	}
+	wordLimit := max(24, wrapWidth-6)
 	var output strings.Builder
+	var plain strings.Builder
 	rows := 0
 	write := func(text string) {
 		if text == "" || rows >= 64 {
 			return
 		}
+		if plain.Len() > 0 {
+			plain.WriteByte(' ')
+		}
+		plain.WriteString(strings.Join(strings.Fields(text), " "))
 		// Wrap rich rows independently of meter alignment. Every upstream string
 		// is sanitized before joining; wrapping never interprets escape sequences.
 		line := "  "
 		for _, word := range strings.Fields(text) {
 			runes := []rune(word)
-			for len(runes) > 72 {
+			for len(runes) > wordLimit {
 				if strings.TrimSpace(line) != "" {
 					output.WriteString(strings.TrimRight(line, " ") + "\n")
 				}
-				output.WriteString("    " + string(runes[:72]) + "\n")
-				line, runes = "    ", runes[72:]
+				output.WriteString("    " + string(runes[:wordLimit]) + "\n")
+				line, runes = "    ", runes[wordLimit:]
 			}
 			word = string(runes)
-			if len([]rune(line))+len([]rune(word))+1 > 78 {
+			if len([]rune(line))+len([]rune(word))+1 > wrapWidth {
 				output.WriteString(strings.TrimRight(line, " ") + "\n")
 				line = "    "
 			}
@@ -180,14 +194,14 @@ func renderDetails(details *UsageDetails) string {
 			write(text + products.context())
 		}
 	}
-	return output.String()
+	return output.String(), plain.String()
 }
 
 // Suppress a legacy summary only when its corresponding richer facts render.
-func hasRichEquivalent(details *UsageDetails, text string) bool {
-	if details == nil {
+func hasRichEquivalentPlain(plain, text string) bool {
+	if plain == "" {
 		return false
 	}
 	clean := terminalText(text)
-	return clean != "" && strings.Contains(strings.Join(strings.Fields(renderDetails(details)), " "), clean)
+	return clean != "" && strings.Contains(plain, clean)
 }

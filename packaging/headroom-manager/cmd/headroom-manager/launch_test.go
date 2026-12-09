@@ -59,3 +59,11 @@ func TestAssociationRejectsLinkedInstallRoot(t *testing.T) {
 		t.Fatal("link-backed install root was accepted")
 	}
 }
+
+func TestReadAssociationPreservesErrNotExistForFallback(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.root")
+	_, err := readAssociation(missing)
+	if !os.IsNotExist(err) {
+		t.Fatalf("readAssociation(missing) error = %v, want os.ErrNotExist", err)
+	}
+}
