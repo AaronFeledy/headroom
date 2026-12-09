@@ -346,3 +346,103 @@ type channelTicker struct{ c chan time.Time }
 
 func (t channelTicker) C() <-chan time.Time { return t.c }
 func (t channelTicker) Stop()               {}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlineSet chan time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	select {
+	case d.deadlineSet <- deadline:
+	default:
+	}
+	return nil
+}
+
+type blockingCredentialProvider struct {
+	name    string
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingCredentialProvider) Name() string                    { return p.name }
+func (p *blockingCredentialProvider) SetCookieHeader(string)          {}
+func (p *blockingCredentialProvider) SetDesktopCookie(string, string) {}
+func (p *blockingCredentialProvider) SetAccessToken(string) error     { return nil }
+func (p *blockingCredentialProvider) Fetch(ctx context.Context) (usage.UsageData, error) {
+	if p.started != nil {
+		blocked := false
+		p.once.Do(func() {
+			close(p.started)
+			blocked = true
+		})
+		if blocked {
+			select {
+			case <-p.release:
+			case <-ctx.Done():
+				return usage.UsageData{}, ctx.Err()
+			}
+		}
+	}
+	return usage.UsageData{ProviderName: p.name}.WithBuckets([]usage.Bucket{{ID: usage.BucketWeekly, Label: "Weekly", Utilization: 10}}), nil
+}
+
+func Test_Credentials_extend_write_deadline_before_waiting_on_mutex(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstPath, secondPath, body string
+	}{
+		{"CursorBehindGrok", "/api/v1/providers/grok/credentials", "/api/v1/providers/cursor/credentials", `{"cookie":"fresh"}`},
+		{"MuseBehindMuse", "/api/v1/providers/muse/credentials", "/api/v1/providers/muse/credentials", `{"cookie":"fresh"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grok := &blockingCredentialProvider{name: "Grok", started: make(chan struct{}), release: make(chan struct{})}
+			cursor := &blockingCredentialProvider{name: "Cursor"}
+			muse := &blockingCredentialProvider{name: "Muse", started: make(chan struct{}), release: make(chan struct{})}
+			activeStarted, activeRelease := grok.started, grok.release
+			if tc.name == "MuseBehindMuse" {
+				activeStarted, activeRelease = muse.started, muse.release
+			}
+			p := poller.New(poller.Options{})
+			for _, prov := range []*blockingCredentialProvider{grok, cursor, muse} {
+				if err := p.Register(prov, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := api.NewHandler(api.Options{Cache: p, Poller: p, Cursor: cursor, Grok: grok, Muse: muse, ProviderNames: []string{"Cursor", "Grok", "Muse"}})
+
+			firstDone := make(chan int, 1)
+			go func() {
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, tc.firstPath, strings.NewReader(tc.body)))
+				firstDone <- rec.Code
+			}()
+			<-activeStarted
+
+			secondRec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder(), deadlineSet: make(chan time.Time, 2)}
+			secondDone := make(chan int, 1)
+			go func() {
+				h.ServeHTTP(secondRec, httptest.NewRequest(http.MethodPut, tc.secondPath, strings.NewReader(tc.body)))
+				secondDone <- secondRec.Code
+			}()
+
+			select {
+			case deadline := <-secondRec.deadlineSet:
+				if time.Until(deadline) < 30*time.Second {
+					t.Fatalf("write deadline not extended before waiting on mutex: remaining=%v", time.Until(deadline))
+				}
+			case <-time.After(time.Second):
+				t.Fatal("waiting credential PUT did not extend write deadline before acquiring mutex")
+			}
+
+			close(activeRelease)
+			if code := <-firstDone; code != http.StatusOK {
+				t.Fatalf("first status = %d", code)
+			}
+			if code := <-secondDone; code != http.StatusOK {
+				t.Fatalf("second status = %d", code)
+			}
+		})
+	}
+}

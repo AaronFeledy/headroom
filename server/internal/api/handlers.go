@@ -313,6 +313,7 @@ func (h *handler) cursorCredentials(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	extendCredentialWriteDeadline(w)
 	h.credentialMu.Lock()
 	defer h.credentialMu.Unlock()
 	h.writeRefetchedProvider(w, r, "cursor", func() error {
@@ -338,6 +339,7 @@ func (h *handler) grokCredentials(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "provide exactly one cookie credential")
 		return
 	}
+	extendCredentialWriteDeadline(w)
 	h.credentialMu.Lock()
 	defer h.credentialMu.Unlock()
 	h.writeRefetchedProvider(w, r, "grok", func() error {
@@ -346,8 +348,12 @@ func (h *handler) grokCredentials(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *handler) writeRefetchedProvider(w http.ResponseWriter, r *http.Request, providerName string, update func() error) {
+func extendCredentialWriteDeadline(w http.ResponseWriter) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(credentialWriteTimeout))
+}
+
+func (h *handler) writeRefetchedProvider(w http.ResponseWriter, r *http.Request, providerName string, update func() error) {
+	extendCredentialWriteDeadline(w)
 	var setterErr error
 	entry, ok, err := h.poller.UpdateCredentials(r.Context(), providerName, func() error {
 		setterErr = update()

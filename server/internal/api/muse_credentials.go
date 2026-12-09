@@ -31,6 +31,7 @@ func (h *handler) museCredentials(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid cookie")
 		return
 	}
+	extendCredentialWriteDeadline(w)
 	h.museCredentialMu.Lock()
 	defer h.museCredentialMu.Unlock()
 	h.writeRefetchedProvider(w, r, "muse", func() error {
