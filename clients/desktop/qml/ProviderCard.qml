@@ -9,7 +9,34 @@ Rectangle {
     objectName: "providerCard_" + name
     property string name: provider.provider_name
     readonly property string providerType: provider.provider_type || name
+    readonly property bool hasIcon: ["Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "Antigravity", "Muse"].indexOf(providerType) >= 0
     property string displayName: backend.displayName(name)
+    ListModel { id: meterModel }
+    // Meters update in place by bucket id so bar animations survive polls.
+    function syncMeters() {
+        const list = (provider && provider.buckets) ? provider.buckets : []
+        const wanted = Object.create(null)
+        for (let i = 0; i < list.length; ++i) wanted[list[i].id] = true
+        for (let i = meterModel.count - 1; i >= 0; --i) {
+            if (!wanted[meterModel.get(i).key]) meterModel.remove(i)
+        }
+        for (let i = 0; i < list.length; ++i) {
+            const key = list[i].id
+            let existing = -1
+            for (let j = i; j < meterModel.count; ++j) {
+                if (meterModel.get(j).key === key) { existing = j; break }
+            }
+            if (existing >= 0) {
+                if (existing !== i) meterModel.move(existing, i, 1)
+                meterModel.set(i, {key: key, entry: list[i]})
+            } else {
+                meterModel.insert(i, {key: key, entry: list[i]})
+            }
+        }
+        while (meterModel.count > list.length) meterModel.remove(meterModel.count - 1)
+    }
+    onProviderChanged: syncMeters()
+    Component.onCompleted: if (meterModel.count === 0) syncMeters()
     property color accent: Theme.purple
     property var notificationViewport: null
     property bool presentingNotifications: false
@@ -297,23 +324,47 @@ Rectangle {
                 columns: card.stacked ? 2 : 1
                 // A zero-size slot still receives spacing, so drop it with the control.
                 columnSpacing: resetSlot.shown ? 8 : 0; rowSpacing: resetSlot.shown ? 6 : 0
-                RowLayout {
+                Item {
                     id: providerHeader
                     objectName: "providerHeader_" + card.name
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignTop
-                    spacing: 10
+                    implicitWidth: headerRow.implicitWidth
+                    implicitHeight: headerRow.implicitHeight
                     activeFocusOnTab: true
+                    Accessible.name: card.displayName
                     Accessible.description: card.trayMeter ? "Current tray meter" : ""
                     Rectangle {
-                        width: 35; height: 35; radius: 10; color: Qt.alpha(card.accent, 0.10); border.color: Qt.alpha(card.accent, 0.17)
-                        Image { objectName: "providerIcon_" + card.name; anchors.centerIn: parent; width: 26; height: 26; source: "qrc:/provider-icons/" + card.providerType.toLowerCase() + ".svg"; sourceSize.width: 52; sourceSize.height: 52; visible: ["Claude", "Codex", "Cursor", "Grok", "OpenCodeGo", "Antigravity", "Muse"].indexOf(card.providerType) >= 0 }
+                        objectName: "providerHeaderFocus_" + card.name
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        radius: 8
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Theme.purple
+                        visible: providerHeader.activeFocus
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 1
-                        Text { textFormat: Text.PlainText; objectName: "providerLabel_" + card.name; text: card.displayName; Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.foreground; font.pixelSize: 16; font.weight: Font.DemiBold }
-                        Text { textFormat: Text.PlainText; text: card.provider.subtitle || "Usage overview"; color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                    RowLayout {
+                        id: headerRow
+                        anchors.fill: parent
+                        spacing: 10
+                        Rectangle {
+                            objectName: "providerIconFrame_" + card.name
+                            visible: card.hasIcon
+                            width: 35; height: 35; radius: 10; color: Qt.alpha(card.accent, 0.10); border.color: Qt.alpha(card.accent, 0.17)
+                            Image {
+                                objectName: "providerIcon_" + card.name
+                                anchors.centerIn: parent; width: 26; height: 26
+                                source: card.hasIcon ? "qrc:/provider-icons/" + card.providerType.toLowerCase() + ".svg" : ""
+                                sourceSize.width: 52; sourceSize.height: 52
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 1
+                            Text { textFormat: Text.PlainText; objectName: "providerLabel_" + card.name; text: card.displayName; Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.foreground; font.pixelSize: 16; font.weight: Font.DemiBold }
+                            Text { textFormat: Text.PlainText; text: card.provider.subtitle || "Usage overview"; color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                        }
                     }
                     ContextMenu.menu: orderMenu
                     Menu {
@@ -383,25 +434,25 @@ Rectangle {
                 // Use the space the card supplies, not this grid's minimum width:
                 // its old column count can otherwise prevent it from shrinking.
                 readonly property real availableWidth: body.width - (card.stacked ? 0 : 138 + body.columnSpacing)
-                columns: Math.max(1, Math.min(card.provider.buckets.length - (card.stacked ? 1 : 0), Math.floor((availableWidth + columnSpacing) / (190 + columnSpacing))))
+                columns: Math.max(1, Math.min(meterModel.count - (card.stacked ? 1 : 0), Math.floor((availableWidth + columnSpacing) / (190 + columnSpacing))))
                 columnSpacing: 24; rowSpacing: card.compact ? 16 : 22; uniformCellWidths: true
                 Repeater {
-                    model: card.provider.buckets
+                    model: meterModel
                     Meter {
-                        required property var modelData
+                        required property var entry
                         required property int index
-                        bucket: modelData; providerName: card.name; accent: card.accent
+                        bucket: entry; providerName: card.name; accent: card.accent
                         compact: card.compact
                         stale: card.stale
                         retainedPace: card.provider.last_known_pacing
-                            ? card.provider.last_known_pacing[modelData.id] || null : null
+                            ? card.provider.last_known_pacing[entry.id] || null : null
                         notificationViewport: card.notificationViewport
                         presentingNotifications: card.presentingNotifications
                         Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
                         Layout.columnSpan: {
                             if (card.stacked && index === 0) return meters.columns
                             const position = index - (card.stacked ? 1 : 0)
-                            return index === card.provider.buckets.length - 1 ? meters.columns - position % meters.columns : 1
+                            return index === meterModel.count - 1 ? meters.columns - position % meters.columns : 1
                         }
                     }
                 }
@@ -462,7 +513,12 @@ Rectangle {
                     }
                 }
             }
-            ActionButton { visible: !card.hasAuthCopy && !!card.provider.reauth_command; text: "Copy sign-in command"; onClicked: { backend.copyText(card.provider.reauth_command); text = "Copied" } }
+            ActionButton {
+                visible: !card.hasAuthCopy && !!card.provider.reauth_command
+                text: "Copy sign-in command"
+                onVisibleChanged: if (!visible) text = "Copy sign-in command"
+                onClicked: { backend.copyText(card.provider.reauth_command); text = "Copied" }
+            }
             Flow {
                 Layout.fillWidth: true; Layout.preferredHeight: childrenRect.height; spacing: 8
                 visible: card.hasAuthCopy && (!!card.loginCopy.command || !!card.loginCopy.url)

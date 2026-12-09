@@ -12,6 +12,13 @@ Popup {
     closePolicy: Popup.CloseOnPressOutside
     background: Rectangle { color: Theme.surface; radius: 18; border.color: Theme.selection }
     Overlay.modal: Rectangle { color: Theme.overlay; radius: Theme.windowRadius }
+    onAboutToShow: diagnosticLog.text = backend.diagnosticText()
+    onClosed: diagnosticLog.text = ""
+    Connections {
+        target: backend
+        enabled: panel.visible
+        function onDiagnosticsChanged() { diagnosticLog.text = backend.diagnosticText() }
+    }
     ColumnLayout {
         anchors.fill: parent; spacing: 14
         RowLayout {
@@ -26,10 +33,9 @@ Popup {
             ScrollView {
                 anchors.fill: parent; anchors.margins: 10; clip: true
                 TextArea {
+                    id: diagnosticLog
                     objectName: "diagnosticLog"
-                    text: backend.diagnosticText()
-                    property var entries: backend.diagnostics
-                    onEntriesChanged: text = backend.diagnosticText()
+                    text: ""
                     readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
                     color: Theme.foreground; font.family: Theme.monospaceFamily; font.pixelSize: 11
                     background: null
@@ -40,7 +46,13 @@ Popup {
         }
         RowLayout {
             Layout.fillWidth: true
-            Text { text: backend.state.status === "offline" ? "Next retry in " + backend.state.retrySeconds + "s" : "Connection: " + backend.state.status; color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true }
+            Text {
+                objectName: "diagnosticsStatus"
+                text: backend.state.status === "offline"
+                    ? (backend.retrySeconds > 0 ? "Next retry in " + backend.retrySeconds + "s" : "Offline · use Refresh to retry")
+                    : "Connection: " + backend.state.status
+                color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true
+            }
             ActionButton { text: "Clear"; quiet: true; onClicked: backend.clearDiagnostics() }
             ActionButton { text: "Copy log"; onClicked: backend.copyText(backend.diagnosticText()) }
         }

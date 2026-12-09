@@ -167,6 +167,8 @@ void ManagedServer::configure(const QString &mode, const QString &token)
     m_readinessAttempt = 0;
     m_restartCount = 0;
     enter(m_mode == QStringLiteral("local") ? State::Idle : State::Remote);
+    if (m_mode != QStringLiteral("local"))
+        abortRestart(QStringLiteral("Headroom switched away from Local mode before the server restart finished."));
 }
 
 void ManagedServer::ensureAvailable()

@@ -28,7 +28,7 @@ void Controller::requestRefresh() {
     if (m_mode == "remote" && m_status == ConnectionStatus::Offline) QHostInfo::clearCache();
     // Without a reachable server there is nothing to refresh: reconnect first.
     if (m_mode == "local" && !m_server.isAvailable()) { refreshUsage(true); return; }
-    if (backendUrl().isEmpty()) { m_status = ConnectionStatus::Setup; m_errorKind.clear(); emit changed(); return; }
+    if (backendUrl().isEmpty()) { m_status = ConnectionStatus::Setup; m_errorKind.clear(); syncOfflineCountdown(); emit changed(); return; }
     if (m_mode == QStringLiteral("remote") && TlsProof::shouldUpgrade(QUrl(m_url), !m_token.isEmpty(),
         QDateTime::currentSecsSinceEpoch(), m_nextUpgradeAttempt)) { requestUsage(); return; }
     requestProviderRefresh();

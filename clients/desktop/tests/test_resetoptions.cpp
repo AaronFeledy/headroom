@@ -386,6 +386,73 @@ private slots:
         // Rendering never emitted an intent; nothing here can spend a reset.
         QCOMPARE(useNow.size(), 0); QCOMPARE(automatic.size(), 0); QCOMPARE(cancelAutomatic.size(), 0);
     }
+    // Render-only verification that ResetOptions caps its height and scrolls
+    // cleanly at the 460x420 minimum window with several Claude kinds. Never
+    // activates any choice or button.
+    void manyKindsFitAndScrollAtMinimumWindow() {
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("captureMode", true);
+        QQmlComponent component(&engine);
+        component.setData(harness, QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/ResetOptionsHarness.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> root(component.create());
+        auto window = qobject_cast<QQuickWindow *>(root.data()); QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        auto options = window->findChild<QObject *>("resetOptions"); QVERIFY(options);
+        QSignalSpy useNow(options, SIGNAL(useNowRequested()));
+        QSignalSpy automatic(options, SIGNAL(automaticRequested()));
+        QSignalSpy cancelAutomatic(options, SIGNAL(cancelAutomaticRequested()));
+        QSignalSpy kindSelected(options, SIGNAL(kindSelected(QString)));
+
+        Scene scene;
+        scene.name = "claude-many-kinds-scroll";
+        scene.provider = "Claude";
+        scene.phase = "choices";
+        scene.canConfirm = false;
+        scene.canSchedule = true;
+        scene.useNowReason = "Choose which banked reset to use now.";
+        scene.automaticEffect = "The matching reset is used at whichever limit is reached.";
+        scene.availableCount = 5;
+        scene.kinds = QVariantList{
+            syntheticKind("session", "session reset", 1, true, "Refills 5-Hour", "Uses it when 5-Hour reaches 100%",
+                "Next: one session reset, expires Fri, Dec 11 at 4:00 PM"),
+            syntheticKind("weekly", "weekly reset", 2, true, "Refills Weekly and Fable", "Uses it when Weekly reaches 100%",
+                "Next: one weekly reset, expires Sat, Dec 12 at 4:00 PM"),
+            syntheticKind("fable", "Fable reset", 1, true, "Refills Fable", "Uses it when Fable reaches 100%",
+                "Next: one Fable reset, expires Sun, Dec 13 at 4:00 PM"),
+            syntheticKind("full", "full reset", 1, true, "Refills every Claude meter", "Uses it when any limit reaches 100%",
+                "Next: one full reset, expires Mon, Dec 14 at 4:00 PM")
+        };
+        scene.automaticKinds = QVariantList{"session reset", "weekly reset", "Fable reset", "full reset"};
+        QVERIFY(options->setProperty("action", synthetic(scene)));
+        auto overlay = options->property("parent").value<QQuickItem *>(); QVERIFY(overlay);
+        window->resize(460, 420);
+        QTRY_COMPARE(overlay->size(), QSizeF(460, 420));
+        QVERIFY(QMetaObject::invokeMethod(options, "open"));
+        QTRY_VERIFY(options->property("opened").toBool());
+
+        const auto popupHeight = [&] { return options->property("height").toReal(); };
+        QTRY_VERIFY2(popupHeight() <= 420 - 32 + 1, qPrintable(QString("popup %1 tall in 460x420 window").arg(popupHeight())));
+        auto scroll = findItem(window->contentItem(), "resetOptionsScroll"); QVERIFY(scroll);
+        QTRY_VERIFY2(scroll->property("contentHeight").toReal() > scroll->property("availableHeight").toReal(),
+            qPrintable(QString("expected scrollable reset options: contentHeight=%1 availableHeight=%2")
+                .arg(scroll->property("contentHeight").toReal()).arg(scroll->property("availableHeight").toReal())));
+        auto flickable = scroll->property("contentItem").value<QQuickItem *>(); QVERIFY(flickable);
+        const qreal maxY = scroll->property("contentHeight").toReal() - scroll->property("availableHeight").toReal();
+        QVERIFY(flickable->setProperty("contentY", maxY));
+        auto schedule = findItem(window->contentItem(), "scheduleBankedReset"); QVERIFY(schedule);
+        QTRY_VERIFY2(schedule->mapToItem(scroll, QPointF(0, schedule->height())).y() <= scroll->height() + 1,
+            "scrolling to bottom should reveal the bottom action without clipping");
+
+        QVERIFY(QMetaObject::invokeMethod(options, "close"));
+        QTRY_VERIFY(!options->property("visible").toBool());
+        // Strictly render-only: zero actions or intents emitted.
+        QCOMPARE(useNow.size(), 0);
+        QCOMPARE(automatic.size(), 0);
+        QCOMPARE(cancelAutomatic.size(), 0);
+        QCOMPARE(kindSelected.size(), 0);
+    }
 };
 
 int main(int argc, char **argv) {

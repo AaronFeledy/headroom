@@ -1,4 +1,5 @@
 #include "sshnetwork.h"
+#include "processenv.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -93,6 +94,7 @@ public:
         m_process = new QProcess(this);
         m_process->setProgram(m_options.executablePath.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("ssh")) : m_options.executablePath);
         m_process->setArguments(SshTransport::arguments(address));
+        m_process->setProcessEnvironment(ProcessEnv::scrubbed());
         m_process->setProcessChannelMode(QProcess::SeparateChannels);
         connect(m_process, &QProcess::readyReadStandardOutput, this, [this] {
             m_stdout.append(m_process->readAllStandardOutput());

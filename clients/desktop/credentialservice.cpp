@@ -1,4 +1,5 @@
 #include "credentialservice.h"
+#include "processenv.h"
 #include "usage.h"
 
 #include <QCoreApplication>
@@ -279,7 +280,7 @@ void CredentialService::startHelper(const QString &provider, bool localNoProxy)
     process->setArguments({provider.toLower()});
     process->setProcessChannelMode(QProcess::SeparateChannels);
     process->setStandardErrorFile(QProcess::nullDevice());
-    auto environment = QProcessEnvironment::systemEnvironment();
+    auto environment = ProcessEnv::scrubbed();
     environment.insert(QStringLiteral("HEADROOM_CREDENTIAL_SNAPSHOT_ROOT"), m_snapshotDirectory->path());
     process->setProcessEnvironment(environment);
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process, operation] {
@@ -374,12 +375,11 @@ void CredentialService::submit(const QString &provider, QByteArray cookie, const
     ServerTransport::secureRequest(request, m_certificate, m_mode == QStringLiteral("remote"));
     QJsonObject payload{{QStringLiteral("cookie"), QString::fromUtf8(cookie)}};
     if ((provider == QStringLiteral("Cursor") || provider == QStringLiteral("Muse")) && m_hasAuth.value(provider) && !source.isEmpty()) payload[QStringLiteral("source_name")] = source;
-    const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
     cookie.fill('\0');
     m_activeProvider = provider;
     QNetworkAccessManager *network = m_mode == QStringLiteral("ssh") ? static_cast<QNetworkAccessManager *>(&m_sshNetwork)
         : localNoProxy ? &m_localNetwork : &m_remoteNetwork;
-    auto reply = network->put(request, body);
+    auto reply = network->put(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
     ServerTransport::requirePinnedPeer(reply, m_certificate, m_mode == QStringLiteral("remote"));
     m_reply = reply;
     const quint64 operation = ++m_operation;

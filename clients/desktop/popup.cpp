@@ -4,6 +4,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QScreen>
 #include <algorithm>
 #ifdef HEADROOM_LAYER_SHELL
@@ -20,6 +21,12 @@ QRect insetWorkArea(const QRect &available)
 {
     const QRect inset = available.adjusted(PopupMargin, PopupMargin, -PopupMargin, -PopupMargin);
     return inset.isValid() ? inset : available;
+}
+
+QSize expectedProgrammaticSize(QSize current, QSize target)
+{
+    return QSize(target.width() != current.width() ? target.width() : -1,
+                 target.height() != current.height() ? target.height() : -1);
 }
 
 Qt::CursorShape resizeCursor(Qt::Edges edges)
@@ -106,21 +113,26 @@ TrayPopup::TrayPopup(QQuickWindow *window, bool attached, QSize preferred, SizeW
             m_sizeWriter(m_preferred);
         }
     });
-    const auto sizeChanged = [this] {
-        if (m_expectedProgrammaticSize.isValid()
-            && (m_window->width() == m_expectedProgrammaticSize.width()
-                || m_window->height() == m_expectedProgrammaticSize.height())) {
-            if (m_window->size() == m_expectedProgrammaticSize) m_expectedProgrammaticSize = {};
+    const auto recordSizeChange = [this](bool widthAxis) {
+        int &expected = widthAxis ? m_expectedProgrammaticSize.rwidth() : m_expectedProgrammaticSize.rheight();
+        const int current = widthAxis ? m_window->width() : m_window->height();
+        if (expected >= 0 && current == expected) {
+            expected = -1;
             if (!m_pendingUserSize.isValid()) m_saveSize.stop();
             return;
         }
+        if (m_applyingProgrammaticSize) {
+            if (!m_pendingUserSize.isValid()) m_saveSize.stop();
+            return;
+        }
+        expected = -1;
         if (m_window->isVisible() && m_sizeWriter) {
             m_pendingUserSize = effectiveGeometry().size();
             m_saveSize.start();
         }
     };
-    connect(window, &QWindow::widthChanged, this, sizeChanged);
-    connect(window, &QWindow::heightChanged, this, sizeChanged);
+    connect(window, &QWindow::widthChanged, this, [recordSizeChange] { recordSizeChange(true); });
+    connect(window, &QWindow::heightChanged, this, [recordSizeChange] { recordSizeChange(false); });
     connect(window, &QWindow::widthChanged, this, &TrayPopup::syncLayerConfigure);
     connect(window, &QWindow::heightChanged, this, &TrayPopup::syncLayerConfigure);
     connect(window, &QWindow::visibleChanged, this, [this](bool visible) {
@@ -187,27 +199,34 @@ void TrayPopup::position() {
     if (!screen) return;
     const auto full = screen->geometry(), work = screen->availableGeometry();
     const QSize size = PopupPlacement::constrainedSize(insetWorkArea(work).size(), m_preferred);
-    m_window->setScreen(screen);
-    watchScreen(screen);
-    m_window->setMinimumSize(QSize(qMin(PopupMinimum.width(), size.width()), qMin(PopupMinimum.height(), size.height())));
-    m_window->setMaximumSize(QSize(qMin(PopupMaximum.width(), insetWorkArea(work).width()),
-                                   qMin(PopupMaximum.height(), insetWorkArea(work).height())));
+    QRect rect;
     if (!m_attached) {
-        QRect rect(m_window->position(), size);
+        rect = QRect(m_window->position(), size);
         const QRect reachable = insetWorkArea(work);
         rect.moveLeft(qBound(reachable.left(), rect.left(), reachable.right() - rect.width() + 1));
         rect.moveTop(qBound(reachable.top(), rect.top(), reachable.bottom() - rect.height() + 1));
-        applyGeometry(rect, screen);
-        return;
+    } else {
+        const QPoint anchor = m_hasAnchor ? m_anchor : QPoint(work.right() - 24, full.bottom() - 12);
+        rect = PopupPlacement::bounds(full, work, anchor, size);
     }
-    const QPoint anchor = m_hasAnchor ? m_anchor : QPoint(work.right() - 24, full.bottom() - 12);
-    const auto rect = PopupPlacement::bounds(full, work, anchor, size);
-    if (usesLayerShell()) {
+    const QSize minSize(qMin(PopupMinimum.width(), size.width()), qMin(PopupMinimum.height(), size.height()));
+    const QSize maxSize(qMin(PopupMaximum.width(), insetWorkArea(work).width()),
+                        qMin(PopupMaximum.height(), insetWorkArea(work).height()));
+    m_window->setScreen(screen);
+    watchScreen(screen);
+    m_expectedProgrammaticSize = expectedProgrammaticSize(m_window->size(), rect.size());
+    m_applyingProgrammaticSize = true;
+    auto finishProgrammatic = qScopeGuard([this] { m_applyingProgrammaticSize = false; });
+    m_window->setMinimumSize(m_window->minimumSize().boundedTo(minSize));
+    m_window->setMaximumSize(m_window->maximumSize().expandedTo(maxSize));
+    if (!m_attached || usesLayerShell()) {
         applyGeometry(rect, screen);
-        return;
+    } else {
+        m_window->resize(rect.size());
+        m_window->setPosition(rect.topLeft());
     }
-    m_window->resize(rect.size());
-    m_window->setPosition(rect.topLeft());
+    m_window->setMinimumSize(minSize);
+    m_window->setMaximumSize(maxSize);
 }
 
 bool TrayPopup::eventFilter(QObject *watched, QEvent *event)
@@ -293,11 +312,16 @@ void TrayPopup::constrainToScreen(QScreen *screen)
     if (rect.right() > work.right()) rect.moveRight(work.right());
     if (rect.top() < work.top()) rect.moveTop(work.top());
     if (rect.bottom() > work.bottom()) rect.moveBottom(work.bottom());
-    if (rect.size() != m_window->size()) m_expectedProgrammaticSize = rect.size();
-    m_window->setMinimumSize(QSize(qMin(PopupMinimum.width(), maximum.width()),
-                                   qMin(PopupMinimum.height(), maximum.height())));
-    m_window->setMaximumSize(maximum);
+    const QSize minimum(qMin(PopupMinimum.width(), maximum.width()),
+                        qMin(PopupMinimum.height(), maximum.height()));
+    m_expectedProgrammaticSize = expectedProgrammaticSize(m_window->size(), rect.size());
+    m_applyingProgrammaticSize = true;
+    auto finishProgrammatic = qScopeGuard([this] { m_applyingProgrammaticSize = false; });
+    m_window->setMinimumSize(m_window->minimumSize().boundedTo(minimum));
+    m_window->setMaximumSize(m_window->maximumSize().expandedTo(maximum));
     applyGeometry(rect, screen);
+    m_window->setMinimumSize(minimum);
+    m_window->setMaximumSize(maximum);
 }
 
 void TrayPopup::applyGeometry(const QRect &rect, QScreen *screen)

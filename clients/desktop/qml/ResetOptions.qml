@@ -91,151 +91,165 @@ Popup {
     }
     anchors.centerIn: parent
     width: Math.min(440, (parent ? parent.width : 440) - 32)
+    height: Math.min(Math.ceil(contentBody.implicitHeight) + padding * 2, Math.max(200, (parent ? parent.height : 640) - 32))
     modal: true; focus: true; padding: 24
     closePolicy: Popup.NoAutoClose
-    onOpened: closeButton.forceActiveFocus()
+    onOpened: {
+        resetScroll.contentItem.contentY = 0
+        closeButton.forceActiveFocus()
+    }
     background: Rectangle { color: Theme.surface; radius: 16; border.color: Theme.selection }
     Overlay.modal: Rectangle { color: Theme.overlay; radius: Theme.windowRadius }
-    contentItem: ColumnLayout {
-        spacing: 12
-        Text {
-            objectName: "resetOptionsTitle"
-            text: options.title; color: Theme.foreground; font.pixelSize: 20; font.weight: Font.DemiBold
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-            Accessible.role: Accessible.Heading; Accessible.name: text
-        }
-        Text {
-            objectName: "resetOptionsSummary"
-            text: options.summary; color: Theme.muted; font.pixelSize: 13
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-        }
-        Text {
-            objectName: "resetOptionsBalance"
-            visible: options.kindAware || options.availableCount > 0
-            text: options.kindAware
-                ? (options.selectedKindInfo ? "Banked: " + options.selectedKindInfo.countText
-                    : options.kinds.length > 1 ? "Banked: " + options.anyCounts
-                    : "Choose which banked reset to use")
-                : "Banked resets: " + options.availableCount
-            textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 12
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-            Accessible.name: text
-        }
-        ResetKindChooser {
-            // Use now needs one specific kind even while an automatic reset is
-            // set, so the rows stay; only "Any matching reset" is for arming.
-            visible: options.kindAware && !options.busy
-            allowAny: !options.armed
-            kinds: options.kinds
-            selectedKindId: options.selectedKindId
-            selectionMissing: options.selectionMissing
-            onKindSelected: function(kind) { options.kindSelected(kind) }
-        }
-        Text {
-            objectName: "resetOptionsKindTrigger"
-            visible: options.kindAware && !options.armed && options.automaticEffect.length > 0
-            text: options.automaticEffect
-            textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 12
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-            Accessible.name: text
-        }
-        Text {
-            objectName: "resetOptionsDeadline"
-            visible: options.armed && options.deadlineLabel.length > 0
-            text: "Weekly reset: " + options.deadlineLabel
-            textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 12
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-            Accessible.name: text
-        }
-        Text {
-            objectName: "resetOptionsRequested"
-            visible: options.automaticPending
-            text: "An automatic reset was requested. Waiting for the result."
-            textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 13
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-            Accessible.name: text
-        }
-        Text {
-            objectName: "resetOptionsMessage"
-            visible: text.length > 0
-            text: options.message
-            textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 13
-            Layout.fillWidth: true; wrapMode: Text.WordWrap
-            Accessible.name: text
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            ActionButton { text: "Usage page"; quiet: true; onClicked: options.usagePageRequested() }
-            Item { Layout.fillWidth: true }
-            ActionButton {
-                id: closeButton; objectName: "resetOptionsClose"
-                text: options.canConfirm && !options.armed ? "Cancel" : "Close"
-                onClicked: options.close()
-            }
-        }
-        // DO NOT activate either choice for testing. Both can spend a
-        // banked reset; skipped tests are intentional safeguards.
+    contentItem: ScrollView {
+        id: resetScroll
+        objectName: "resetOptionsScroll"
+        clip: true
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         ColumnLayout {
-            Layout.fillWidth: true; spacing: 4
-            ActionButton {
-                objectName: "confirmBankedReset"
-                enabled: options.canConfirm
-                text: options.busy ? "Using reset…" : "Use now"
-                // The primary style belongs to a permitted spend only.
-                accent: options.canConfirm; Layout.fillWidth: true
-                Accessible.description: options.canConfirm ? useNowWarning.text : options.useNowReason
-                onClicked: options.useNowRequested()
+            id: contentBody
+            width: resetScroll.availableWidth - 12
+            spacing: 12
+            Text {
+                objectName: "resetOptionsTitle"
+                text: options.title; color: Theme.foreground; font.pixelSize: 20; font.weight: Font.DemiBold
+                Layout.fillWidth: true; wrapMode: Text.WordWrap
+                Accessible.role: Accessible.Heading; Accessible.name: text
             }
             Text {
-                objectName: "useNowGrant"
-                visible: options.useNowGrant.length > 0
-                text: options.useNowGrant
-                textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                objectName: "resetOptionsSummary"
+                text: options.summary; color: Theme.muted; font.pixelSize: 13
                 Layout.fillWidth: true; wrapMode: Text.WordWrap
             }
             Text {
-                id: useNowWarning; objectName: "useNowWarning"
-                // A permitted spend is irreversible, armed or not: say so once, beside the choice.
-                visible: options.canConfirm
-                text: "Spending a reset cannot be undone."
-                textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                objectName: "resetOptionsBalance"
+                visible: options.kindAware || options.availableCount > 0
+                text: options.kindAware
+                    ? (options.selectedKindInfo ? "Banked: " + options.selectedKindInfo.countText
+                        : options.kinds.length > 1 ? "Banked: " + options.anyCounts
+                        : "Choose which banked reset to use")
+                    : "Banked resets: " + options.availableCount
+                textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 12
                 Layout.fillWidth: true; wrapMode: Text.WordWrap
+                Accessible.name: text
+            }
+            ResetKindChooser {
+                // Use now needs one specific kind even while an automatic reset is
+                // set, so the rows stay; only "Any matching reset" is for arming.
+                visible: options.kindAware && !options.busy
+                allowAny: !options.armed
+                kinds: options.kinds
+                selectedKindId: options.selectedKindId
+                selectionMissing: options.selectionMissing
+                onKindSelected: function(kind) { options.kindSelected(kind) }
             }
             Text {
-                objectName: "useNowReason"
-                visible: !options.busy && text.length > 0
-                text: options.useNowReason
-                textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                objectName: "resetOptionsKindTrigger"
+                visible: options.kindAware && !options.armed && options.automaticEffect.length > 0
+                text: options.automaticEffect
+                textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 12
                 Layout.fillWidth: true; wrapMode: Text.WordWrap
-            }
-        }
-        ColumnLayout {
-            visible: !options.armed
-            Layout.fillWidth: true; spacing: 4
-            ActionButton {
-                objectName: "scheduleBankedReset"
-                enabled: options.canSchedule
-                text: options.claude ? "Use automatically at limit" : "Use automatically at 100%"
-                Layout.fillWidth: true
-                Accessible.description: options.automaticReason
-                onClicked: options.automaticRequested()
+                Accessible.name: text
             }
             Text {
-                objectName: "automaticReason"
+                objectName: "resetOptionsDeadline"
+                visible: options.armed && options.deadlineLabel.length > 0
+                text: "Weekly reset: " + options.deadlineLabel
+                textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 12
+                Layout.fillWidth: true; wrapMode: Text.WordWrap
+                Accessible.name: text
+            }
+            Text {
+                objectName: "resetOptionsRequested"
+                visible: options.automaticPending
+                text: "An automatic reset was requested. Waiting for the result."
+                textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 13
+                Layout.fillWidth: true; wrapMode: Text.WordWrap
+                Accessible.name: text
+            }
+            Text {
+                objectName: "resetOptionsMessage"
                 visible: text.length > 0
-                text: options.automaticReason
-                textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                text: options.message
+                textFormat: Text.PlainText; color: Theme.foreground; font.pixelSize: 13
                 Layout.fillWidth: true; wrapMode: Text.WordWrap
+                Accessible.name: text
             }
-        }
-        ActionButton {
-            objectName: "cancelScheduledBankedReset"
-            visible: options.armed
-            enabled: options.canCancel
-            text: "Cancel automatic reset"
-            Layout.fillWidth: true
-            Accessible.description: options.phase === "paused" ? "Available while monitoring is paused" : ""
-            onClicked: options.cancelAutomaticRequested()
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton { text: "Usage page"; quiet: true; onClicked: options.usagePageRequested() }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    id: closeButton; objectName: "resetOptionsClose"
+                    text: options.canConfirm && !options.armed ? "Cancel" : "Close"
+                    onClicked: options.close()
+                }
+            }
+            // DO NOT activate either choice for testing. Both can spend a
+            // banked reset; skipped tests are intentional safeguards.
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 4
+                ActionButton {
+                    objectName: "confirmBankedReset"
+                    enabled: options.canConfirm
+                    text: options.busy ? "Using reset…" : "Use now"
+                    // The primary style belongs to a permitted spend only.
+                    accent: options.canConfirm; Layout.fillWidth: true
+                    Accessible.description: options.canConfirm ? useNowWarning.text : options.useNowReason
+                    onClicked: options.useNowRequested()
+                }
+                Text {
+                    objectName: "useNowGrant"
+                    visible: options.useNowGrant.length > 0
+                    text: options.useNowGrant
+                    textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+                Text {
+                    id: useNowWarning; objectName: "useNowWarning"
+                    // A permitted spend is irreversible, armed or not: say so once, beside the choice.
+                    visible: options.canConfirm
+                    text: "Spending a reset cannot be undone."
+                    textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+                Text {
+                    objectName: "useNowReason"
+                    visible: !options.busy && text.length > 0
+                    text: options.useNowReason
+                    textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+            }
+            ColumnLayout {
+                visible: !options.armed
+                Layout.fillWidth: true; spacing: 4
+                ActionButton {
+                    objectName: "scheduleBankedReset"
+                    enabled: options.canSchedule
+                    text: options.claude ? "Use automatically at limit" : "Use automatically at 100%"
+                    Layout.fillWidth: true
+                    Accessible.description: options.automaticReason
+                    onClicked: options.automaticRequested()
+                }
+                Text {
+                    objectName: "automaticReason"
+                    visible: text.length > 0
+                    text: options.automaticReason
+                    textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 11
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+            }
+            ActionButton {
+                objectName: "cancelScheduledBankedReset"
+                visible: options.armed
+                enabled: options.canCancel
+                text: "Cancel automatic reset"
+                Layout.fillWidth: true
+                Accessible.description: options.phase === "paused" ? "Available while monitoring is paused" : ""
+                onClicked: options.cancelAutomaticRequested()
+            }
         }
     }
 }

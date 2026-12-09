@@ -52,6 +52,7 @@ private:
     QPoint m_resizeStartPointer;
     bool m_resizing = false;
     bool m_nativeResize = false;
+    bool m_applyingProgrammaticSize = false;
     QSize m_expectedProgrammaticSize;
     QSize m_pendingUserSize;
     QRect m_layerRect;

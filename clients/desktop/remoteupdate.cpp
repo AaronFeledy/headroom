@@ -1,9 +1,9 @@
 #include "remoteupdate.h"
+#include "processenv.h"
 #include "statemachine.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 
@@ -101,10 +101,7 @@ void RemoteUpdateService::start() {
     process->setProgram(m_options.ssh.executablePath.isEmpty()
         ? QStandardPaths::findExecutable(QStringLiteral("ssh")) : m_options.ssh.executablePath);
     process->setArguments(SshTransport::updateArguments(m_address));
-    auto environment = QProcessEnvironment::systemEnvironment();
-    for (const auto &key : {"USAGE_AUTH_TOKEN", "USAGE_CONFIG", "HEADROOM_AUTH_TOKEN", "HEADROOM_AUTH_TOKEN_FILE", "HEADROOM_CREDENTIAL_SNAPSHOT_ROOT"})
-        environment.remove(QString::fromLatin1(key));
-    process->setProcessEnvironment(environment);
+    process->setProcessEnvironment(ProcessEnv::scrubbed());
     process->setProcessChannelMode(QProcess::SeparateChannels);
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
         m_output += process->readAllStandardOutput();

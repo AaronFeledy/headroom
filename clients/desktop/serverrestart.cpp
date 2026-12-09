@@ -54,10 +54,14 @@ void ManagedServer::requestRestart(const QJsonObject &request, bool updateBusy,
     auto finish = [this, operation, deadline, reply = std::move(reply)](const QJsonObject &response) {
         if (m_restartRequest != operation) return;
         m_restartRequest.clear();
+        m_abortRestart = {};
         deadline->stop();
         disconnect(this, nullptr, operation, nullptr);
         operation->deleteLater();
         reply(response);
+    };
+    m_abortRestart = [finish](const QString &message) {
+        finish({{"ok", false}, {"error", message}});
     };
     connect(this, &ManagedServer::available, operation, [this, requested, finish] {
         if (!ownsProcess() || !sameConfig(ownedConfigPath(), requested)) {
@@ -82,4 +86,9 @@ void ManagedServer::requestRestart(const QJsonObject &request, bool updateBusy,
     deadline->start(m_options.restartTimeoutMs);
     if (owned) stopOwned();
     ensureAvailable();
+}
+
+void ManagedServer::abortRestart(const QString &message)
+{
+    if (auto abort = std::move(m_abortRestart)) abort(message);
 }

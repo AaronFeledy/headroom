@@ -559,6 +559,34 @@ private slots:
             }
         }
     }
+    void ipcLookWorksWithoutWindowWatchAndRespectsCaptureAndOfflineGates() {
+        LookBackend backend; QVERIFY(backend.listen());
+        QVERIFY(saveConnection(path(), "remote", backend.url).isEmpty());
+
+        {
+            Controller c(path(), nullptr, false, {}, credentials(), {}, false);
+            c.refresh();
+            QTRY_COMPARE(c.state()["status"].toString(), QString("ready"));
+            const auto reply = c.usageIPCResponse({{"command", "usage"}, {"look", true}});
+            QVERIFY(reply.value("ok").toBool());
+            QTRY_COMPARE(backend.count(lookPost), 1);
+            QTRY_VERIFY(!c.m_look.reply);
+
+            c.m_look.floor.setRemainingTime(0);
+            c.fail(QStringLiteral("Offline for test"), QStringLiteral("api"));
+            QCOMPARE(c.state()["status"].toString(), QString("offline"));
+            c.usageIPCResponse({{"command", "usage"}, {"look", true}});
+            QVERIFY(!QTest::qWaitFor([&] { return backend.count(lookPost) > 1; }, 100));
+        }
+
+        {
+            Controller capture(path(), nullptr, false, {}, credentials(), {}, false, true);
+            capture.refresh();
+            QTRY_COMPARE(capture.state()["status"].toString(), QString("ready"));
+            capture.usageIPCResponse({{"command", "usage"}, {"look", true}});
+            QVERIFY(!QTest::qWaitFor([&] { return backend.count(lookPost) > 1; }, 100));
+        }
+    }
 private:
     QTemporaryDir m_dir;
 #ifndef Q_OS_WIN

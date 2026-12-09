@@ -1,4 +1,5 @@
 #include "toolinstall.h"
+#include "processenv.h"
 #include "statemachine.h"
 
 #include <QCoreApplication>
@@ -6,7 +7,6 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <algorithm>
 
@@ -120,12 +120,7 @@ bool ToolInstallService::start(const QString &id, const QString &expectDir) {
 #endif
     process->setArguments({QStringLiteral("providers"), QStringLiteral("install"), id, QStringLiteral("--yes"),
         QStringLiteral("--progress-json"), QStringLiteral("--expect-dir"), expectDir});
-    auto environment = QProcessEnvironment::systemEnvironment();
-    for (const auto *key : {"USAGE_AUTH_TOKEN", "USAGE_CONFIG", "HEADROOM_AUTH_TOKEN", "HEADROOM_AUTH_TOKEN_FILE",
-             "HEADROOM_CREDENTIAL_SNAPSHOT_ROOT", "HEADROOM_PUBLIC_LAUNCHER_PID", "HEADROOM_PUBLIC_LAUNCHER_PATH",
-             "HEADROOM_PUBLIC_LAUNCHER_TOKEN"})
-        environment.remove(QString::fromLatin1(key));
-    process->setProcessEnvironment(environment);
+    process->setProcessEnvironment(ProcessEnv::scrubbed());
     // Helper diagnostics are never shown or logged.
     process->setStandardErrorFile(QProcess::nullDevice());
     connect(process, &QProcess::readyReadStandardOutput, this, &ToolInstallService::readOutput);

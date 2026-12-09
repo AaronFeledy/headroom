@@ -34,14 +34,15 @@ class Controller : public QObject {
     // Rows with a found sign-in that the user has not hidden, in saved order.
     Q_PROPERTY(QVariantList visibleProviders READ visibleProviders NOTIFY providersChanged)
     // Built-in directory (when available), merged with reported usage rows.
-    Q_PROPERTY(QVariantList providerStatus READ providerStatus NOTIFY providersChanged)
-    Q_PROPERTY(QString providersCapability READ providersCapability NOTIFY providersChanged)
-    Q_PROPERTY(QString providersHint READ providersHint NOTIFY providersChanged)
-    Q_PROPERTY(QVariantList hiddenWithoutRow READ hiddenWithoutRow NOTIFY providersChanged)
+    Q_PROPERTY(QVariantList providerStatus READ providerStatus NOTIFY providerDirectoryChanged)
+    Q_PROPERTY(QString providersCapability READ providersCapability NOTIFY providerDirectoryChanged)
+    Q_PROPERTY(QString providersHint READ providersHint NOTIFY providerDirectoryChanged)
+    Q_PROPERTY(QVariantList hiddenWithoutRow READ hiddenWithoutRow NOTIFY providerDirectoryChanged)
     // The open install consent and this connection's CLI install: consent_id,
     // provider_id, state, status_text, bytes_done, bytes_total.
     Q_PROPERTY(QVariantMap providerCliInstall READ providerCliInstall NOTIFY providerCliInstallChanged)
     Q_PROPERTY(QVariantMap refreshStatus READ refreshStatus NOTIFY refreshStatusChanged)
+    Q_PROPERTY(int retrySeconds READ retrySeconds NOTIFY retrySecondsChanged)
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList diagnostics READ diagnostics NOTIFY diagnosticsChanged)
@@ -66,6 +67,7 @@ public:
     QString providersHint() const;
     QVariantList hiddenWithoutRow() const;
     QVariantMap refreshStatus() const;
+    int retrySeconds() const;
     QVariantMap state() const;
     QVariantMap settings() const;
     // True while a saved http:// remote should first try token-verified HTTPS.
@@ -143,7 +145,7 @@ public:
     // C++ integration only: the installer of a provider's CLI in Local mode.
     void setToolInstaller(ToolInstallService *installer);
     // C++ integration only: whether the installer may run changed outside the controller.
-    void providerCliGateChanged() { emit providersChanged(); }
+    void providerCliGateChanged();
     QVariantMap providerCliInstall() const;
     // Opens consent for the row's install or update, snapshotting the directory entry.
     Q_INVOKABLE void requestProviderCliInstall(const QString &id);
@@ -162,8 +164,10 @@ signals:
     void changed();
     void diagnosticsChanged();
     void providersChanged();
+    void providerDirectoryChanged();
     void settingsChanged();
     void refreshStatusChanged();
+    void retrySecondsChanged();
     void providerTermsRequired(const QString &id, const QVariantMap &terms);
     void providerCliInstallChanged();
 protected:
@@ -213,6 +217,9 @@ private:
     void finishProviderRequest(QNetworkReply *reply, const QString &id, quint64 directoryRead);
     bool providerCliOffered(const ProviderDirectory::Entry &entry) const;
     QVariantMap providerCliRow(const ProviderDirectory::Entry &entry) const;
+    struct CliConsent { QString id, state, platform, installDir; quint64 generation = 0; };
+    bool cliConsentMatches(const CliConsent &consent) const;
+    void dropInvalidCliConsent();
     void finishProviderCliInstall();
     void sendOwedRefresh();
     QNetworkRequest backendRequest(const QUrl &url, const ServerConnection &transport) const;
@@ -227,10 +234,11 @@ private:
     void endRefreshWindow();
     bool refreshObserved(const QVariantList &providers) const;
     void syncRefreshClock();
+    void syncOfflineCountdown();
     void invalidateConnection();
     void markBackendUnavailable(bool outage, const QString &message = {});
     void retainReadings(const QVariantList &providers, bool removeMissing);
-    void restoreSignedInProviders();
+    bool restoreSignedInProviders();
     bool transientRecoveryActive() const;
     void syncConnection();
     void verifyRemote(bool upgrade);
@@ -280,7 +288,6 @@ private:
     QString m_providerBusyId;
     QHash<QString, QString> m_providerNotes, m_providerErrors;
     bool m_providerDirectoryWanted = false, m_providerUsageWanted = false;
-    struct CliConsent { QString id, state, platform, installDir; quint64 generation = 0; };
     QPointer<ToolInstallService> m_toolInstaller;
     std::optional<CliConsent> m_cliConsent;
     // The install started on m_cliInstallGeneration; a later connection never acts on it.
@@ -322,5 +329,5 @@ private:
     bool m_resetBusy = false;
     // Session-only kind choice for the open options and the redeem request.
     QString m_resetKind;
-    QTimer m_poll, m_clock;
+    QTimer m_poll, m_clock, m_offlineCountdown;
 };

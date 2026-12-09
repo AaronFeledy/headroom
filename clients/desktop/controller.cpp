@@ -48,12 +48,18 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
     if (!m_settingsService.loadError().isEmpty()) m_message = m_settingsService.loadError();
     log("App", "Usage monitor started.");
     if (!m_settingsService.migrationNotice().isEmpty()) log("Settings", m_settingsService.migrationNotice());
+    connect(this, &Controller::providersChanged, this, &Controller::providerDirectoryChanged);
     m_poll.setSingleShot(true);
     m_poll.setTimerType(Qt::PreciseTimer);
     connect(&m_poll, &QTimer::timeout, this, [this] { refreshUsage(false); });
     if (m_startPolling) m_poll.start(m_interval * 1000);
     connect(&m_clock, &QTimer::timeout, this, [this] { updateMeterStates(); emit changed(); });
     if (m_startPolling) m_clock.start(30000);
+    m_offlineCountdown.setInterval(1000);
+    connect(&m_offlineCountdown, &QTimer::timeout, this, [this] {
+        if (m_status != ConnectionStatus::Offline || !m_poll.isActive()) m_offlineCountdown.stop();
+        emit retrySecondsChanged();
+    });
     m_recovery.setSingleShot(true);
     m_recovery.setTimerType(Qt::PreciseTimer);
     connect(&m_recovery, &QTimer::timeout, this, &Controller::runRecoveryStep);
@@ -80,9 +86,11 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
         if (!replaced) return;
         m_maskedProviders.remove(name);
         retainReadings({replacement}, false);
+        const bool restoredVisibility = restoreSignedInProviders();
         m_notificationCenter.resetUsageBaseline(name);
         m_notificationCenter.observeUsage(m_providers, false);
         updateMeterStates();
+        if (restoredVisibility) emit settingsChanged();
         emit providersChanged();
         emit changed();
         m_credentials.consider(m_providers);
@@ -97,6 +105,8 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
         cancel(); m_poll.stop(); m_waitingForUsageRetry = false;
         endRefreshWindow();
         m_status = ConnectionStatus::Offline; m_message = message; m_errorKind = kind;
+        dropInvalidCliConsent();
+        syncOfflineCountdown();
         // A lost local server masks the raw model like any backend failure. Only
         // an unreachable or unresponsive server is an outage that may keep this
         // session's last reading on the dashboard; an incompatible, rejecting, or
@@ -127,6 +137,7 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
             m_message = QStringLiteral("Preparing the local usage server…");
             m_errorKind.clear();
         }
+        syncOfflineCountdown();
         emit changed();
     });
     if (m_startPolling) QTimer::singleShot(0, this, &Controller::refresh);
@@ -152,11 +163,14 @@ QString Controller::connectionStatusName(ConnectionStatus status) {
     }
     Q_UNREACHABLE();
 }
+int Controller::retrySeconds() const {
+    return m_poll.isActive() ? (m_poll.remainingTime() + 999) / 1000 : 0;
+}
 QVariantMap Controller::state() const {
     const auto elapsed = m_lastGood ? QDateTime::currentSecsSinceEpoch() - m_lastGood : 0;
     return {{"status", connectionStatusName(m_status)}, {"message", m_message}, {"loading", m_request != Request::None},
         {"errorKind", m_errorKind}, {"retryAttempt", m_retryAttempt},
-        {"retrySeconds", m_poll.isActive() ? (m_poll.remainingTime() + 999) / 1000 : 0}, {"lastGood", m_lastGood}, {"age", elapsed}, {"host", QUrl(backendUrl()).host()},
+        {"retrySeconds", retrySeconds()}, {"lastGood", m_lastGood}, {"age", elapsed}, {"host", QUrl(backendUrl()).host()},
         {"updated", m_lastGood ? (elapsed < 60 ? "Just updated" : QString("Updated %1m ago").arg(elapsed / 60)) : "Awaiting connection"}};
 }
 QString Controller::backendUrl() const {
@@ -276,6 +290,14 @@ QString Controller::diagnosticText() const {
     }
     return lines.join('\n');
 }
+void Controller::syncOfflineCountdown() {
+    if (m_status == ConnectionStatus::Offline && m_poll.isActive()) {
+        if (!m_offlineCountdown.isActive()) m_offlineCountdown.start();
+    } else {
+        m_offlineCountdown.stop();
+    }
+    emit retrySecondsChanged();
+}
 void Controller::resetRetry() {
     m_retryAttempt = 0; m_errorKind.clear();
     int seconds = m_interval;
@@ -284,16 +306,19 @@ void Controller::resetRetry() {
     // bounded time instead of waiting a full interval to notice.
     if (transientRecoveryActive()) seconds = qMin(m_interval, 15);
     if (m_startPolling) m_poll.start(seconds * 1000);
+    syncOfflineCountdown();
 }
 void Controller::fail(const QString &message, const QString &kind) {
     cancel();
     m_status = ConnectionStatus::Offline; m_message = message; m_errorKind = kind;
+    dropInvalidCliConsent();
     m_retryAttempt = qMin(m_retryAttempt + 1, 8);
     endRefreshWindow();
     int seconds;
     if (kind == QStringLiteral("network")) seconds = networkRetrySecs[qMin(m_retryAttempt - 1, 7)];
     else seconds = qMin(m_interval * (1 << m_retryAttempt), qMax(300, m_interval));
     if (m_startPolling) m_poll.start(seconds * 1000);
+    syncOfflineCountdown();
     // No backend failure passes old success through the raw model. Only a
     // plain network failure is an outage whose last reading the dashboard may
     // keep; a rejected token or certificate, a redirect, an HTTP error, or a
@@ -349,6 +374,7 @@ void Controller::refreshUsage(bool userRequested) {
     if (m_request != Request::None || m_resetBusy) return;
     if (userRequested && m_mode == "remote" && m_status == ConnectionStatus::Offline) QHostInfo::clearCache();
     m_poll.stop();
+    syncOfflineCountdown();
     if (m_mode == "local") {
         m_waitingForUsageRetry = false;
         if (!m_server.isAvailable() && m_status != ConnectionStatus::Offline) {
@@ -366,6 +392,7 @@ void Controller::refreshUsage(bool userRequested) {
 void Controller::requestUsage() {
     if (m_request != Request::None || m_resetBusy) return;
     m_poll.stop();
+    syncOfflineCountdown();
     if (m_mode == QStringLiteral("remote") && TlsProof::shouldUpgrade(QUrl(m_url), !m_token.isEmpty(),
         QDateTime::currentSecsSinceEpoch(), m_nextUpgradeAttempt)) { verifyRemote(true); return; }
     const auto url = Usage::endpoint(backendUrl());
@@ -458,10 +485,11 @@ void Controller::acceptSnapshot(const QVariantList &providers) {
     for (auto it = m_transientSince.begin(); it != m_transientSince.end();) {
         if (transient.contains(it.key())) ++it; else it = m_transientSince.erase(it);
     }
+    m_providers = providers; m_maskedProviders.clear(); m_lastGood = now; m_status = ConnectionStatus::Ready; m_message.clear();
+    m_lookSnapshotGeneration = m_connectionGeneration;
     resetRetry();
     m_waitingForUsageRetry = false;
     log("Connection", QString("Snapshot received: %1 providers, %2 unavailable.").arg(providers.size()).arg(failed));
-    m_providers = providers; m_maskedProviders.clear(); m_lastGood = now; m_status = ConnectionStatus::Ready; m_message.clear();
     restoreSignedInProviders();
     // An accepted refresh never counts as fresh data by itself; only a snapshot
     // whose every attempt time advanced proves the server finished the round.
@@ -523,10 +551,11 @@ QString Controller::saveSettings(const QVariantMap &patch) {
         if (type == QMetaType::UnknownType || !valid) return QStringLiteral("Unsupported setting: %1.").arg(it.key());
     }
     DesktopSettings updated = m_settingsService.value();
+    const bool previousShareBrowser = updated.shareBrowserSignIns;
     const QString mode = patch.value("mode", m_mode).toString();
     QString url = patch.value("url", m_url).toString().trimmed();
     QString token = patch.value("token").toString().trimmed();
-    const QString sshUrl = patch.value("sshUrl").toString().trimmed();
+    const QString sshUrl = patch.value("sshUrl", m_sshUrl).toString().trimmed();
     const double interval = patch.value("interval", m_interval).toDouble();
     const bool notifications = patch.value("notifications", m_notifications).toBool();
     const bool forgetToken = patch.value("forgetToken", false).toBool();
@@ -535,7 +564,6 @@ QString Controller::saveSettings(const QVariantMap &patch) {
     updated.trayProvider = patch.value("trayProvider", updated.trayProvider).toString();
     if (mode != "local" && mode != "remote" && mode != "ssh") return "Choose a Local, HTTP(S), or SSH connection.";
     if (!SettingsService::validTrayProvider(updated.trayProvider)) return "Choose which provider the tray shows.";
-    m_resetConfirmation.clear();
     if (mode == QStringLiteral("ssh")) { url = m_url; token = m_token; }
     if (mode == "local") url = Usage::endpoint(m_url).isEmpty() ? QString() : m_url;
     if (mode == "remote" && Usage::endpoint(url).isEmpty()) return "Use an HTTP or HTTPS address without credentials, a query, or a fragment.";
@@ -550,6 +578,23 @@ QString Controller::saveSettings(const QVariantMap &patch) {
     updated.interval = int(interval); updated.notifications = notifications; updated.order = m_order;
     const QString error = m_settingsService.save(updated, true);
     if (!error.isEmpty()) return error;
+    m_resetConfirmation.clear();
+    if (!connectionChanged && m_status == ConnectionStatus::Ready) {
+        const bool intervalChanged = m_interval != int(interval);
+        m_interval = int(interval);
+        m_notifications = notifications;
+        updateTrayProvider();
+        syncConnection();
+        if (intervalChanged && m_startPolling && m_request == Request::None) {
+            const int seconds = transientRecoveryActive() ? qMin(m_interval, 15) : m_interval;
+            m_poll.start(seconds * 1000);
+        }
+        log("Settings", "Settings saved.");
+        emit settingsChanged();
+        emit changed();
+        if (updated.shareBrowserSignIns && !previousShareBrowser) m_credentials.consider(m_providers);
+        return {};
+    }
     if (mode == "remote") QHostInfo::clearCache();
     cancel();
     if (connectionChanged) { m_proofAttempted = false; m_nextUpgradeAttempt = 0; invalidateConnection(); }
@@ -684,9 +729,9 @@ bool Controller::showProvider(const QString &rowKey) {
     return true;
 }
 
-void Controller::restoreSignedInProviders() {
+bool Controller::restoreSignedInProviders() {
     auto hidden = m_settingsService.value().hiddenProviders;
-    if (hidden.isEmpty()) return;
+    if (hidden.isEmpty()) return false;
     QStringList restored;
     for (const auto &value : m_providers) {
         const auto row = value.toMap();
@@ -696,14 +741,15 @@ void Controller::restoreSignedInProviders() {
         hidden.removeAll(key);
         restored.append(diagnosticRowName(row));
     }
-    if (restored.isEmpty()) return;
+    if (restored.isEmpty()) return false;
     const QString error = m_settingsService.saveHiddenProviders(hidden);
     if (!error.isEmpty()) {
         log(QStringLiteral("Settings"), QStringLiteral("Could not save the provider visibility change: ") + error);
-        return;
+        return false;
     }
     for (const auto &name : restored)
         log(QStringLiteral("Settings"), name + QStringLiteral(" is signed in again; its card is shown."));
+    return true;
 }
 void Controller::moveProvider(const QString &source, const QString &target, bool after) {
     if (source == target) return;

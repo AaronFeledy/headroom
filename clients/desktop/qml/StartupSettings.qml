@@ -20,7 +20,8 @@ ColumnLayout {
         indicator: Rectangle {
             x: 0; y: (startup.height - height) / 2; width: 20; height: 20; radius: 5
             color: startup.checked ? Theme.purple : Theme.background
-            border.color: startup.activeFocus ? Theme.purple : Theme.selection
+            border.width: startup.activeFocus ? 2 : 1
+            border.color: startup.activeFocus ? (startup.checked ? Theme.foreground : Theme.purple) : Theme.selection
             opacity: startup.enabled ? 1 : 0.5
             Text { anchors.centerIn: parent; text: startup.checked ? "✓" : ""; color: Theme.background; font.pixelSize: 13 }
         }

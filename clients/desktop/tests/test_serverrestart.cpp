@@ -204,6 +204,33 @@ private slots:
             QVERIFY(server.ownedProcessId() > 0); QVERIFY(server.ownedProcessId() != originalPid);
         }
     }
+    void leavingLocalModeAbortsActiveRestartImmediately() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const QString path = dir.filePath("config.yaml");
+        QFile config(path); QVERIFY(config.open(QIODevice::WriteOnly)); config.close();
+        qputenv("HEADROOM_FIXTURE_CONFIG_PATH", path.toUtf8());
+        auto configured = options();
+        configured.sessionHandshakeTimeoutMs = 90000;
+        configured.restartTimeoutMs = 60000;
+        ManagedServer server(configured);
+        QSignalSpy ready(&server, &ManagedServer::available);
+        server.configure("local", {}); server.ensureAvailable();
+        QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 15000);
+        QVERIFY(server.ownsProcess());
+
+        qputenv("HEADROOM_FIXTURE_MODE", "identity-hang");
+        QJsonObject response;
+        server.requestRestart(request(path), false, [&](const auto &value) { response = value; });
+        QVERIFY(response.isEmpty());
+        server.configure("remote", {});
+        QVERIFY(!response.isEmpty());
+        QCOMPARE(response.value("ok").toBool(), false);
+        QVERIFY(!response.value("error").toString().isEmpty());
+        QCOMPARE(server.state(), QStringLiteral("remote"));
+        QJsonObject followUp;
+        server.requestRestart(request(path), false, [&](const auto &value) { followUp = value; });
+        QCOMPARE(followUp.value("result").toString(), QStringLiteral("not_owner"));
+    }
 };
 
 QTEST_GUILESS_MAIN(ServerRestartTest)

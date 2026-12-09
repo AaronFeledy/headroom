@@ -6,6 +6,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <tuple>
 
 namespace TrayVisual {
 enum class Kind { Setup, Connecting, Idle, Usage, Exhausted, Offline, AuthError, ApiError, Malformed, ProviderError };
@@ -28,6 +29,24 @@ struct AttentionFrame {
     double phase = 0;
     bool flash = false;
 };
+struct IconKey {
+    Kind kind = Kind::Setup;
+    QString iconProvider;
+    bool unread = false;
+    int usedArc = -1;
+    int expectedMilli = -1;
+    Usage::WarningLevel level = Usage::WarningLevel::Normal;
+    Usage::WarningLevel secondary = Usage::WarningLevel::Normal;
+    int fireMilli = 0;
+    int phaseMilli = 0;
+    bool flash = false;
+    bool operator==(const IconKey &other) const {
+        return std::tie(kind, iconProvider, unread, usedArc, expectedMilli, level, secondary, fireMilli, phaseMilli, flash)
+            == std::tie(other.kind, other.iconProvider, other.unread, other.usedArc, other.expectedMilli,
+                        other.level, other.secondary, other.fireMilli, other.phaseMilli, other.flash);
+    }
+    bool operator!=(const IconKey &other) const { return !(*this == other); }
+};
 using Assessment = std::function<QVariantMap(const QString &, const QVariantMap &)>;
 // The ring shows the shown provider's percent meter with id `meter`, or its
 // first percent meter when `meter` is empty or absent.
@@ -46,5 +65,6 @@ struct Selection {
 // don't flap between polls. Ties go to the provider and meter listed first.
 Selection constrainedProvider(const QVariantList &providers, const QString &incumbent,
                             const Assessment &assessment, const QDateTime &now = QDateTime::currentDateTimeUtc());
+IconKey iconKey(const Model &model, const AttentionFrame &attention = {});
 QIcon icon(const Model &model, const AttentionFrame &attention = {});
 }
