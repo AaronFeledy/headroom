@@ -8,7 +8,6 @@ import (
 	"github.com/AaronFeledy/claude-usage-widget/server/providercli"
 )
 
-// cliReporter is a provider that runs a command-line tool and can say which.
 type cliReporter interface {
 	CLIStatus() providercli.Status
 }
