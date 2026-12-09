@@ -173,7 +173,7 @@ func ReadManagedService(installRoot string) (ManagedServiceRecord, error) {
 	if !record.Ready {
 		return ManagedServiceRecord{}, errors.New("managed service has not reported readiness")
 	}
-	expected, _, expectedErr := ActiveExecutableForRole(root, RoleCLI)
+	expected, _, expectedErr := VerifyRoleExecutable(root, RoleCLI)
 	if expectedErr != nil || !samePath(expected, record.Executable) {
 		return ManagedServiceRecord{}, errors.New("managed service executable is not active")
 	}

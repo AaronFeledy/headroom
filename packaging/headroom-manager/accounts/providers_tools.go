@@ -95,13 +95,13 @@ func (o Options) runInstall(ctx context.Context, c providerCommand) error {
 		return o.installWithProgressJSON(ctx, c, tool)
 	}
 	status := o.Tools.Status(tool.ID)
-	if c.expectDir != "" && !sameDirectory(c.expectDir, status.Dir) {
-		return fmt.Errorf("Headroom's copy of %s belongs in %s, not %s.", tool.Command, status.Dir, c.expectDir)
-	}
 	if !status.Installable {
 		return unsupportedPlatform(tool)
 	}
-	agreed, err := o.consent(tool, status.Dir, c.yes)
+	if c.expectDir != "" && (status.Dir == "" || !sameDirectory(c.expectDir, status.Dir)) {
+		return fmt.Errorf("Headroom's copy of %s belongs in %s, not %s.", tool.Command, status.Dir, c.expectDir)
+	}
+	agreed, err := o.consent(ctx, tool, status.Dir, c.yes)
 	if err != nil || !agreed {
 		return err
 	}
@@ -124,7 +124,7 @@ func unsupportedPlatform(tool providercli.Tool) error {
 
 // consent prints the download notice and reports whether to go ahead: always
 // with assumeYes, otherwise only after a yes on a terminal.
-func (o Options) consent(tool providercli.Tool, dir string, assumeYes bool) (bool, error) {
+func (o Options) consent(ctx context.Context, tool providercli.Tool, dir string, assumeYes bool) (bool, error) {
 	notice := fmt.Sprintf("Headroom can download %s's official %s (%s), about %d MB, from storage.googleapis.com and keep a private copy in %s. Nothing else on this computer is changed, and %s is not added to your PATH.",
 		tool.Publisher, tool.Label, tool.Command, providertool.ApproxBytes(tool)>>20, dir, tool.Command)
 	if _, err := fmt.Fprintln(o.Stdout, notice); err != nil || assumeYes {
@@ -133,12 +133,30 @@ func (o Options) consent(tool providercli.Tool, dir string, assumeYes bool) (boo
 	if !o.Interactive() {
 		return false, errors.New("Re-run with --yes to download it.")
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if _, err := io.WriteString(o.Stdout, "Download it now? [y/N] "); err != nil {
 		return false, err
 	}
-	answer, err := bufio.NewReader(o.Stdin).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
+	type lineResult struct {
+		line string
+		err  error
+	}
+	ch := make(chan lineResult, 1)
+	go func() {
+		line, readErr := bufio.NewReader(o.Stdin).ReadString('\n')
+		ch <- lineResult{line: line, err: readErr}
+	}()
+	var answer string
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case got := <-ch:
+		if got.err != nil && !errors.Is(got.err, io.EOF) {
+			return false, got.err
+		}
+		answer = got.line
 	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":
@@ -218,7 +236,7 @@ func (o Options) offerTool(ctx context.Context, c providerCommand, tool provider
 	case c.noInstallCLI, !c.installCLI && !o.Interactive():
 		return missing
 	}
-	agreed, err := o.consent(tool, status.Dir, c.installCLI)
+	agreed, err := o.consent(ctx, tool, status.Dir, c.installCLI)
 	if err != nil {
 		return toolOffer{err: err}
 	}
@@ -226,6 +244,9 @@ func (o Options) offerTool(ctx context.Context, c providerCommand, tool provider
 		return missing
 	}
 	if err := o.installTool(ctx, tool); err != nil {
+		if ctx.Err() != nil {
+			return toolOffer{err: ctx.Err()}
+		}
 		return toolOffer{err: fmt.Errorf("%s is on, but %s was not installed: %v. Try again with: headroom providers install %s",
 			providerLabel(c.id), tool.Command, err, tool.ID)}
 	}

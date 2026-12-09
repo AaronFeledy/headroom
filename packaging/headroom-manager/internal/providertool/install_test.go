@@ -201,6 +201,14 @@ func TestDurabilityFollowsTheDirectorySync(t *testing.T) {
 	if names := slots(t, dir); len(names) != 2 {
 		t.Fatalf("versions after an unconfirmed switch = %v, want both slots", names)
 	}
+	// A subsequent run once the directory sync succeeds confirms durability and prunes the old slot.
+	confirmed, err := e.installer(providertool.Hooks{}).Install(context.Background())
+	if err != nil || !confirmed.Durable || confirmed.Outcome != providertool.OutcomeCurrent {
+		t.Fatalf("follow-up install = %+v %v, want durable current", confirmed, err)
+	}
+	if names := slots(t, dir); len(names) != 1 {
+		t.Fatalf("versions after confirmed current install = %v, want 1 pruned slot", names)
+	}
 }
 
 func TestNoSpaceStopsBeforeDownloading(t *testing.T) {

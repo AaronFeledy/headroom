@@ -33,11 +33,10 @@ func fetchLocalDesktop(ctx context.Context, payload []byte) (cli.LocalSnapshot, 
 	if root == "" {
 		return cli.LocalSnapshot{}, cli.ErrLocalUnavailable
 	}
-	inspection := contract.InspectInstall(root)
+	application, inspection, err := contract.VerifyRoleExecutable(root, contract.RoleApplication)
 	if inspection.PackageKind == contract.PackageKindCLI {
 		return cli.LocalSnapshot{}, cli.ErrLocalUnavailable
 	}
-	application, _, err := contract.ActiveExecutableForRole(root, contract.RoleApplication)
 	if err != nil {
 		return cli.LocalSnapshot{}, err
 	}
@@ -319,15 +318,51 @@ func desktopCommand(_ context.Context, args []string) error {
 	if inspection.PackageKind == contract.PackageKindCLI {
 		return errors.New("the desktop app is not installed")
 	}
-	application, _, err := contract.ActiveExecutableForRole(root, contract.RoleApplication)
+	launcher, _, err := contract.VerifyRoleExecutable(root, contract.RoleApplicationLauncher)
 	if err != nil {
 		return err
 	}
-	process, err := os.StartProcess(application, append([]string{application}, args...), &os.ProcAttr{Env: os.Environ(), Files: []*os.File{nil, os.Stdout, os.Stderr}})
+	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer devNull.Close()
+	process, err := os.StartProcess(launcher, append([]string{launcher}, args...), &os.ProcAttr{
+		Env:   desktopLaunchEnvironment(os.Environ()),
+		Files: []*os.File{devNull, devNull, devNull},
+	})
 	if err != nil {
 		return err
 	}
 	return process.Release()
+}
+
+// desktopLaunchEnvironment drops CLI-launcher identity variables so the GUI
+// launcher computes its own authoritative identity and startup registration.
+func desktopLaunchEnvironment(base []string) []string {
+	stripped := map[string]bool{
+		"HEADROOM_LAUNCHER_PATH":         true,
+		"HEADROOM_INSTALL_ROOT":          true,
+		"HEADROOM_ACTIVE_VERSION":        true,
+		"HEADROOM_PUBLIC_LAUNCHER_PID":   true,
+		"HEADROOM_PUBLIC_LAUNCHER_PATH":  true,
+		"HEADROOM_PUBLIC_LAUNCHER_TOKEN": true,
+	}
+	result := make([]string, 0, len(base))
+	for _, item := range base {
+		key, _, found := strings.Cut(item, "=")
+		if found {
+			check := key
+			if runtime.GOOS == "windows" {
+				check = strings.ToUpper(key)
+			}
+			if stripped[check] {
+				continue
+			}
+		}
+		result = append(result, item)
+	}
+	return result
 }
 
 type limitedWriter struct {

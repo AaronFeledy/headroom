@@ -102,13 +102,55 @@ func Run(ctx context.Context, options Options) error {
 			_, err := fmt.Fprintln(options.Stdout, options.Version)
 			return err
 		case "help":
-			if len(options.Args) != 1 {
-				return errors.New("help does not accept arguments")
+			if len(options.Args) == 1 {
+				options.Args = []string{"--help"}
+			} else if len(options.Args) == 2 {
+				return runSubcommandHelp(ctx, options, options.Args[1])
+			} else {
+				return errors.New("usage: headroom help [command]")
 			}
-			options.Args = []string{"--help"}
 		}
 	}
 	return runDashboard(ctx, options)
+}
+
+func runSubcommandHelp(ctx context.Context, options Options, subcommand string) error {
+	switch subcommand {
+	case "serve":
+		if options.Serve == nil {
+			return errors.New("serve is unavailable in this Headroom build")
+		}
+		logger := slog.New(slog.NewTextHandler(options.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		return options.Serve(ctx, []string{"--help"}, options.Env, logger, options.Version, options.Stdin, options.Stdout)
+	case "update", "self-update":
+		if options.Update == nil {
+			return errors.New("update is unavailable in this Headroom build")
+		}
+		return options.Update(ctx, []string{"--help"})
+	case "pair":
+		if options.Pair == nil {
+			return errors.New("pairing is unavailable in this Headroom build")
+		}
+		return options.Pair(ctx, []string{"--help"})
+	case "accounts":
+		if options.Accounts == nil {
+			return errors.New("accounts is unavailable in this Headroom build")
+		}
+		return options.Accounts(ctx, []string{"--help"})
+	case "providers":
+		if options.Providers == nil {
+			return errors.New("providers is unavailable in this Headroom build")
+		}
+		return options.Providers(ctx, []string{"--help"})
+	case "desktop":
+		_, err := fmt.Fprintln(options.Stdout, "Usage: headroom desktop [--background]")
+		return err
+	case "version":
+		_, err := fmt.Fprintln(options.Stdout, "Usage: headroom version")
+		return err
+	default:
+		return fmt.Errorf("unknown command %q", subcommand)
+	}
 }
 
 type dashboardFlags struct {
@@ -154,12 +196,27 @@ func runDashboard(ctx context.Context, options Options) error {
 	if flags.url != "" && flags.ssh != "" {
 		return errors.New("--url and --ssh cannot be combined")
 	}
+	if flags.url != "" {
+		if _, err := usageURL(flags.url); err != nil {
+			return err
+		}
+		if _, err := readToken(options.Env); err != nil {
+			return err
+		}
+	}
+	if flags.ssh != "" {
+		if _, err := parseSSH(flags.ssh); err != nil {
+			return err
+		}
+	}
 	terminal := options.IsTerminal(options.Stdout) && envValue(options.Env, "TERM") != "dumb"
 	terminal, restoreTerminal := prepareDashboardTerminal(options.Stdout, terminal)
 	defer restoreTerminal()
 	color := terminal && !flags.plain && !envPresent(options.Env, "NO_COLOR")
 	watch := flags.watch || (!flags.once && !flags.plain && !flags.json && terminal)
 	live := watch && terminal && !flags.plain && !flags.json
+	resizeEvents, stopResize := watchTerminalResize(live)
+	defer stopResize()
 	var look lookAction
 	if live {
 		options.startupLook = &look
@@ -168,6 +225,63 @@ func runDashboard(ctx context.Context, options Options) error {
 	var lastUsage []Provider
 	var lastGood time.Time
 	haveSnapshot := false
+	lastOffline := false
+	var lastFetchErr error
+	renderFrame := func(now time.Time, offline bool, fetchErr error) error {
+		width := 80
+		if terminal {
+			width = terminalWidth(options.Stdout)
+		}
+		var frame strings.Builder
+		if offline {
+			message := "Usage unavailable"
+			if haveSnapshot && !lastGood.IsZero() {
+				age := max(time.Duration(0), now.Sub(lastGood).Round(time.Second))
+				message = fmt.Sprintf("Offline · last good readings %s ago", age)
+			}
+			if watch {
+				message += " · retrying"
+			}
+			if fetchErr != nil && !haveSnapshot {
+				if reason := terminalText(fetchErr.Error()); reason != "" {
+					message += " (" + reason + ")"
+				}
+			}
+			if flags.json {
+				if _, err := fmt.Fprintln(options.Stderr, message); err != nil {
+					return err
+				}
+			} else {
+				frame.WriteString(message)
+				frame.WriteByte('\n')
+			}
+		}
+		if !flags.json && haveSnapshot {
+			frame.WriteString(renderWithWidth(lastUsage, now, color, warnings, width))
+		}
+		if !flags.json {
+			if live {
+				var liveOut strings.Builder
+				liveOut.WriteString("\x1b[H")
+				body := frame.String()
+				if body != "" {
+					for _, line := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
+						liveOut.WriteString(line)
+						liveOut.WriteString("\x1b[K\n")
+					}
+				}
+				liveOut.WriteString("\x1b[J")
+				if _, err := io.WriteString(options.Stdout, liveOut.String()); err != nil {
+					return err
+				}
+			} else if frame.Len() > 0 {
+				if _, err := io.WriteString(options.Stdout, frame.String()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -191,36 +305,13 @@ func runDashboard(ctx context.Context, options Options) error {
 				lastGood = now
 			}
 		}
-		if live {
-			if _, err := fmt.Fprint(options.Stdout, "\x1b[H\x1b[2J"); err != nil {
-				return err
-			}
+		lastOffline, lastFetchErr = offline, fetchErr
+		if err := renderFrame(now, offline, fetchErr); err != nil {
+			return err
 		}
-		if offline {
-			destination := options.Stdout
-			if flags.json {
-				destination = options.Stderr
-			}
-			message := "Usage unavailable"
-			if haveSnapshot && !lastGood.IsZero() {
-				message = fmt.Sprintf("Offline · last good readings %s ago", now.Sub(lastGood).Round(time.Second))
-			}
-			if watch {
-				message += " · retrying"
-			}
-			if _, err := fmt.Fprintln(destination, message); err != nil {
-				return err
-			}
-		}
-		if flags.json {
+		if flags.json && fetchErr == nil {
 			// Emit only valid API snapshots. Retry diagnostics stay on stderr.
-			if fetchErr == nil {
-				if _, err := options.Stdout.Write(append(snapshot.Body, '\n')); err != nil {
-					return err
-				}
-			}
-		} else if haveSnapshot {
-			if _, err := io.WriteString(options.Stdout, render(lastUsage, now, color, warnings)); err != nil {
+			if _, err := options.Stdout.Write(append(snapshot.Body, '\n')); err != nil {
 				return err
 			}
 		}
@@ -235,11 +326,24 @@ func runDashboard(ctx context.Context, options Options) error {
 			return nil
 		}
 		timer := time.NewTimer(options.WatchInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil
-		case <-timer.C:
+	waitLoop:
+		for {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case _, ok := <-resizeEvents:
+				if !ok {
+					resizeEvents = nil
+					continue
+				}
+				if err := renderFrame(options.Now(), lastOffline, lastFetchErr); err != nil {
+					timer.Stop()
+					return err
+				}
+			case <-timer.C:
+				break waitLoop
+			}
 		}
 	}
 }

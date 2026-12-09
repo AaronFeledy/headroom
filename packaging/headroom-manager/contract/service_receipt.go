@@ -75,7 +75,7 @@ func readManagedService(root string) (ManagedServiceRecord, error) {
 		if err != nil || record.LauncherPID <= 0 || record.LauncherToken == "" {
 			return ManagedServiceRecord{}, errors.New("managed service launcher receipt is invalid")
 		}
-		expected, _, expectedErr := ActiveExecutableForRole(root, RolePublicLauncher)
+		expected, _, expectedErr := VerifyRoleExecutable(root, RolePublicLauncher)
 		if expectedErr != nil || !samePath(expected, record.LauncherExecutable) {
 			return ManagedServiceRecord{}, errors.New("managed service launcher is not active")
 		}

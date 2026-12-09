@@ -29,11 +29,8 @@ func (accountsDesktop) RestartServer(ctx context.Context, configPath string) (ac
 	if root == "" {
 		return accounts.DesktopUnavailable, nil
 	}
-	if contract.InspectInstall(root).PackageKind == contract.PackageKindCLI {
-		return accounts.DesktopUnavailable, nil
-	}
-	application, _, err := contract.ActiveExecutableForRole(root, contract.RoleApplication)
-	if err != nil {
+	application, inspection, err := contract.VerifyRoleExecutable(root, contract.RoleApplication)
+	if inspection.PackageKind == contract.PackageKindCLI || err != nil {
 		return accounts.DesktopUnavailable, nil
 	}
 	return callDesktopRestart(ctx, application, configPath)
@@ -77,17 +74,16 @@ func mapDesktopRestartReply(output []byte, runErr error) (accounts.DesktopRestar
 		if errors.As(runErr, &exit) && exit.ExitCode() == 1 && len(bytes.TrimSpace(output)) == 0 {
 			return accounts.DesktopUnavailable, nil
 		}
-		return 0, fmt.Errorf("desktop restart-server request failed: %w", runErr)
+		return 0, fmt.Errorf("%w: desktop restart-server request failed: %w", accounts.ErrDesktopOutcomeUnknown, runErr)
 	}
 	if len(bytes.TrimSpace(output)) == 0 {
 		return accounts.DesktopUnavailable, nil
 	}
 	var reply desktopRestartReply
 	decoder := json.NewDecoder(bytes.NewReader(output))
-	decoder.DisallowUnknownFields()
 	var trailing any
 	if err := decoder.Decode(&reply); err != nil || !errors.Is(decoder.Decode(&trailing), io.EOF) {
-		return 0, errors.New("desktop returned an invalid restart-server reply")
+		return 0, fmt.Errorf("%w: desktop returned an invalid restart-server reply", accounts.ErrDesktopOutcomeUnknown)
 	}
 	if !reply.OK {
 		message := strings.TrimSpace(reply.Error)

@@ -68,6 +68,9 @@ func (i Installer) Remove(ctx context.Context) (bool, error) {
 	}
 	var failed []string
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
 		name := entry.Name()
 		slot := providercli.ValidSlot(name)
 		if !slot && !strings.HasPrefix(name, stagingPrefix) {
@@ -75,7 +78,10 @@ func (i Installer) Remove(ctx context.Context) (bool, error) {
 		}
 		removed = removed || slot
 		path := filepath.Join(l.versions, name)
-		if retryRemoval(ctx, func() error { return removeTree(path) }) != nil {
+		if err := retryRemoval(ctx, func() error { return removeTree(path) }); err != nil {
+			if ctx.Err() != nil {
+				return removed, ctx.Err()
+			}
 			failed = append(failed, path)
 		}
 	}
@@ -94,6 +100,12 @@ func retryRemoval(ctx context.Context, remove func() error) error {
 		if err == nil || hostModes() || time.Now().After(deadline) || ctx.Err() != nil {
 			return err
 		}
-		time.Sleep(250 * time.Millisecond)
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 }

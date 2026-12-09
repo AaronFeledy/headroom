@@ -153,3 +153,53 @@ func TestWeeklyJSONPreservesCompatibleFields(t *testing.T) {
 		t.Fatalf("filtered JSON lost compatible fields: %s %v", filtered, err)
 	}
 }
+
+func TestWatchModeFailsFastOnInvalidFlagsAndShowsOfflineReason(t *testing.T) {
+	t.Run("invalid url fails fast in watch mode", func(t *testing.T) {
+		options, _, _ := baseOptions(fixtureUsage(t))
+		options.Args = []string{"--watch", "--url", "not-a-url"}
+		options.IsTerminal = func(io.Writer) bool { return true }
+		if err := Run(context.Background(), options); err == nil {
+			t.Fatal("expected error for invalid --url in watch mode")
+		}
+	})
+
+	t.Run("offline watch shows sanitized fetch error", func(t *testing.T) {
+		options, stdout, _ := baseOptions(fixtureUsage(t))
+		options.Args = []string{"--watch", "--plain"}
+		options.WatchInterval = time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		calls := 0
+		options.HTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			if calls == 2 {
+				cancel()
+				return nil, context.Canceled
+			}
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(""))}, nil
+		})
+		if err := Run(ctx, options); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(stdout.String(), "HTTP 401") {
+			t.Fatalf("offline watch omitted HTTP 401 reason: %q", stdout.String())
+		}
+	})
+
+	t.Run("help subcommand forwards --help", func(t *testing.T) {
+		options, _, _ := baseOptions(fixtureUsage(t))
+		var gotArgs []string
+		options.Providers = func(_ context.Context, args []string) error {
+			gotArgs = args
+			return nil
+		}
+		options.Args = []string{"help", "providers"}
+		if err := Run(context.Background(), options); err != nil {
+			t.Fatal(err)
+		}
+		if len(gotArgs) != 1 || gotArgs[0] != "--help" {
+			t.Fatalf("help providers forwarded %q, want [--help]", gotArgs)
+		}
+	})
+}

@@ -111,8 +111,12 @@ func (i Installer) installLocked(ctx context.Context, l layout) (Result, error) 
 		previous = active.record.Version
 	}
 	if hasActive && l.holds(active, r) {
-		// An earlier run may have switched the pointer without confirming it.
+		// An earlier run may have switched the pointer without confirming it
+		// or left an old slot behind while agy was running.
 		durable := i.syncDirectory(l.dir) == nil
+		if durable {
+			l.prune(active.slot)
+		}
 		return Result{Outcome: OutcomeCurrent, Version: r.version, Previous: previous,
 			Path: filepath.Join(l.versions, active.slot, l.platform.Executable), Dir: l.dir, Durable: durable}, nil
 	}

@@ -58,9 +58,10 @@ func main() {
 }
 
 func managedServe(ctx context.Context, args, env []string, logger *slog.Logger, version string, stdin io.Reader, stdout io.Writer) error {
-	// A help-looking flag value (for example a config filename) must not
-	// bypass ownership registration for a server that will actually run.
-	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
+	// Non-serving invocations (--help, --check-config, --ssh-stdio,
+	// --desktop-session) must never register or conflict with a managed service
+	// receipt. Server flag definitions prevent flag values from spoofing them.
+	if serverapp.IsNonServingArgs(args) {
 		return serverapp.Run(ctx, args, env, logger, version, stdin, stdout)
 	}
 	if token := os.Getenv("HEADROOM_MANAGED_SERVICE_RESTART"); token != "" {
@@ -75,11 +76,6 @@ func managedServe(ctx context.Context, args, env []string, logger *slog.Logger, 
 			record.ConfigPath = ready.ConfigPath
 			return contract.MarkManagedServiceReady(record)
 		})
-	}
-	for _, argument := range args {
-		if argument == "--ssh-stdio" {
-			return serverapp.Run(ctx, args, env, logger, version, stdin, stdout)
-		}
 	}
 	root := os.Getenv("HEADROOM_INSTALL_ROOT")
 	if root == "" {
