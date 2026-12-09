@@ -2269,6 +2269,130 @@ private slots:
         QVERIFY(!Usage::isAbsent(QVariantMap{{"account_presence", true}}));
         QVERIFY(Usage::isAbsent(QVariantMap{{"account_presence", QString("absent")}}));
     }
+    void preferenceOnlySaveWhileReadyDoesNotReconnectAndSshPartialPatchWorks() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        int usageReads = 0;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            while (auto socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                    const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+                    socket->setProperty("request", request);
+                    if (!request.contains("\r\n\r\n") || socket->property("handled").toBool()) return;
+                    socket->setProperty("handled", true);
+                    if (request.startsWith("GET /api/v1/usage ")) ++usageReads;
+                    const QByteArray body = request.startsWith("GET /api/v1/providers ")
+                        ? QByteArrayLiteral(R"({"providers":[]})") : TestUsage::snapshot();
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        const QString url = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, disabledCredentials(),
+                              SshOptions{QStringLiteral(SSH_FIXTURE_PATH), 1000}, false);
+        QVERIFY(controller.saveSettings({{"mode", "remote"}, {"url", url}, {"interval", 60}, {"notifications", true}}).isEmpty());
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QCOMPARE(usageReads, 1);
+
+        QSignalSpy providersSpy(&controller, &Controller::providersChanged);
+        QSignalSpy settingsSpy(&controller, &Controller::settingsChanged);
+        QSignalSpy changedSpy(&controller, &Controller::changed);
+        QVERIFY(controller.saveSettings({{"interval", 120}, {"notifications", false}, {"trayProvider", "constrained"}}).isEmpty());
+        QCOMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QCOMPARE(providersSpy.size(), 0);
+        QCOMPARE(settingsSpy.size(), 1);
+        QCOMPARE(changedSpy.size(), 1);
+        QTest::qWait(120);
+        QCOMPARE(usageReads, 1);
+        QCOMPARE(controller.settings()["interval"].toInt(), 120);
+        QVERIFY(!controller.settings()["notifications"].toBool());
+        QCOMPARE(controller.settings()["trayProvider"].toString(), QStringLiteral("constrained"));
+
+        // Partial patches while in SSH mode keep the saved SSH address instead of failing validation.
+        QVERIFY(controller.saveSettings({{"mode", "ssh"}, {"sshUrl", "ssh://valid"}}).isEmpty());
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QVERIFY2(controller.saveSettings({{"interval", 90}}).isEmpty(), "partial patch in SSH mode must preserve sshUrl");
+        QCOMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QCOMPARE(controller.settings()["mode"].toString(), QStringLiteral("ssh"));
+        QCOMPARE(controller.settings()["sshUrl"].toString(), QStringLiteral("ssh://valid"));
+        QCOMPARE(controller.settings()["interval"].toInt(), 90);
+    }
+    void credentialRecoveryRestoresHiddenCard() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QSslServer server; TlsFixture::configure(server);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray snapshot = R"([{"provider_name":"Cursor","error":"Sign in","is_success":false,"needs_reauth":true,"buckets":[],"auth":{"state":"signed_out","source":null,"sign_in_command":null,"sign_in_url":"https://cursor.com/login","accepts_browser_credentials":true,"checked":[]}}])";
+        const QByteArray recovered = R"({"provider":"Cursor","refetched":true,"usage":{"provider_name":"Cursor","error":null,"is_success":true,"needs_reauth":false,"buckets":[{"id":"weekly","label":"Weekly","utilization":12,"resets_at":null,"status_text":null}],"auth":{"state":"signed_in","source":{"kind":"desktop","name":"Firefox"},"sign_in_command":null,"sign_in_url":null,"accepts_browser_credentials":true,"checked":[]}}})";
+        bool holdCredentialPut = true;
+        QPointer<QTcpSocket> heldPut;
+        const auto sendPutResponse = [&](QTcpSocket *socket) {
+            if (!socket) return;
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                + QByteArray::number(recovered.size()) + "\r\nConnection: close\r\n\r\n" + recovered);
+            socket->disconnectFromHost();
+        };
+        connect(&server, &QTcpServer::pendingConnectionAvailable, this, [&] {
+            while (auto socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                const auto read = [&, socket] {
+                    const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+                    socket->setProperty("request", request);
+                    const auto end = request.indexOf("\r\n\r\n");
+                    if (end < 0 || socket->property("handled").toBool()) return;
+                    qsizetype contentLength = 0;
+                    for (const auto &line : request.first(end).split('\n'))
+                        if (line.toLower().startsWith("content-length:")) contentLength = line.sliced(15).trimmed().toLongLong();
+                    if (request.size() < end + 4 + contentLength) return;
+                    socket->setProperty("handled", true);
+                    if (request.startsWith("PUT /api/v1/providers/cursor/credentials ")) {
+                        if (holdCredentialPut) { heldPut = socket; return; }
+                        sendPutResponse(socket);
+                        return;
+                    }
+                    const QByteArray body = request.startsWith("GET /api/v1/providers ")
+                        ? QByteArrayLiteral(R"({"providers":[]})") : snapshot;
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                };
+                connect(socket, &QTcpSocket::readyRead, socket, read);
+                read();
+            }
+        });
+        const QString settingsPath = dir.filePath("settings.json");
+        SettingsService init(settingsPath, false);
+        auto saved = init.value();
+        saved.connectionMode = "remote";
+        saved.url = QStringLiteral("https://127.0.0.1:%1").arg(server.serverPort());
+        saved.notifications = false;
+        QVERIFY(init.save(saved, true).isEmpty());
+        saved.remoteCertificate = QString::fromUtf8(TlsFixture::certificate().toPem());
+        QVERIFY(init.save(saved, true).isEmpty());
+
+        qputenv("HEADROOM_CREDENTIAL_FIXTURE_MODE", "valid");
+        CredentialServiceOptions creds;
+        creds.enabled = true;
+        creds.helperPath = QStringLiteral(CREDENTIAL_FIXTURE_PATH);
+        creds.retryCooldownMs = 10;
+        Controller controller(settingsPath, nullptr, false, {}, creds, {}, false);
+        controller.refresh();
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QTRY_VERIFY(heldPut);
+        QVERIFY(controller.hideProvider("Cursor"));
+        QVERIFY(controller.visibleProviders().isEmpty());
+        QCOMPARE(SettingsService(settingsPath, false).value().hiddenProviders, QStringList{"Cursor"});
+
+        QSignalSpy settingsSpy(&controller, &Controller::settingsChanged);
+        holdCredentialPut = false;
+        sendPutResponse(heldPut);
+        QTRY_COMPARE(controller.visibleProviders().size(), 1);
+        QCOMPARE(controller.visibleProviders().first().toMap()["provider_name"].toString(), QStringLiteral("Cursor"));
+        QVERIFY(SettingsService(settingsPath, false).value().hiddenProviders.isEmpty());
+        QVERIFY(settingsSpy.size() >= 1);
+    }
 };
 QTEST_GUILESS_MAIN(UsageTest)
 #include "test_usage.moc"

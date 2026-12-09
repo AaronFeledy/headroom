@@ -115,6 +115,7 @@ ColumnLayout {
                             else if (graph.notchLabel === modelData.label) graph.notchLabel = ""
                         }
                     }
+                    Component.onDestruction: if (graph.notchLabel === modelData.label) graph.notchLabel = ""
                 }
             }
         }

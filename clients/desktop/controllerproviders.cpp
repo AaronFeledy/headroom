@@ -126,7 +126,7 @@ void Controller::requestProviderDirectory() {
     if (m_captureMode) return;
     if (!m_providerErrors.isEmpty()) {
         m_providerErrors.clear();
-        emit providersChanged();
+        emit providerDirectoryChanged();
     }
     // Requests for the read already in progress coalesce; a toggle owns its
     // own refresh when it finishes.
@@ -143,7 +143,7 @@ void Controller::fetchWantedProviderDirectory() {
     } else if (m_mode == "remote" && QUrl(m_url).scheme() == "http" && !m_token.isEmpty()
                && !remoteVerificationPending() && m_providerCapability != ProviderCapability::Insecure) {
         m_providerCapability = ProviderCapability::Insecure;
-        emit providersChanged();
+        emit providerDirectoryChanged();
     }
 }
 
@@ -155,7 +155,7 @@ QString Controller::setProviderEnabled(const QString &id, bool enabled, const QS
     const auto reject = [&](const QString &message) {
         if (entry != m_providerDirectory.end()) {
             m_providerErrors.insert(id, message);
-            emit providersChanged();
+            emit providerDirectoryChanged();
         }
         return message;
     };
@@ -179,7 +179,7 @@ QString Controller::setProviderEnabled(const QString &id, bool enabled, const QS
     m_providerNotes.remove(id);
     m_providerBusyId = id;
     sendProviderRequest(*transport, id, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    emit providersChanged();
+    emit providerDirectoryChanged();
     return {};
 }
 
@@ -211,7 +211,31 @@ bool Controller::acceptProviderDirectory(const QJsonObject &reply) {
     m_providerCapability = ProviderCapability::Supported;
     for (const auto &entry : m_providerDirectory)
         if (entry.cli.value("state").toString() != QStringLiteral("missing")) m_cliUnseen.remove(entry.id);
+    dropInvalidCliConsent();
     return true;
+}
+
+bool Controller::cliConsentMatches(const CliConsent &consent) const {
+    if (m_captureMode || !m_toolInstaller || consent.generation != m_connectionGeneration) return false;
+    const auto entry = std::find_if(m_providerDirectory.cbegin(), m_providerDirectory.cend(),
+        [&](const auto &candidate) { return candidate.id == consent.id; });
+    return entry != m_providerDirectory.cend()
+        && entry->cli.value("state").toString() == consent.state
+        && entry->cli.value("platform").toString() == consent.platform
+        && entry->cli.value("install_dir").toString() == consent.installDir
+        && providerCliOffered(*entry);
+}
+
+void Controller::dropInvalidCliConsent() {
+    if (m_cliConsent && !cliConsentMatches(*m_cliConsent)) {
+        m_cliConsent.reset();
+        emit providerCliInstallChanged();
+    }
+}
+
+void Controller::providerCliGateChanged() {
+    dropInvalidCliConsent();
+    emit providerDirectoryChanged();
 }
 
 bool Controller::providerCliOffered(const ProviderDirectory::Entry &entry) const {
@@ -271,7 +295,8 @@ void Controller::setToolInstaller(ToolInstallService *installer) {
         connect(installer, &ToolInstallService::changed, this, &Controller::providerCliInstallChanged);
         connect(installer, &ToolInstallService::finished, this, &Controller::finishProviderCliInstall);
     }
-    emit providersChanged();
+    if (m_cliConsent && !cliConsentMatches(*m_cliConsent)) m_cliConsent.reset();
+    emit providerDirectoryChanged();
     emit providerCliInstallChanged();
 }
 
@@ -292,12 +317,12 @@ void Controller::requestProviderCliInstall(const QString &id) {
     if (entry == m_providerDirectory.cend()) return;
     if (m_toolInstaller->running()) {
         m_providerCliNotes.insert(id, cliBusyNote());
-        emit providersChanged();
+        emit providerDirectoryChanged();
         return;
     }
     const auto step = providerCliRow(*entry).value("cli_step").toString();
     if (step != QStringLiteral("install") && step != QStringLiteral("update")) return;
-    if (m_providerCliNotes.remove(id)) emit providersChanged();
+    if (m_providerCliNotes.remove(id)) emit providerDirectoryChanged();
     if (!m_cliInstallId.isEmpty()) { m_cliInstallId.clear(); m_toolInstaller->dismiss(); }
     m_cliConsent = CliConsent{id, entry->cli.value("state").toString(), entry->cli.value("platform").toString(),
         entry->cli.value("install_dir").toString(), m_connectionGeneration};
@@ -309,15 +334,10 @@ void Controller::confirmProviderCliInstall() {
     const auto consent = *m_cliConsent;
     m_cliConsent.reset();
     emit providerCliInstallChanged();
-    if (m_captureMode || !m_toolInstaller || consent.generation != m_connectionGeneration) return;
-    const auto entry = std::find_if(m_providerDirectory.cbegin(), m_providerDirectory.cend(),
-        [&](const auto &candidate) { return candidate.id == consent.id; });
-    if (entry == m_providerDirectory.cend() || entry->cli.value("state").toString() != consent.state
-        || entry->cli.value("platform").toString() != consent.platform
-        || entry->cli.value("install_dir").toString() != consent.installDir || !providerCliOffered(*entry)) return;
+    if (!cliConsentMatches(consent)) return;
     if (m_toolInstaller->running()) {
         m_providerCliNotes.insert(consent.id, cliBusyNote());
-        emit providersChanged();
+        emit providerDirectoryChanged();
         return;
     }
     m_cliInstallId = consent.id;
@@ -347,7 +367,7 @@ void Controller::dismissProviderCliInstall() {
 void Controller::finishProviderCliInstall() {
     // Whichever connection started it, the installation that made a row busy has ended.
     if (m_providerCliNotes.removeIf([](const auto &note) { return note.value() == cliBusyNote(); }))
-        emit providersChanged();
+        emit providerDirectoryChanged();
     if (m_cliInstallId.isEmpty() || m_cliInstallGeneration != m_connectionGeneration) {
         m_cliInstallId.clear();
         m_toolInstaller->dismiss();
@@ -406,7 +426,7 @@ void Controller::finishProviderRequest(QNetworkReply *reply, const QString &id, 
             m_providerUsageWanted = true;
         } else if (!terms.isEmpty()) {
             entry->terms = terms;
-            emit providersChanged();
+            emit providerDirectoryChanged();
             emit providerTermsRequired(id, terms);
         } else if (status == 409 && (code == "locked_environment" || code == "config_unwritable")) {
             entry->lockedBy = code == "locked_environment" ? QStringLiteral("environment") : code;
@@ -418,7 +438,8 @@ void Controller::finishProviderRequest(QNetworkReply *reply, const QString &id, 
         m_providerDirectory.clear();
         m_providerDirectoryWanted = false;
     }
-    emit providersChanged();
+    dropInvalidCliConsent();
+    emit providerDirectoryChanged();
     fetchWantedProviderDirectory();
     if (m_providerUsageWanted) requestUsage();
 }

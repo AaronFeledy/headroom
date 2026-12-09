@@ -23,6 +23,7 @@
 #include <QContextMenuEvent>
 #include <QQuickWindow>
 #include <QQuickStyle>
+#include <QScopeGuard>
 #include <QQuickItem>
 #include <QRegularExpression>
 #include <QDesktopServices>
@@ -1091,8 +1092,8 @@ private slots:
             QVERIFY(window->grabWindow().save(QDir(capture).filePath(QString("banked-minus-%1.png").arg(size.width()))));
         }
         controller.replaceSnapshot(TestUsage::snapshotWithCodex(0, 41, 0, reset));
-        QTRY_VERIFY(delta()->property("running").toBool());
-        QCOMPARE(delta()->property("text").toString(), QString::fromUtf8("−3"));
+        QTRY_COMPARE(delta()->property("text").toString(), QString::fromUtf8("−3"));
+        QVERIFY(delta()->property("running").toBool());
         QVERIFY(!counter()->isVisible());
         QVERIFY(delta()->isVisible());
         QTRY_VERIFY(!delta()->property("running").toBool());
@@ -1129,8 +1130,8 @@ private slots:
         codex["rate_limit_reset_credits"] = QJsonObject{{"available_count", 0}}; providers[1] = codex;
         controller.replaceSnapshot(QJsonDocument(providers).toJson());
         QTRY_VERIFY(!counter()->isVisible());
-        QTRY_VERIFY(delta()->property("running").toBool());
-        QCOMPARE(delta()->property("text").toString(), QString::fromUtf8("−1"));
+        QTRY_COMPARE(delta()->property("text").toString(), QString::fromUtf8("−1"));
+        QVERIFY(delta()->property("running").toBool());
         QTRY_VERIFY(!delta()->property("running").toBool());
         QVERIFY(card());
         const auto zeroHeaderSize = card()->size();
@@ -3428,6 +3429,239 @@ private slots:
         QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("headroom providers install antigravity"));
         board.capture(dir, "settings-agy-ssh", "providersHeading");
         qunsetenv("HEADROOM_UI_SSH_DIRECTORY");
+    }
+
+    void pollUpdatesCardsAndMetersInPlaceWithoutRebuilding() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        ControllerFixture controller(dir.filePath("settings.json"), TestUsage::richSnapshot("ok"));
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QTRY_COMPARE(controller.providers().size(), 2);
+        QPointer<QQuickItem> cursorCard = findItem(board.window->contentItem(), "providerCard_Cursor");
+        QPointer<QQuickItem> grokCard = findItem(board.window->contentItem(), "providerCard_Grok");
+        QPointer<QQuickItem> weeklyMeter = findItem(board.window->contentItem(), "meter_Cursor_weekly");
+        QPointer<QQuickItem> details = findItem(board.window->contentItem(), "usageDetails_Cursor");
+        QVERIFY(cursorCard); QVERIFY(grokCard); QVERIFY(weeklyMeter); QVERIFY(details);
+        QVERIFY(details->setProperty("expanded", true));
+        QTRY_VERIFY(details->property("expanded").toBool());
+
+        QSignalSpy providersSpy(&controller, &Controller::providersChanged);
+        QSignalSpy directorySpy(&controller, &Controller::providerDirectoryChanged);
+        controller.providerCliGateChanged();
+        QCOMPARE(providersSpy.size(), 0);
+        QCOMPARE(directorySpy.size(), 1);
+        QCOMPARE(findItem(board.window->contentItem(), "providerCard_Cursor"), cursorCard.data());
+        QCOMPARE(findItem(board.window->contentItem(), "meter_Cursor_weekly"), weeklyMeter.data());
+        QVERIFY(details->property("expanded").toBool());
+
+        auto updated = QJsonDocument::fromJson(TestUsage::richSnapshot("ok")).array();
+        auto cursor = updated[0].toObject();
+        auto buckets = cursor["buckets"].toArray();
+        auto weekly = buckets[0].toObject();
+        weekly["utilization"] = 71;
+        buckets[0] = weekly;
+        cursor["buckets"] = buckets;
+        updated[0] = cursor;
+        controller.replaceSnapshot(QJsonDocument(updated).toJson());
+        auto percent = findItem(board.window->contentItem(), "meterPercent_Cursor_weekly"); QVERIFY(percent);
+        QTRY_COMPARE(percent->property("text").toString(), QStringLiteral("71%"));
+        QVERIFY(cursorCard); QVERIFY(weeklyMeter); QVERIFY(details);
+        QCOMPARE(findItem(board.window->contentItem(), "providerCard_Cursor"), cursorCard.data());
+        QCOMPARE(findItem(board.window->contentItem(), "meter_Cursor_weekly"), weeklyMeter.data());
+        QCOMPARE(findItem(board.window->contentItem(), "usageDetails_Cursor"), details.data());
+        QVERIFY(details->property("expanded").toBool());
+
+        controller.moveProvider("Grok", "Cursor", false);
+        QTRY_VERIFY(grokCard->y() < cursorCard->y());
+        QVERIFY(findItem(board.window->contentItem(), "usageDetails_Cursor")->property("expanded").toBool());
+        QVERIFY(!findItem(board.window->contentItem(), "usageDetails_Grok")->property("expanded").toBool());
+    }
+
+    void agyConsentClosesWithSettingsAndRetryHidesWhenUnoffered() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("bin")));
+        QVERIFY(QFile::copy(QStringLiteral(TOOL_INSTALL_FIXTURE_PATH), dir.filePath(helperName())));
+        const QString record = dir.filePath("record.jsonl");
+        qputenv("HEADROOM_TOOL_FIXTURE_RECORD", record.toUtf8());
+        auto unsetRecord = qScopeGuard([] { qunsetenv("HEADROOM_TOOL_FIXTURE_RECORD"); });
+        ToolInstallOptions options;
+        options.applicationPath = dir.filePath("bin/headroom");
+        options.gate = [] { return true; };
+        ToolInstallService installer(options);
+        const QString installDir = QDir(dir.path()).filePath("tools/no-terminal");
+        ProviderBackend server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = agyDirectory(hostPlatform(), installDir);
+        ManagedServerOptions local; local.localUrl = QUrl(server.url());
+        local.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, local, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(&installer);
+        QVERIFY(controller.saveSettings({{"mode", "local"}, {"notifications", false}}).isEmpty());
+        QTRY_COMPARE(controller.providersCapability(), QStringLiteral("supported"));
+        Board board(controller, dir); QVERIFY(board.window);
+        QVERIFY(QTest::qWaitForWindowExposed(board.window));
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(board.shows("providerCliAction_Antigravity"));
+
+        QVERIFY(board.click("providerCliAction_Antigravity"));
+        QTRY_VERIFY(board.shows("providerCliConsent_Antigravity"));
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        auto settingsPanel = board.window->findChild<QObject *>("settingsPanel"); QVERIFY(settingsPanel);
+        QVERIFY(QMetaObject::invokeMethod(settingsPanel, "close"));
+        QTRY_VERIFY(!settingsPanel->property("opened").toBool());
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+
+        QVERIFY(board.openProviders());
+        QTRY_VERIFY(board.shows("providerCliAction_Antigravity"));
+        QVERIFY(!board.shows("providerCliConsent_Antigravity"));
+        QVERIFY(board.click("providerCliAction_Antigravity"));
+        QTRY_VERIFY(board.shows("providerCliConsent_Antigravity"));
+        QSignalSpy finished(&installer, &ToolInstallService::finished);
+        QVERIFY(board.click("providerCliConfirm_Antigravity"));
+        QVERIFY(finished.wait(10000));
+        QTRY_VERIFY(board.shows("providerCliRetry_Antigravity"));
+        QVERIFY(board.shows("providerCliDismiss_Antigravity"));
+        server.directory = patchedDirectory(TestProviders::directory(), "antigravity", {{"enabled", true}, {"cli", QJsonObject{
+            {"command", "agy"}, {"state", "present"}, {"version", "1.5.26"}, {"installable", true},
+            {"platform", hostPlatform()}, {"install_dir", installDir}, {"install_command", "headroom providers install antigravity"}}}});
+        controller.requestProviderDirectory();
+        QTRY_VERIFY(!board.shows("providerCliRetry_Antigravity"));
+        QVERIFY(board.shows("providerCliDismiss_Antigravity"));
+    }
+
+    void focusRingsMuseCodeIconNextResetAndLazyDiagnostics() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        const auto now = QDateTime::currentDateTimeUtc();
+        // Format a later reset (+3h) with a negative offset and an earlier reset (+1h) with Z so
+        // lexicographical sorting would disagree with numeric Date.parse().
+        const QString laterReset = now.addSecs(3 * 3600).toOffsetFromUtc(-5 * 3600).toString(Qt::ISODate);
+        const QString earlierReset = now.addSecs(3600).toString(Qt::ISODate);
+        QJsonArray rows;
+        rows.append(QJsonObject{{"provider_name", "MuseCode"}, {"subtitle", "Personal"}, {"is_success", true},
+            {"error", QJsonValue::Null}, {"needs_reauth", false},
+            {"buckets", QJsonArray{QJsonObject{{"id", "session"}, {"label", "5-Hour"}, {"utilization", 25},
+                {"resets_at", laterReset}, {"status_text", QJsonValue::Null}}}}});
+        rows.append(QJsonObject{{"provider_name", "Claude"}, {"subtitle", "Pro"}, {"is_success", true},
+            {"error", QJsonValue::Null}, {"needs_reauth", false},
+            {"buckets", QJsonArray{QJsonObject{{"id", "session"}, {"label", "5-Hour"}, {"utilization", 40},
+                {"resets_at", earlierReset}, {"status_text", QJsonValue::Null}}}}});
+        ControllerFixture controller(dir.filePath("settings.json"), QJsonDocument(rows).toJson());
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, true);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(900, 720); window->show(); window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 2);
+
+        auto iconFrame = findItem(window->contentItem(), "providerIconFrame_MuseCode"); QVERIFY(iconFrame);
+        auto icon = findItem(window->contentItem(), "providerIcon_MuseCode"); QVERIFY(icon);
+        QVERIFY(!iconFrame->isVisible());
+        QVERIFY(icon->property("source").toUrl().isEmpty());
+
+        const QString nextReset = window->property("nextReset").toString();
+        QVERIFY2(nextReset.startsWith("1h") || nextReset.startsWith("59m") || nextReset.startsWith("58m"),
+            qPrintable(nextReset));
+
+        auto header = findItem(window->contentItem(), "providerHeader_Claude"); QVERIFY(header);
+        auto focusRing = findItem(window->contentItem(), "providerHeaderFocus_Claude"); QVERIFY(focusRing);
+        QVERIFY(!focusRing->isVisible());
+        header->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(focusRing->isVisible());
+        auto *headerIface = QAccessible::queryAccessibleInterface(header); QVERIFY(headerIface);
+        QCOMPARE(headerIface->text(QAccessible::Name), QStringLiteral("Claude"));
+
+        auto settingsPanel = window->findChild<QObject *>("settingsPanel"); QVERIFY(settingsPanel);
+        QVERIFY(QMetaObject::invokeMethod(settingsPanel, "open"));
+        QTRY_VERIFY(settingsPanel->property("opened").toBool());
+        auto saveBtn = findItem(window->contentItem(), "saveConnection"); QVERIFY(saveBtn);
+        saveBtn->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(saveBtn->property("visualFocus").toBool());
+        auto saveBg = saveBtn->property("background").value<QQuickItem *>(); QVERIFY(saveBg);
+        const QColor saveFill = saveBg->property("color").value<QColor>();
+        const QColor saveBorder = saveBg->property("border").value<QObject *>()->property("color").value<QColor>();
+        QVERIFY2(saveBorder != saveFill, "accent button focus border must contrast with fill");
+        auto unusedCheck = findItem(window->contentItem(), "unusedReminders"); QVERIFY(unusedCheck);
+        QVERIFY(unusedCheck->setProperty("checked", true));
+        unusedCheck->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(unusedCheck->property("activeFocus").toBool());
+        auto checkIndicator = unusedCheck->property("indicator").value<QQuickItem *>(); QVERIFY(checkIndicator);
+        QVERIFY2(checkIndicator->property("border").value<QObject *>()->property("color").value<QColor>()
+                 != checkIndicator->property("color").value<QColor>(),
+                 "checked CheckBox focus border must contrast with purple fill");
+        QVERIFY(QMetaObject::invokeMethod(settingsPanel, "close"));
+        QTRY_VERIFY(!settingsPanel->property("opened").toBool());
+
+        auto diagnostics = window->findChild<QObject *>("diagnosticsPanel"); QVERIFY(diagnostics);
+        auto diagContent = diagnostics->property("contentItem").value<QQuickItem *>(); QVERIFY(diagContent);
+        auto log = findItem(diagContent, "diagnosticLog"); QVERIFY(log);
+        controller.logUpdate(QStringLiteral("logged-while-closed"));
+        QCOMPARE(log->property("text").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(diagnostics, "open"));
+        QTRY_VERIFY(diagnostics->property("opened").toBool());
+        QTRY_VERIFY(log->property("text").toString().contains("logged-while-closed"));
+        controller.logUpdate(QStringLiteral("logged-while-open"));
+        QTRY_VERIFY(log->property("text").toString().contains("logged-while-open"));
+        controller.clearDiagnostics();
+        QTRY_COMPARE(log->property("text").toString(), QString());
+        QVERIFY(QMetaObject::invokeMethod(diagnostics, "close"));
+        QTRY_VERIFY(!diagnostics->property("opened").toBool());
+        QCOMPARE(log->property("text").toString(), QString());
+    }
+
+    void offlineBannerAndCountdownReflectRetainedReadings() {
+        QTemporaryDir dir; QVERIFY(dir.isValid());
+        ScriptedBackend backend; QVERIFY(backend.listen());
+        enum class Mode { Ok, HttpError, Drop } mode = Mode::Ok;
+        backend.respond = [&](const QByteArray &) {
+            if (mode == Mode::Ok) return httpResponse(200, TestUsage::snapshot());
+            if (mode == Mode::HttpError) return httpResponse(503, R"({"error":"unavailable"})");
+            return QByteArray();
+        };
+        CredentialServiceOptions credentials; credentials.enabled = false;
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, credentials);
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", backend.url()}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, false);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(900, 760); window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QTRY_COMPARE(controller.providers().size(), 4);
+
+        mode = Mode::HttpError;
+        controller.refresh();
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("offline"));
+        auto banner = findItem(window->contentItem(), "offlineBanner"); QVERIFY(banner);
+        QTRY_VERIFY(banner->isVisible());
+        QVERIFY2(!banner->property("text").toString().contains("Last readings are retained."),
+            qPrintable(banner->property("text").toString()));
+
+        QSignalSpy changedSpy(&controller, &Controller::changed);
+        QSignalSpy retrySpy(&controller, &Controller::retrySecondsChanged);
+        const int initialRetry = controller.retrySeconds();
+        QVERIFY(initialRetry > 1);
+        QTRY_VERIFY_WITH_TIMEOUT(retrySpy.size() >= 1 && controller.retrySeconds() < initialRetry, 3000);
+        QCOMPARE(changedSpy.size(), 0);
+        auto diagnostics = window->findChild<QObject *>("diagnosticsPanel"); QVERIFY(diagnostics);
+        QVERIFY(QMetaObject::invokeMethod(diagnostics, "open"));
+        QTRY_VERIFY(diagnostics->property("opened").toBool());
+        auto diagStatus = findItem(window->contentItem(), "diagnosticsStatus"); QVERIFY(diagStatus);
+        QVERIFY(diagStatus->property("text").toString().contains("Next retry in "));
+        QVERIFY(QMetaObject::invokeMethod(diagnostics, "close"));
+
+        mode = Mode::Ok;
+        controller.refresh();
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        mode = Mode::Drop;
+        controller.refresh();
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("offline"));
+        QTRY_VERIFY2(banner->property("text").toString().contains("Last readings are retained."),
+            qPrintable(banner->property("text").toString()));
     }
 
 private:

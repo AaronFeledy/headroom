@@ -476,7 +476,7 @@ void Controller::finishAutomationRequest(QNetworkReply *reply, bool arming, cons
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool redirected = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid();
     const auto error = reply->error();
-    const auto bytes = reply->readAll();
+    const auto bytes = reply->isOpen() ? reply->readAll() : QByteArray();
     reply->deleteLater();
     if (m_automationReply == reply) m_automationReply.clear();
     if (!redirected && error == QNetworkReply::NoError && status == 200) {
@@ -553,6 +553,7 @@ void Controller::cancelScheduledReset() {
     ServerTransport::requirePinnedPeer(reply, transport.certificate, m_mode == QStringLiteral("remote"));
     auto deadline = new QTimer(reply); deadline->setSingleShot(true);
     connect(deadline, &QTimer::timeout, reply, &QNetworkReply::abort); deadline->start(100000);
+    connect(reply, &QNetworkReply::readyRead, this, [reply] { if (reply->bytesAvailable() > 4096) reply->abort(); });
     connect(reply, &QNetworkReply::finished, this,
         [this, reply, provider = m_resetProvider] { finishAutomationRequest(reply, false, provider); });
 }
@@ -654,7 +655,7 @@ void Controller::submitReset() {
     // Latch synchronously before POST, not after a response: rapid clicks,
     // errors, cancellation, and restarts must not allow a second spend.
     m_resetBlockedReceipt = receiptPath;
-    cancel(); m_poll.stop(); m_resetBusy = true; m_resetConfirmation.clear(); m_resetMessage = "Using one banked reset…";
+    cancel(); m_poll.stop(); syncOfflineCountdown(); m_resetBusy = true; m_resetConfirmation.clear(); m_resetMessage = "Using one banked reset…";
     emit changed();
     QNetworkAccessManager *network = m_mode == "local" ? &m_localNetwork
         : m_mode == "ssh" ? static_cast<QNetworkAccessManager *>(&m_sshNetwork) : &m_network;
@@ -668,7 +669,7 @@ void Controller::submitReset() {
     connect(reply, &QNetworkReply::finished, this, [this, reply, receiptPath, receipt, requestWindow]() mutable {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool redirected = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid();
-        const auto error = reply->error(); const auto bytes = reply->readAll();
+        const auto error = reply->error(); const auto bytes = reply->isOpen() ? reply->readAll() : QByteArray();
         reply->deleteLater(); m_resetReply.clear(); m_resetBusy = false;
         const auto outcome = bytes.size() <= 4096 ? QJsonDocument::fromJson(bytes).object().value("outcome").toString() : QString();
         const bool terminal = outcome == "reset" || outcome == "already_redeemed" || outcome == "nothing_to_reset" || outcome == "no_credit" || outcome == "unavailable";

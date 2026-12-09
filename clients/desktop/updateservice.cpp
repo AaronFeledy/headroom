@@ -1,4 +1,5 @@
 #include "updateservice.h"
+#include "processenv.h"
 #include "statemachine.h"
 
 #include <QCoreApplication>
@@ -28,16 +29,6 @@ QString cleanAbsolute(const QString &path) {
     if (normalized.isEmpty() || !QDir::isAbsolutePath(normalized) || QDir::cleanPath(normalized) != normalized
         || normalized.contains('\n') || normalized.contains('\r') || normalized.contains(QChar::Null)) return {};
     return QDir::toNativeSeparators(normalized);
-}
-
-// Public update tooling resolves releases and packages only. It never needs
-// the server bearer token, the server configuration, or the credential
-// snapshot root, so every public child starts without them.
-QProcessEnvironment publicToolEnvironment() {
-    auto environment = QProcessEnvironment::systemEnvironment();
-    for (const auto &name : {QStringLiteral("USAGE_AUTH_TOKEN"), QStringLiteral("USAGE_CONFIG"),
-                             QStringLiteral("HEADROOM_CREDENTIAL_SNAPSHOT_ROOT")}) environment.remove(name);
-    return environment;
 }
 
 QByteArray digest(const QString &path) {
@@ -367,11 +358,7 @@ void UpdateService::startPairedUpdate() {
         QStringLiteral("headroom-cli")));
 #endif
     process->setArguments({QStringLiteral("update")});
-    auto environment = publicToolEnvironment();
-    environment.remove(QStringLiteral("HEADROOM_PUBLIC_LAUNCHER_PID"));
-    environment.remove(QStringLiteral("HEADROOM_PUBLIC_LAUNCHER_PATH"));
-    environment.remove(QStringLiteral("HEADROOM_PUBLIC_LAUNCHER_TOKEN"));
-    process->setProcessEnvironment(environment);
+    process->setProcessEnvironment(ProcessEnv::scrubbed());
     process->setProcessChannelMode(QProcess::MergedChannels);
     auto count = std::make_shared<qint64>(0);
     connect(process, &QProcess::readyReadStandardOutput, this, [process, count] {
@@ -435,7 +422,7 @@ void UpdateService::run(Operation operation, const QString &command, const QStri
     process->setArguments(arguments);
     process->setProcessChannelMode(QProcess::SeparateChannels);
     // Apply hands the approved server environment to the transaction manager.
-    const auto environment = operation == Operation::Apply ? QProcessEnvironment::systemEnvironment() : publicToolEnvironment();
+    const auto environment = operation == Operation::Apply ? QProcessEnvironment::systemEnvironment() : ProcessEnv::scrubbed();
     process->setProcessEnvironment(environment);
 #ifdef Q_OS_WIN
     if (operation == Operation::Apply)

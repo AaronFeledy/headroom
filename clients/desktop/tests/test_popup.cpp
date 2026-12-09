@@ -144,6 +144,24 @@ private slots:
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, corner - QPoint(80, 60));
         QTRY_COMPARE(window.size(), before - QSize(80, 60));
     }
+    void programmaticPositionDoesNotOverwritePreferredSize() {
+        QQuickWindow window;
+        QSize saved;
+        int writes = 0;
+        TrayPopup popup(&window, true, QSize(1200, 900), [&](QSize size) { saved = size; ++writes; });
+        // Show the window directly at a different size so popup.show() must resize an already-visible window.
+        window.resize(500, 450);
+        window.show();
+        QTRY_VERIFY(window.isVisible());
+        QCOMPARE(writes, 0);
+        popup.show();
+        QCoreApplication::processEvents();
+        QVERIFY(window.size() != QSize(500, 450));
+        window.hide();
+        QTRY_VERIFY(!window.isVisible());
+        QCOMPARE(writes, 0);
+        QVERIFY(!saved.isValid());
+    }
 };
 QTEST_MAIN(PopupTest)
 #include "test_popup.moc"

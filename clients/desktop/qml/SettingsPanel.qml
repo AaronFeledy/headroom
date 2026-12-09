@@ -95,7 +95,10 @@ Popup {
     closePolicy: Popup.CloseOnPressOutside
     background: Rectangle { color: Theme.surface; radius: 18; border.color: Theme.selection }
     Overlay.modal: Rectangle { color: Theme.overlay; radius: Theme.windowRadius }
-    onClosed: termsProviderId = ""
+    onClosed: {
+        termsProviderId = ""
+        backend.cancelProviderCliConsent()
+    }
     onOpened: {
         startupService.refresh(); appInfo.refreshServer(); backend.requestProviderDirectory()
         localMode.checked = backend.settings.mode === "local"
@@ -150,7 +153,8 @@ Popup {
         indicator: Rectangle {
             x: 0; y: (check.height - height) / 2; width: 20; height: 20; radius: 5
             color: check.checked ? Theme.purple : Theme.background
-            border.color: check.activeFocus ? Theme.purple : Theme.selection
+            border.width: check.activeFocus ? 2 : 1
+            border.color: check.activeFocus ? (check.checked ? Theme.foreground : Theme.purple) : Theme.selection
             Text { anchors.centerIn: parent; text: check.checked ? "✓" : ""; color: Theme.background; font.pixelSize: 13 }
         }
         contentItem: Text { text: check.text; textFormat: Text.PlainText; font: check.font; color: Theme.foreground; leftPadding: 30; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
@@ -277,7 +281,8 @@ Popup {
                             readonly property bool connect: entry.status === "needs_sign_in" || entry.status === "not_found"
                             readonly property bool termsOpen: toggle && !entry.enabled && !!entry.terms.id
                                 && panel.termsProviderId === entry.id
-                            readonly property bool cliConsentOpen: entry.id.length > 0 && backend.providerCliInstall.consent_id === entry.id
+                            readonly property bool cliOffered: entry.cli_step === "install" || entry.cli_step === "update"
+                            readonly property bool cliConsentOpen: entry.id.length > 0 && cliOffered && backend.providerCliInstall.consent_id === entry.id
                             // This row's CLI install on the current connection; "idle" when there is none.
                             readonly property string cliState: entry.id.length > 0 && backend.providerCliInstall.provider_id === entry.id
                                 ? backend.providerCliInstall.state : "idle"
@@ -410,8 +415,7 @@ Popup {
                             }
                             ActionButton {
                                 objectName: "providerCliAction_" + entry.provider_name
-                                visible: (entry.cli_step === "install" || entry.cli_step === "update")
-                                    && row.cliState === "idle" && !row.cliConsentOpen
+                                visible: row.cliOffered && row.cliState === "idle" && !row.cliConsentOpen
                                 Layout.leftMargin: panel.providerIndent
                                 text: entry.cli_step === "install" ? "Install agy…" : "Update"
                                 quiet: true; implicitHeight: 26; font.pixelSize: 11
@@ -477,7 +481,7 @@ Popup {
                                     }
                                     ActionButton {
                                         objectName: "providerCliRetry_" + entry.provider_name
-                                        visible: row.cliState === "failed" || row.cliState === "cancelled" || row.cliState === "unconfirmed"
+                                        visible: row.cliOffered && (row.cliState === "failed" || row.cliState === "cancelled" || row.cliState === "unconfirmed")
                                         text: "Try again"; quiet: true; implicitHeight: 26; font.pixelSize: 11
                                         Accessible.name: "Try installing agy again"
                                         onClicked: backend.requestProviderCliInstall(entry.id)

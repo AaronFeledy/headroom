@@ -284,6 +284,32 @@ private slots:
         QVERIFY(flashed != normal);
         QCOMPARE(flashed.pixelColor(32, 3), QColor("#ffb347"));
     }
+    void iconKeyDeduplicatesUnchangedVisualsAndHandlesMuseCode() {
+        const auto base = TrayVisual::build(ready(), {provider("Claude", {meter("session", 42)})}, "Claude", {}, assess, now);
+        auto sameVisual = base;
+        sameVisual.tooltip = "Different tooltip text only";
+        QCOMPARE(TrayVisual::iconKey(base), TrayVisual::iconKey(sameVisual));
+
+        auto changedUsage = base;
+        changedUsage.used = 43;
+        QVERIFY(TrayVisual::iconKey(base) != TrayVisual::iconKey(changedUsage));
+
+        auto changedUnread = base;
+        changedUnread.unread = true;
+        QVERIFY(TrayVisual::iconKey(base) != TrayVisual::iconKey(changedUnread));
+
+        // Offline ignores provider/meter differences so offline countdown ticks do not repaint.
+        auto offlineA = base; offlineA.kind = TrayVisual::Kind::Offline;
+        auto offlineB = changedUsage; offlineB.kind = TrayVisual::Kind::Offline; offlineB.provider = "Codex";
+        QCOMPARE(TrayVisual::iconKey(offlineA), TrayVisual::iconKey(offlineB));
+
+        // MuseCode has no SVG resource and falls back cleanly across repeated renders.
+        const auto museCode = TrayVisual::build(ready(), {provider("MuseCode", {meter("session", 35)})}, "MuseCode", {}, assess, now);
+        const QImage first = TrayVisual::icon(museCode).pixmap(64, 64).toImage();
+        const QImage second = TrayVisual::icon(museCode).pixmap(64, 64).toImage();
+        QVERIFY(!first.isNull());
+        QCOMPARE(first, second);
+    }
 };
 QTEST_MAIN(TrayTest)
 #include "test_tray.moc"

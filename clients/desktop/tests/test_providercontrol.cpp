@@ -653,13 +653,19 @@ private slots:
         controller.requestProviderDirectory();
         QTRY_COMPARE(server.reads.size(), 2);
         QTRY_VERIFY(entry(controller, "Antigravity")["cli_consent"].toString().contains(installer.installDir("updated")));
-        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
         controller.confirmProviderCliInstall();
         QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
         QTest::qWait(100);
         QCOMPARE(installer.runs(), 0);
         QCOMPARE(installer.service->state(), QStringLiteral("idle"));
-        // The installer turning unavailable between consent and confirm also starts nothing.
+        controller.requestProviderCliInstall("antigravity");
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        controller.m_cliConsent->installDir = installer.installDir("installed");
+        controller.confirmProviderCliInstall();
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(installer.runs(), 0);
         controller.requestProviderCliInstall("antigravity");
         installer.open = false;
         controller.confirmProviderCliInstall();
@@ -681,7 +687,7 @@ private slots:
         QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
         QTRY_VERIFY(!controller.state()["loading"].toBool());
         QStringList notes;
-        connect(&controller, &Controller::providersChanged, this, [&] { notes << entry(controller, "Antigravity")["cli_note"].toString(); });
+        connect(&controller, &Controller::providerDirectoryChanged, this, [&] { notes << entry(controller, "Antigravity")["cli_note"].toString(); });
         controller.requestProviderCliInstall("antigravity");
         controller.confirmProviderCliInstall();
         QTRY_COMPARE(controller.providerCliInstall()["status_text"].toString(), QStringLiteral("Downloading agy… 50 of 127 MB"));
@@ -830,6 +836,46 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(server.reads.size(), 1);
         QVERIFY(server.edits.isEmpty());
+    }
+
+    void cliConsentClearsOnToggleOffAndGateClose() {
+        Installer installer;
+        ProviderServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        server.directory = cliDirectory(cliEntry("missing", hostPlatform(), installer.installDir("installed")));
+        QTemporaryDir dir;
+        ManagedServerOptions options; options.localUrl = QUrl(server.url());
+        options.executablePath = dir.filePath("must-not-spawn");
+        Controller controller(dir.filePath("settings.json"), nullptr, false, options, TestUsage::disabledCredentials(), {}, false);
+        controller.setToolInstaller(installer.service.get());
+        QVERIFY(controller.saveSettings({{"mode", "local"}}).isEmpty());
+        QTRY_COMPARE(entry(controller, "Antigravity")["cli_step"].toString(), QStringLiteral("install"));
+
+        controller.requestProviderCliInstall("antigravity");
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        QSignalSpy providersSpy(&controller, &Controller::providersChanged);
+        QSignalSpy directorySpy(&controller, &Controller::providerDirectoryChanged);
+        QSignalSpy cliSpy(&controller, &Controller::providerCliInstallChanged);
+        installer.open = false;
+        controller.providerCliGateChanged();
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+        QCOMPARE(providersSpy.size(), 0);
+        QCOMPARE(directorySpy.size(), 1);
+        QCOMPARE(cliSpy.size(), 1);
+
+        installer.open = true;
+        controller.providerCliGateChanged();
+        controller.requestProviderCliInstall("antigravity");
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        QVERIFY(controller.setProviderEnabled("antigravity", false, {}).isEmpty());
+        QTRY_VERIFY(!entry(controller, "Antigravity")["enabled"].toBool());
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
+
+        QVERIFY(controller.setProviderEnabled("antigravity", true, {}).isEmpty());
+        QTRY_VERIFY(entry(controller, "Antigravity")["enabled"].toBool());
+        controller.requestProviderCliInstall("antigravity");
+        QCOMPARE(controller.providerCliInstall()["consent_id"].toString(), QStringLiteral("antigravity"));
+        controller.fail(QStringLiteral("Temporary outage"), QStringLiteral("network"));
+        QVERIFY(controller.providerCliInstall()["consent_id"].toString().isEmpty());
     }
 };
 

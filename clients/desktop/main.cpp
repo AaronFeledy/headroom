@@ -15,6 +15,7 @@
 #include "palette.h"
 #include <QCursor>
 #include <memory>
+#include <optional>
 #ifdef HEADROOM_KDE_TRAY
 #include <KStatusNotifierItem>
 #endif
@@ -221,7 +222,7 @@ int main(int argc, char **argv) {
         capture ? TrayPopup::SizeWriter{} : TrayPopup::SizeWriter{[&controller](QSize size) {
             controller.saveWindowSize(size);
         }}, &app);
-    QSystemTrayIcon tray(TrayVisual::icon({}));
+    QSystemTrayIcon tray(hasTray ? TrayVisual::icon({}) : QIcon());
     StableTray stableTray;
     QMenu fallbackMenu;
     QMenu *trayMenu = &fallbackMenu;
@@ -300,9 +301,6 @@ int main(int argc, char **argv) {
             popup.toggle(tray.geometry().isValid() ? tray.geometry().center() : QCursor::pos());
     });
     QObject::connect(&tray, &QSystemTrayIcon::messageClicked, &app, show);
-    QObject::connect(&stableTray, &StableTray::availabilityChanged, &app, [&](bool available) {
-        if (available) tray.hide(); else if (hasTray) tray.show();
-    });
     QObject::connect(&stableTray, &StableTray::activated, &app, [&](int reason) {
         attention.acknowledge();
         const auto bounds = stableTray.geometry();
@@ -340,19 +338,55 @@ int main(int argc, char **argv) {
     QObject::connect(&updateService, &UpdateService::changed, &app, observeUpdate);
     observeUpdate();
     TrayVisual::Model trayModel;
-    const auto renderTray = [&] {
-        const auto icon = TrayVisual::icon(trayModel, attention.frame());
+    std::optional<TrayVisual::IconKey> lastIconKey;
+    QIcon cachedIcon;
+    std::optional<QString> lastTooltip;
+    const auto renderTray = [&](bool syncFallback = false) {
+        if (!hasTray) return;
+        const auto frame = attention.frame();
+        const auto key = TrayVisual::iconKey(trayModel, frame);
+        const bool iconChanged = !lastIconKey || *lastIconKey != key;
+        if (!iconChanged && !syncFallback) return;
+        if (iconChanged) {
+            cachedIcon = TrayVisual::icon(trayModel, frame);
+            lastIconKey = key;
+        }
 #ifdef HEADROOM_KDE_TRAY
         if (nativeTray) {
-            nativeTray->setIconByPixmap(icon);
+            nativeTray->setIconByPixmap(cachedIcon);
             return;
         }
 #endif
-        stableTray.setIcon(icon);
-        tray.setIcon(icon);
+        if (iconChanged) stableTray.setIcon(cachedIcon);
+        if (!stableTray.available()) tray.setIcon(cachedIcon);
     };
-    QObject::connect(&attention, &TrayAttention::frameChanged, &app, renderTray);
+    const auto syncTooltip = [&](bool syncFallback = false) {
+        if (!hasTray) return;
+        const bool tooltipChanged = !lastTooltip || *lastTooltip != trayModel.tooltip;
+        if (!tooltipChanged && !syncFallback) return;
+        lastTooltip = trayModel.tooltip;
+#ifdef HEADROOM_KDE_TRAY
+        if (nativeTray) {
+            nativeTray->setToolTipTitle(trayModel.tooltip.section('\n', 0, 0));
+            nativeTray->setToolTipSubTitle(trayModel.tooltip.section('\n', 1));
+            return;
+        }
+#endif
+        if (tooltipChanged) stableTray.setToolTip(trayModel.tooltip);
+        if (!stableTray.available()) tray.setToolTip(trayModel.tooltip);
+    };
+    QObject::connect(&stableTray, &StableTray::availabilityChanged, &app, [&](bool available) {
+        if (available) {
+            tray.hide();
+        } else if (hasTray) {
+            renderTray(true);
+            syncTooltip(true);
+            tray.show();
+        }
+    });
+    QObject::connect(&attention, &TrayAttention::frameChanged, &app, [&] { renderTray(false); });
     auto updateTray = [&] {
+        if (!hasTray) return;
         trayModel = TrayVisual::build(controller.state(), controller.visibleProviders(), controller.trayProvider(), controller.trayMeter(),
             [&](const QString &provider, const QVariantMap &bucket) { return controller.concern(provider, bucket); });
         const int unread = controller.notifications()->unreadCount();
@@ -366,15 +400,7 @@ int main(int argc, char **argv) {
             attention.update(trayModel);
         }
         renderTray();
-#ifdef HEADROOM_KDE_TRAY
-        if (nativeTray) {
-            nativeTray->setToolTipTitle(trayModel.tooltip.section('\n', 0, 0));
-            nativeTray->setToolTipSubTitle(trayModel.tooltip.section('\n', 1));
-            return;
-        }
-#endif
-        stableTray.setToolTip(trayModel.tooltip);
-        tray.setToolTip(trayModel.tooltip);
+        syncTooltip(false);
     };
     QObject::connect(controller.notifications(), &Notifications::pendingChanged, &app, updateTray);
     QObject::connect(&controller, &Controller::changed, &app, updateTray);

@@ -253,8 +253,11 @@ private slots:
         QCOMPARE(proofs, 1); QCOMPARE(usage, 1); QCOMPARE(controller.backendUrl(), url);
         QVERIFY(!controller.remoteVerificationPending());
         controller.refresh(); QTRY_COMPARE(usage, 2); QTRY_VERIFY(!controller.state()["loading"].toBool()); QCOMPARE(proofs, 1);
+        // Re-saving unchanged connection settings while Ready neither reconnects nor resets the proof backoff.
         QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"interval", 60}, {"notifications", false}}).isEmpty());
-        QTRY_COMPARE(usage, 3); QCOMPARE(proofs, 1);
+        QCOMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
+        QCOMPARE(usage, 2); QCOMPARE(proofs, 1);
+        controller.refresh(); QTRY_COMPARE(usage, 3); QTRY_VERIFY(!controller.state()["loading"].toBool()); QCOMPARE(proofs, 1);
         QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"token", "synthetic-token2"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(usage, 4); QCOMPARE(proofs, 2);
     }
@@ -310,6 +313,7 @@ private slots:
         QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
         QList<QByteArray> directory, edits;
         bool holdUsage = false;
+        int usageStatus = 200;
         QPointer<QTcpSocket> heldUsage;
         connect(&server, &QTcpServer::newConnection, this, [&] {
             auto socket = server.nextPendingConnection();
@@ -323,7 +327,8 @@ private slots:
                 if (providers) directory.append(bytes);
                 if (bytes.startsWith("PUT /api/v1/providers/")) edits.append(bytes);
                 if (holdUsage && bytes.startsWith("GET /api/v1/usage ")) { heldUsage = socket; return; }
-                sendResponse(socket, providers ? TestProviders::json(TestProviders::directory()) : TestUsage::snapshot());
+                sendResponse(socket, providers ? TestProviders::json(TestProviders::directory()) : TestUsage::snapshot(),
+                    providers ? 200 : usageStatus);
             };
             connect(socket, &QTcpSocket::readyRead, socket, read);
             QMetaObject::invokeMethod(socket, read, Qt::QueuedConnection);
@@ -336,6 +341,12 @@ private slots:
         QCOMPARE(directory.size(), 1);
         QVERIFY(!HttpAssertions::hasHeader(directory.first(), "Authorization"));
 
+        // Drop out of Ready first; a preference-only save while Ready stays Ready,
+        // while saving from Offline re-enters Connecting with the directory still loaded.
+        usageStatus = 503;
+        controller.refresh();
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("offline"));
+        usageStatus = 200;
         holdUsage = true;
         QVERIFY(controller.saveSettings({{"interval", 120}}).isEmpty());
         QTRY_VERIFY(heldUsage);
@@ -466,7 +477,7 @@ private slots:
         QVERIFY(credentials);
         const QSignalBlocker blockCredentials(credentials);
         QStringList capabilities;
-        connect(&controller, &Controller::providersChanged, &controller, [&] { capabilities.append(controller.providersCapability()); });
+        connect(&controller, &Controller::providerDirectoryChanged, &controller, [&] { capabilities.append(controller.providersCapability()); });
         TlsFixture::configure(server, true);
         server.holdUsage = true;
         controller.refresh();

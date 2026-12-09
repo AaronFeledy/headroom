@@ -33,6 +33,37 @@ ApplicationWindow {
     property var liveProviders: backend.visibleProviders
     property var providerDirectory: backend.providerStatus
     property var shownProviders: providers.filter(p => filter === "All providers" || p.provider_name === filter)
+    function providerKey(row) {
+        return row.account && row.account.id
+            ? (row.provider_type || row.provider_name) + ":" + row.account.id
+            : row.provider_name
+    }
+    // Cards update in place by row key so expanded details and meter animations survive polls.
+    ListModel { id: shownProviderModel }
+    function syncShownProviders() {
+        const list = shownProviders
+        const wanted = Object.create(null)
+        for (let i = 0; i < list.length; ++i) wanted[providerKey(list[i])] = true
+        for (let i = shownProviderModel.count - 1; i >= 0; --i) {
+            if (!wanted[shownProviderModel.get(i).key]) shownProviderModel.remove(i)
+        }
+        for (let i = 0; i < list.length; ++i) {
+            const key = providerKey(list[i])
+            let existing = -1
+            for (let j = i; j < shownProviderModel.count; ++j) {
+                if (shownProviderModel.get(j).key === key) { existing = j; break }
+            }
+            if (existing >= 0) {
+                if (existing !== i) shownProviderModel.move(existing, i, 1)
+                shownProviderModel.set(i, {key: key, entry: list[i]})
+            } else {
+                shownProviderModel.insert(i, {key: key, entry: list[i]})
+            }
+        }
+        while (shownProviderModel.count > list.length) shownProviderModel.remove(shownProviderModel.count - 1)
+    }
+    onShownProvidersChanged: syncShownProviders()
+    Component.onCompleted: if (shownProviderModel.count === 0) syncShownProviders()
     // A ready server that lists providers but has no card to show.
     readonly property bool accountsEmpty: window.state.status === "ready"
         && providers.length === 0 && providerDirectory.length > 0
@@ -65,9 +96,21 @@ ApplicationWindow {
         return providers.filter(p => !p.stale && (!p.is_success || p.buckets.some(b => backend.concern(p.provider_name, b).severity > 0))).length
     }
     property string nextReset: {
-        let values = []
-        for (const p of liveProviders) for (const b of p.buckets) if (b.resets_at && new Date(b.resets_at).getTime() > Date.now()) values.push(b.resets_at)
-        values.sort(); return values.length ? backend.countdown(values[0]).replace("Resets in ", "") : "—"
+        window.state
+        let earliest = null
+        let earliestMs = Infinity
+        const now = Date.now()
+        for (const p of liveProviders) {
+            for (const b of p.buckets) {
+                if (!b.resets_at) continue
+                const ms = Date.parse(b.resets_at)
+                if (Number.isFinite(ms) && ms > now && ms < earliestMs) {
+                    earliestMs = ms
+                    earliest = b.resets_at
+                }
+            }
+        }
+        return earliest ? backend.countdown(earliest).replace("Resets in ", "") : "—"
     }
     property var refreshStatus: backend.refreshStatus
     onClosing: function(close) { if (trayAvailable) { close.accepted = false; hide() } }
@@ -257,10 +300,10 @@ ApplicationWindow {
                         visible: window.providers.length > 0
                         Layout.fillWidth: true; spacing: 12
                         Repeater {
-                            model: window.shownProviders
+                            model: shownProviderModel
                             ProviderCard {
-                                required property var modelData
-                                provider: modelData; offline: window.serverOffline; Layout.fillWidth: true
+                                required property var entry
+                                provider: entry; offline: window.serverOffline; Layout.fillWidth: true
                                 notificationViewport: scroll
                                 presentingNotifications: window.presentingNotifications && !notificationReveal.running
                                 onResetRequested: if (backend.prepareReset(name)) resetOptions.open()
@@ -411,9 +454,10 @@ ApplicationWindow {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: window.compact ? 16 : 24; topMargin: 12 }
                 spacing: 10
                 Text {
+                    objectName: "offlineBanner"
                     visible: window.state.status === "offline"
                     Layout.fillWidth: true; wrapMode: Text.WordWrap
-                    text: window.state.message + (window.state.lastGood ? " Last readings are retained." : "")
+                    text: window.state.message + (window.providers.some(p => p.stale) ? " Last readings are retained." : "")
                     textFormat: Text.PlainText; color: Theme.red; font.pixelSize: 11
                 }
                 RowLayout {
@@ -468,7 +512,7 @@ ApplicationWindow {
                             Text {
                                 id: footerStatus; objectName: "footerStatus"
                                 Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 10
-                                text: window.state.status === "offline" ? (window.state.retrySeconds > 0 ? "Offline · retry in " + window.state.retrySeconds + "s" : "Offline · use Refresh to retry") : window.refreshStatus.notice ? window.refreshStatus.notice : window.state.loading ? "Refreshing…" : window.state.status === "connecting" ? window.state.message : window.state.status === "ready" ? window.state.updated : "Not connected"
+                                text: window.state.status === "offline" ? (backend.retrySeconds > 0 ? "Offline · retry in " + backend.retrySeconds + "s" : "Offline · use Refresh to retry") : window.refreshStatus.notice ? window.refreshStatus.notice : window.state.loading ? "Refreshing…" : window.state.status === "connecting" ? window.state.message : window.state.status === "ready" ? window.state.updated : "Not connected"
                                 color: window.state.status === "offline" ? Theme.red : Theme.muted
                                 HoverHandler { id: statusHover }
                                 ToolTip.visible: statusHover.hovered

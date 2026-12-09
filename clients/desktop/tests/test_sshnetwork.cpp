@@ -1,8 +1,10 @@
 #include "sshnetwork.h"
 
 #include <QNetworkReply>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+#include <optional>
 #include "statemachine_assertions.h"
 
 class SshNetworkTest final : public QObject {
@@ -179,6 +181,38 @@ private slots:
         QCOMPARE(legacy->error(), QNetworkReply::NoError);
         QCOMPARE(legacy->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 400);
         QCOMPARE(legacy->readAll(), QByteArrayLiteral("{\"error\":\"invalid request\"}"));
+    }
+
+    void sshChildProcessDropsHeadroomSecrets()
+    {
+        const QByteArrayList secrets{
+            "USAGE_AUTH_TOKEN",
+            "USAGE_CONFIG",
+            "HEADROOM_AUTH_TOKEN",
+            "HEADROOM_AUTH_TOKEN_FILE",
+            "HEADROOM_CREDENTIAL_SNAPSHOT_ROOT",
+            "HEADROOM_PUBLIC_LAUNCHER_PID",
+            "HEADROOM_PUBLIC_LAUNCHER_PATH",
+            "HEADROOM_PUBLIC_LAUNCHER_TOKEN",
+        };
+        QList<QPair<QByteArray, std::optional<QByteArray>>> saved;
+        for (const auto &key : secrets) {
+            if (qEnvironmentVariableIsSet(key.constData())) saved.append({key, qgetenv(key.constData())});
+            else saved.append({key, std::nullopt});
+            qputenv(key.constData(), "synthetic-secret");
+        }
+        auto restore = qScopeGuard([&] {
+            for (const auto &[key, value] : saved) {
+                if (value) qputenv(key.constData(), *value);
+                else qunsetenv(key.constData());
+            }
+        });
+        SshNetworkAccessManager network({QStringLiteral(SSH_FIXTURE_PATH), 2000});
+        auto reply = network.get(QNetworkRequest(QUrl(QStringLiteral("ssh://envcheck/api/v1/usage"))));
+        QSignalSpy finished(reply, &QNetworkReply::finished);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(reply->error(), QNetworkReply::NoError);
+        QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 200);
     }
 };
 

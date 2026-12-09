@@ -22,6 +22,16 @@ int main(int argc, char **argv)
     if (host == QStringLiteral("escaped")) { fputs("{\"\\u0073chema\":1,\"status\":200,\"body\":\"W10=\"}\n", stdout); return 0; }
     if (host == QStringLiteral("badbase64")) { fputs("{\"schema\":1,\"status\":200,\"body\":\"Zh==\"}\n", stdout); return 0; }
     if (host == QStringLiteral("extra")) { fputs("{\"schema\":1,\"status\":200,\"body\":\"W10=\"}\nnoise\n", stdout); return 0; }
+    if (host == QStringLiteral("envcheck")) {
+        for (const char *name : {"USAGE_AUTH_TOKEN", "USAGE_CONFIG", "HEADROOM_AUTH_TOKEN",
+                                 "HEADROOM_AUTH_TOKEN_FILE", "HEADROOM_CREDENTIAL_SNAPSHOT_ROOT",
+                                 "HEADROOM_PUBLIC_LAUNCHER_PID", "HEADROOM_PUBLIC_LAUNCHER_PATH",
+                                 "HEADROOM_PUBLIC_LAUNCHER_TOKEN"}) {
+            if (qEnvironmentVariableIsSet(name)) return 11;
+        }
+        fputs("{\"schema\":1,\"status\":200,\"body\":\"W10=\"}\n", stdout);
+        return 0;
+    }
     QJsonParseError error;
     const auto request = QJsonDocument::fromJson(requestBytes.trimmed(), &error).object();
     if (error.error != QJsonParseError::NoError || request.size() != 4 || request.value("schema").toInt() != 1) return 7;

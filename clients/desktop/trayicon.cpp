@@ -1,4 +1,5 @@
 #include "trayvisual.h"
+#include <QFile>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
@@ -10,10 +11,13 @@ bool isMeter(TrayVisual::Kind kind) {
 }
 QPixmap providerPixmap(const QString &provider) {
     if (provider.isEmpty()) return {};
-    const QString key = QStringLiteral("Headroom/tray-provider/") + provider.toLower();
+    const QString lower = provider.toLower();
+    const QString key = QStringLiteral("Headroom/tray-provider/") + lower;
     QPixmap result;
     if (QPixmapCache::find(key, &result)) return result;
-    const QIcon icon(QString(":/provider-icons/%1.svg").arg(provider.toLower()));
+    const QString resource = QStringLiteral(":/provider-icons/%1.svg").arg(lower);
+    if (!QFile::exists(resource)) return {};
+    const QIcon icon(resource);
     if (icon.isNull()) return {};
     const QImage image = icon.pixmap(128, 128).toImage();
     // Favicons include different transparent margins. Fit the actual artwork
@@ -182,6 +186,32 @@ QPixmap renderIcon(const TrayVisual::Model &model, int size, const TrayVisual::A
     drawUnreadBadge(p, model.unread);
     return pixmap;
 }
+}
+
+TrayVisual::IconKey TrayVisual::iconKey(const Model &model, const AttentionFrame &attention) {
+    IconKey key;
+    key.kind = model.kind;
+    key.unread = model.unread;
+    if (model.kind == Kind::Offline) return key;
+    key.iconProvider = (model.providerType.isEmpty() ? model.provider : model.providerType).toLower();
+    if (isMeter(model.kind)) {
+        key.level = model.level;
+        key.secondary = model.secondary;
+        key.usedArc = model.used > 0 ? qRound(qBound(0.0, model.used, 100.0) / 100.0 * 5760) : -1;
+        key.expectedMilli = model.expected >= 0 && std::isfinite(model.expected)
+            ? qRound(qBound(0.0, model.expected, 100.0) * 1000.0) : -1;
+        const bool critical = model.level == Usage::WarningLevel::Critical
+            || model.secondary == Usage::WarningLevel::Critical;
+        if (critical) {
+            key.fireMilli = qRound(qBound(0.0, attention.fire, 1.0) * 1000.0);
+            if (key.fireMilli > 0) {
+                const double phase = attention.phase - std::floor(attention.phase);
+                key.phaseMilli = qRound(phase * 1000.0);
+            }
+            key.flash = attention.flash;
+        }
+    }
+    return key;
 }
 
 QIcon TrayVisual::icon(const Model &model, const AttentionFrame &attention) {

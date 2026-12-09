@@ -17,7 +17,6 @@ void Controller::watchWindowForLooks(QWindow &window, bool capture) {
         if (serial == m_snapshotSerial) return;
         const bool firstSnapshot = serial == 0;
         serial = m_snapshotSerial;
-        m_lookSnapshotGeneration = m_connectionGeneration;
         // Only the first accepted snapshot can fulfil an early open. Subsequent
         // opens skipped by the request gate are never queued.
         if (firstSnapshot && window.isVisible()) requestLook();
@@ -36,7 +35,8 @@ QJsonObject Controller::usageIPCResponse(const QJsonObject &request) {
 }
 
 void Controller::requestLook() {
-    if (m_snapshotSerial == 0 || m_lookSnapshotGeneration != m_connectionGeneration
+    if (m_captureMode || m_status != ConnectionStatus::Ready || remoteVerificationPending()
+        || m_snapshotSerial == 0 || m_lookSnapshotGeneration != m_connectionGeneration
         || m_request != Request::None || m_recovery.isActive() || m_resetBusy
         || m_automationReply || m_credentials.busy()
         || (m_mode == QStringLiteral("local") && !m_server.isAvailable())) return;

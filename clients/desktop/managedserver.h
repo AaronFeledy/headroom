@@ -74,6 +74,7 @@ private:
     void enter(State next, const QString &message = {});
     void setFailure(const QString &message, const QString &kind);
     void disposeProcess(bool kill);
+    void abortRestart(const QString &message);
     QString binaryPath() const;
     bool assignWindowsJob();
     void closeWindowsJob();
@@ -96,6 +97,7 @@ private:
     // followed by a relaunch for the same file.
     QString m_lastOwnedConfigPath;
     QPointer<QObject> m_restartRequest;
+    std::function<void(const QString &)> m_abortRestart;
     QByteArray m_identityOutput;
     QByteArray m_sessionNonce;
     QByteArray m_sessionToken;
