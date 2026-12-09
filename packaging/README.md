@@ -446,19 +446,23 @@ elapsed seconds, so a mirror or package-installation failure can be distinguishe
 from a Headroom build or smoke failure without rerunning the job.
 
 `.github/workflows/headroom-packages.yml` accepts one validated version and
-builds the same five desktop and six CLI packages for pull requests, main-branch releases
-and explicit `v*` tags. It runs the native desktop, package, installer and
-transaction gates before assembling a reviewable `headroom-release-assets`
-artifact. That artifact contains the eleven packages, three release manifests,
-`install.sh`, `install.ps1`, six standalone server binaries and `SHA256SUMS`.
-The PR caller uses a version with build metadata so that path is exercised
-without publishing. The release caller resolves a main-branch version in
-dry-run mode, and the resolver and package jobs remain read-only. Only after the
+builds the same five desktop and six CLI packages for pull requests and
+manually dispatched `Release` runs on `main`. It runs the native desktop,
+package, installer and transaction gates before assembling a reviewable
+`headroom-release-assets` artifact. That artifact contains the eleven packages,
+three release manifests, `install.sh`, `install.ps1`, six standalone server
+binaries and `SHA256SUMS`.
+The PR caller (`.github/workflows/build.yml`) uses a version with build metadata
+so that path is exercised without publishing. The release caller
+(`.github/workflows/release.yml`) triggers only on `workflow_dispatch` and
+requires `refs/heads/main`; merges to `main` and pushed `v*` tags do not
+trigger a release automatically. Its resolver checks for an existing release tag
+at the initiating commit or resolves the next main-branch version in dry-run
+mode, and both the resolver and package jobs remain read-only. Only after the
 native, server, Docker and installer gates pass does its write-scoped
-publication job create or verify the tag at the initiating commit and publish
-the aggregate artifact. The main run does not rely on the `GITHUB_TOKEN` tag
-event to start another run. A separately pushed `v*` tag uses the identical
-package and publication recipe. The publication tag is annotated with the
-resolved changelog. A rerun detects one validated stable tag already pointing
-to the exact initiating commit, reuses its version and message, and rejects an
-ambiguous or differently targeted tag instead of incrementing again.
+publication job create or verify the annotated tag (with the resolved changelog)
+at the initiating commit and publish the aggregate artifact. The release run
+does not rely on a `GITHUB_TOKEN` tag event to start another run. A rerun
+detects one validated stable tag already pointing to the exact initiating
+commit, reuses its version and message, and rejects an ambiguous or differently
+targeted tag instead of incrementing again.

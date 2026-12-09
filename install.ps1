@@ -27,6 +27,9 @@ $allowedDownloadHosts = @('api.github.com', 'github.com', 'github-releases.githu
 function Save-HeadroomFile {
     param([Parameter(Mandatory)][uri]$Uri, [Parameter(Mandatory)][string]$Destination, [long]$MaxBytes = 8MB, [int]$TimeoutSeconds = 120)
     Add-Type -AssemblyName System.Net.Http
+    if ([int][System.Net.ServicePointManager]::SecurityProtocol -ne 0) {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+    }
     $current = $Uri
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     for ($redirects = 0; $redirects -le 5; $redirects++) {

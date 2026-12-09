@@ -9,7 +9,7 @@ INSTALLER = Path(__file__).resolve().parents[2] / "install.sh"
 
 
 class InstallerPlatformTests(unittest.TestCase):
-    def dry_run(self, system, architecture, *arguments):
+    def run_installer(self, system, architecture, *arguments):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "bin"
@@ -21,10 +21,13 @@ class InstallerPlatformTests(unittest.TestCase):
             env = os.environ | {"HOME": str(home), "XDG_DATA_HOME": str(root / "xdg data"),
                                 "PATH": str(binary) + os.pathsep + os.environ["PATH"],
                                 "TEST_SYSTEM": system, "TEST_ARCH": architecture}
-            result = subprocess.run(["sh", str(INSTALLER), "--dry-run", *arguments], env=env,
+            result = subprocess.run(["sh", str(INSTALLER), *arguments], env=env,
                                     capture_output=True, text=True, timeout=10)
-            self.assertFalse(home.exists(), "dry run must not create install directories")
+            self.assertFalse(home.exists(), "installer test must not create install directories")
             return result
+
+    def dry_run(self, system, architecture, *arguments):
+        return self.run_installer(system, architecture, "--dry-run", *arguments)
 
     def test_mac_defaults_for_both_native_architectures(self):
         for architecture in ("x86_64", "arm64"):
@@ -57,6 +60,14 @@ class InstallerPlatformTests(unittest.TestCase):
         result = self.dry_run("Linux", "x86_64", "--install-root", "/tmp/custom root")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("/tmp/custom root/headroom-launcher", result.stdout)
+
+    def test_missing_option_values_exit_two_cleanly(self):
+        for flag in ("--package", "--release-manifest", "--install-root", "--entry-path", "--cli-entry-path"):
+            with self.subTest(flag=flag):
+                result = self.run_installer("Linux", "x86_64", flag)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(f"missing value for {flag}", result.stderr)
+                self.assertNotIn("parameter not set", result.stderr)
 
 
 if __name__ == "__main__":

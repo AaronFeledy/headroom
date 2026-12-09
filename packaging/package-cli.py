@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import go_licenses
 from validate_version import validate
 
 
@@ -39,31 +40,30 @@ def main():
         copy(source.resolve(), root / (name + extension), True)
     repository = Path(__file__).resolve().parent.parent
     copy(repository / "LICENSE", root / "bundle/share/licenses/headroom/LICENSE")
+    manager_module = repository / "packaging/headroom-manager"
+    go_version = subprocess.check_output(["go", "env", "GOVERSION"], cwd=manager_module, text=True).strip()
+    go_release = ".".join(go_version.removeprefix("go").split(".")[:2])
+    # Linked third-party modules are discovered from the module graph via go list -deps
+    # rather than hardcoded versions. The archive itself is validated only by the Go manager.
+    collected = go_licenses.collect(
+        [(manager_module, ["./cmd/headroom", "./cmd/headroom-manager"])],
+        root / "bundle/share/licenses/go",
+        platform=args.platform,
+        arch=args.arch,
+        cgo_enabled="0",
+    )
     notices = root / "bundle/share/headroom/THIRD_PARTY_NOTICES.txt"
     notices.parent.mkdir(parents=True)
-    notices.write_text("Headroom CLI includes the Go runtime, golang.org/x/sys, golang.org/x/term, "
-                       "Google Protocol Buffers for Go, and go-yaml v3.\n"
-                       "Their license texts are included under share/licenses/go. No Qt runtime is included.\n")
+    module_lines = "\n".join(f"- {entry['destination']}" for entry in collected)
+    notices.write_text(
+        "Headroom CLI includes the Go runtime and the following linked third-party Go modules:\n"
+        f"{module_lines}\n\n"
+        "Their license, notice, copyright, and patent texts are included under share/licenses/go.\n"
+        "No Qt runtime is included.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     notices.chmod(0o644)
-    goroot = Path(subprocess.check_output(["go", "env", "GOROOT"], text=True).strip())
-    go_version = subprocess.check_output(["go", "env", "GOVERSION"], text=True).strip()
-    go_release = ".".join(go_version.removeprefix("go").split(".")[:2])
-    cache = Path(subprocess.check_output(["go", "env", "GOMODCACHE"], text=True).strip())
-    runtime_license = next((path for path in (goroot / "LICENSE", Path("/usr/share/licenses/go/LICENSE")) if path.is_file()), None)
-    if runtime_license is None:
-        raise SystemExit("the installed Go runtime license could not be found")
-    copy(runtime_license, root / "bundle/share/licenses/go/runtime/LICENSE")
-    # Module versions are resolved from the module graph, never silently from a
-    # newer cache entry. The archive itself is validated only by the Go manager.
-    modules = ("golang.org/x/sys", "golang.org/x/term", "google.golang.org/protobuf", "gopkg.in/yaml.v3")
-    for module in modules:
-        version = subprocess.check_output(["go", "list", "-m", "-f", "{{.Version}}", module],
-            cwd=repository / "packaging/headroom-manager", text=True).strip()
-        source = cache / f"{module}@{version}"
-        target = root / "bundle/share/licenses/go" / module
-        copy(source / "LICENSE", target / "LICENSE")
-        if (source / "NOTICE").is_file():
-            copy(source / "NOTICE", target / "NOTICE")
     if args.platform == "macos":
         if sys.platform != "darwin":
             raise SystemExit("macOS CLI packages require native signing and execution validation")

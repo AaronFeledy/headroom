@@ -23,13 +23,14 @@ else
 fi
 no_launch=0
 dry_run=0
+require_arg() { [ "$2" -ge 2 ] || { echo "missing value for $1" >&2; exit 2; }; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --package) package_path=$2; shift 2 ;;
-    --release-manifest) manifest_path=$2; shift 2 ;;
-    --install-root) install_root=$2; shift 2 ;;
-    --entry-path) entry_path=$2; shift 2 ;;
-    --cli-entry-path) cli_entry_path=$2; shift 2 ;;
+    --package) require_arg "$1" "$#"; package_path=$2; shift 2 ;;
+    --release-manifest) require_arg "$1" "$#"; manifest_path=$2; shift 2 ;;
+    --install-root) require_arg "$1" "$#"; install_root=$2; shift 2 ;;
+    --entry-path) require_arg "$1" "$#"; entry_path=$2; shift 2 ;;
+    --cli-entry-path) require_arg "$1" "$#"; cli_entry_path=$2; shift 2 ;;
     --cli) package_kind=cli; no_launch=1; shift ;;
     --no-launch) no_launch=1; shift ;;
     --dry-run) dry_run=1; shift ;;
