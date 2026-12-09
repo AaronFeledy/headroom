@@ -37,7 +37,6 @@ public:
     bool start(const QString &id, const QString &expectDir);
     // Closes the helper's stdin; a helper that hasn't exited after the grace period is killed.
     void cancel();
-    // Returns a finished install to idle.
     void dismiss();
 signals:
     void changed();
@@ -49,6 +48,7 @@ private:
     void enter(State next);
     QString helperPath() const;
     void readOutput();
+    void acceptLines();
     void acceptLine(const QByteArray &line);
     void finish();
     void log(const QString &message) const;

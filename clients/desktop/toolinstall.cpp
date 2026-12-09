@@ -161,14 +161,18 @@ void ToolInstallService::readOutput() {
     const auto bytes = m_process->readAllStandardOutput();
     if (m_violation) return;
     m_buffer += bytes;
+    acceptLines();
+    if (m_buffer.size() > maximumLine) m_violation = true;
+    if (m_violation) m_buffer.clear();
+}
+
+void ToolInstallService::acceptLines() {
     qsizetype end;
     while (!m_violation && (end = m_buffer.indexOf('\n')) >= 0) {
         const auto line = m_buffer.first(end);
         m_buffer.remove(0, end + 1);
         acceptLine(line);
     }
-    if (m_buffer.size() > maximumLine) m_violation = true;
-    if (m_violation) m_buffer.clear();
 }
 
 void ToolInstallService::acceptLine(const QByteArray &line) {
@@ -224,12 +228,7 @@ void ToolInstallService::finish() {
     process->disconnect(this);
     if (!m_violation) {
         m_buffer += process->readAllStandardOutput();
-        qsizetype end;
-        while (!m_violation && (end = m_buffer.indexOf('\n')) >= 0) {
-            const auto line = m_buffer.first(end);
-            m_buffer.remove(0, end + 1);
-            acceptLine(line);
-        }
+        acceptLines();
         // Every protocol line ends with a newline.
         if (!m_buffer.isEmpty()) m_violation = true;
     }

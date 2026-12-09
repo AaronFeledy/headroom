@@ -6,7 +6,6 @@
 namespace {
 constexpr qint64 maximumDirectoryBytes = 32 * 1024;
 
-// The server's platform key runs on this computer's operating system.
 bool platformIsThisComputer(const QString &platform) {
 #if defined(Q_OS_WIN)
     return platform.startsWith(QStringLiteral("windows_"));
