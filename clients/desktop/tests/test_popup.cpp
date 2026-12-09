@@ -145,22 +145,25 @@ private slots:
         QTRY_COMPARE(window.size(), before - QSize(80, 60));
     }
     void programmaticPositionDoesNotOverwritePreferredSize() {
-        QQuickWindow window;
-        QSize saved;
-        int writes = 0;
-        TrayPopup popup(&window, true, QSize(1200, 900), [&](QSize size) { saved = size; ++writes; });
-        // Show the window directly at a different size so popup.show() must resize an already-visible window.
-        window.resize(500, 450);
-        window.show();
-        QTRY_VERIFY(window.isVisible());
-        QCOMPARE(writes, 0);
-        popup.show();
-        QCoreApplication::processEvents();
-        QVERIFY(window.size() != QSize(500, 450));
-        window.hide();
-        QTRY_VERIFY(!window.isVisible());
-        QCOMPARE(writes, 0);
-        QVERIFY(!saved.isValid());
+        for (const QSize initial : {QSize(500, 450), QSize(300, 300), QSize(1500, 1100)}) {
+            QQuickWindow window;
+            QSize saved;
+            int writes = 0;
+            TrayPopup popup(&window, true, QSize(1200, 900), [&](QSize size) { saved = size; ++writes; });
+            // Show the window directly at a different size so popup.show() must resize an already-visible window,
+            // including sizes below PopupMinimum where setMinimumSize clamps before resize().
+            window.resize(initial);
+            window.show();
+            QTRY_VERIFY(window.isVisible());
+            QCOMPARE(writes, 0);
+            popup.show();
+            QCoreApplication::processEvents();
+            QVERIFY(window.size() != initial);
+            window.hide();
+            QTRY_VERIFY(!window.isVisible());
+            QCOMPARE(writes, 0);
+            QVERIFY(!saved.isValid());
+        }
     }
 };
 QTEST_MAIN(PopupTest)
