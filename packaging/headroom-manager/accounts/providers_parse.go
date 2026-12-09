@@ -90,12 +90,12 @@ func parseProviders(args []string) (providerCommand, error) {
 			return c, errors.New("usage: headroom providers list [--config PATH]")
 		}
 	case "enable", "disable":
-		if len(positional) != 2 {
+		if len(positional) != 2 || positional[1] == "" {
 			return c, errors.New("usage: headroom providers enable|disable <id> [options]")
 		}
 		c.id = positional[1]
 	case "install", "uninstall", "login":
-		if len(positional) != 2 {
+		if len(positional) != 2 || positional[1] == "" {
 			return c, fmt.Errorf("usage: headroom providers %s <id>", c.action)
 		}
 		c.id = positional[1]
