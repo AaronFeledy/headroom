@@ -64,9 +64,8 @@ func (options Options) defaults() Options {
 	return options
 }
 
-func terminalWidth(writer io.Writer) int {
-	file, ok := writer.(*os.File)
-	if !ok {
+func terminalWidth(file *os.File) int {
+	if file == nil {
 		return 80
 	}
 	width, _, err := term.GetSize(int(file.Fd()))
