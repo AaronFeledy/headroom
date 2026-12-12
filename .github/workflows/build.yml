@@ -15,4 +15,5 @@ jobs:
   headroom:
     uses: $/.github/workflows/headroom-packages.yml
     with:
-      version: ${{ format('0.1.0+pr.{0}.{1}', github.event.pull_request.number, github.run_attempt) }}
+      # Retried jobs reuse packages built by earlier attempts of this run.
+      version: ${{ format('0.1.0+pr.{0}.{1}', github.event.pull_request.number, github.run_number) }}
