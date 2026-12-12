@@ -2,7 +2,7 @@ module github.com/AaronFeledy/claude-usage-widget/server
 
 go 1.25.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	golang.org/x/sys v0.36.0

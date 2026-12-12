@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -215,7 +216,12 @@ func runDashboard(ctx context.Context, options Options) error {
 	color := terminal && !flags.plain && !envPresent(options.Env, "NO_COLOR")
 	watch := flags.watch || (!flags.once && !flags.plain && !flags.json && terminal)
 	live := watch && terminal && !flags.plain && !flags.json
-	resizeEvents, stopResize := watchTerminalResize(live)
+	// Only file-backed terminals can report a new width after a resize.
+	var terminalFile *os.File
+	if terminal {
+		terminalFile, _ = options.Stdout.(*os.File)
+	}
+	resizeEvents, stopResize := watchTerminalResize(live && terminalFile != nil)
 	defer stopResize()
 	var look lookAction
 	if live {
@@ -228,10 +234,7 @@ func runDashboard(ctx context.Context, options Options) error {
 	lastOffline := false
 	var lastFetchErr error
 	renderFrame := func(now time.Time, offline bool, fetchErr error) error {
-		width := 80
-		if terminal {
-			width = terminalWidth(options.Stdout)
-		}
+		width := terminalWidth(terminalFile)
 		var frame strings.Builder
 		if offline {
 			message := "Usage unavailable"
