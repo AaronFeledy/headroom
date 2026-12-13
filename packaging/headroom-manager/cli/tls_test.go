@@ -87,7 +87,7 @@ func Test_CLI_HTTP_upgrades_on_same_port(t *testing.T) {
 	}
 }
 
-func Test_CLI_HTTP_falls_back_silently_for_old_server(t *testing.T) {
+func Test_CLI_HTTP_never_sends_token_to_old_server(t *testing.T) {
 	// Given
 	var sent atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,11 +100,13 @@ func Test_CLI_HTTP_falls_back_silently_for_old_server(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	options := Options{Env: []string{"HEADROOM_AUTH_TOKEN=fixture-token"}}.defaults()
-	// When
-	body, err := fetchHTTP(context.Background(), options, server.URL)
-	// Then
-	if err != nil || string(body) != "[]" || sent.Load() != 1 {
-		t.Fatalf("body=%s sent=%d err=%v", body, sent.Load(), err)
+	for range 2 {
+		if _, err := fetchHTTP(t.Context(), options, server.URL); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+			t.Fatalf("expected HTTPS guidance, got %v", err)
+		}
+	}
+	if sent.Load() != 0 {
+		t.Fatal("sent bearer over HTTP")
 	}
 }
 

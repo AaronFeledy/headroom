@@ -2,15 +2,13 @@
 #include "logincopy.h"
 #include "serverconnection.h"
 #include "controller.h"
-#include "tls_fixture.h"
+#include "proofserver.h"
 #include "connect_proxy_fixture.h"
 #include "usagefixture.h"
 #include "http_assertions.h"
 #include "providerfixture.h"
 #include <QtTest>
 #include "statemachine_assertions.h"
-#include <QCryptographicHash>
-#include <QMessageAuthenticationCode>
 #include <QUrlQuery>
 #include <QSslServer>
 #include <QTemporaryDir>
@@ -19,72 +17,12 @@
 #include <tuple>
 
 namespace {
-void sendResponse(QTcpSocket *socket, const QByteArray &body, int status = 200) {
-    socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Type: application/json\r\nContent-Length: "
-        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-    socket->disconnectFromHost();
-}
-
-QByteArray proofJson(const QByteArray &nonce, const QByteArray &token, const QSslCertificate &certificate) {
-    const auto fingerprint = QCryptographicHash::hash(certificate.toDer(), QCryptographicHash::Sha256).toHex();
-    const auto proof = QMessageAuthenticationCode::hash(QByteArrayLiteral("headroom-tls-proof-v1\n")
-        + nonce.toLower() + '\n' + fingerprint, token, QCryptographicHash::Sha256).toHex();
-    return QJsonDocument(QJsonObject{{"certificate_sha256", QString::fromLatin1(fingerprint)},
-        {"proof", QString::fromLatin1(proof)}}).toJson(QJsonDocument::Compact);
-}
 QVariantMap provider(const QString &state = QStringLiteral("expired"), const QString &kind = QStringLiteral("cli"),
                      const QString &name = QStringLiteral("cursor-agent")) {
     return {{"provider_name", "Cursor"}, {"error", "Synthetic error"}, {"auth", QVariantMap{{"state", state},
         {"source", QVariantMap{{"kind", kind}, {"name", name}}}, {"checked", QVariantList{}}}}};
 }
-class ProofServer : public QSslServer {
-public:
-    QList<QByteArray> requests;
-    QByteArray token = "synthetic-token";
-    bool invalidProof = false;
-    bool holdUsage = false;
-    QPointer<QTcpSocket> heldUsage;
-    explicit ProofServer(bool replacement = false) {
-        TlsFixture::configure(*this, replacement);
-        connect(this, &QTcpServer::pendingConnectionAvailable, this, [this] {
-            while (hasPendingConnections()) {
-                auto socket = nextPendingConnection();
-                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-                const auto read = [this, socket] {
-                    const auto bytes = socket->property("request").toByteArray() + socket->readAll();
-                    socket->setProperty("request", bytes);
-                    if (!bytes.contains("\r\n\r\n") || socket->property("handled").toBool()) return;
-                    socket->setProperty("handled", true); requests.append(bytes);
-                    const QUrl url(QStringLiteral("https://fixture") + QString::fromLatin1(bytes.split(' ')[1]));
-                    QByteArray body;
-                    if (url.path().endsWith(QStringLiteral("tls/proof"))) {
-                        const auto nonce = QUrlQuery(url).queryItemValue(QStringLiteral("nonce")).toLatin1();
-                        body = proofJson(nonce, invalidProof ? QByteArrayLiteral("wrong-token") : token, sslConfiguration().localCertificate());
-                    } else if (url.path().endsWith(QStringLiteral("/api/v1/providers"))) {
-                        body = TestProviders::json(TestProviders::directory());
-                    } else {
-                        if (holdUsage && url.path().endsWith(QStringLiteral("/api/v1/usage"))) {
-                            heldUsage = socket;
-                            return;
-                        }
-                        body = TestUsage::snapshot();
-                    }
-                    sendResponse(socket, body);
-                };
-                connect(socket, &QTcpSocket::readyRead, socket, read);
-                QMetaObject::invokeMethod(socket, read, Qt::QueuedConnection);
-            }
-        });
-    }
-    QString url(const QString &scheme = QStringLiteral("https")) const {
-        return QStringLiteral("%1://headroom-proxy-fixture.invalid:%2/base").arg(scheme).arg(serverPort());
-    }
-    QList<QByteArray> usageAndProofRequests() const {
-        auto result = requests;
-        result.removeIf([](const auto &request) { return request.startsWith("GET /base/api/v1/providers "); });
-        return result;
-    }
-};
+
 }
 
 class LoginTest : public QObject {
@@ -196,7 +134,7 @@ private slots:
     void proofVerification() {
         const QByteArray nonce(64, 'a'), token("synthetic-token");
         const auto certificate = TlsFixture::certificate();
-        const auto valid = proofJson(nonce, token, certificate);
+        const auto valid = TlsFixture::proofJson(nonce, token, certificate);
         QVERIFY(TlsProof::verify(valid, nonce, token, certificate).verified());
         QVERIFY(TlsProof::verify(valid, nonce.toUpper(), token, certificate).verified());
         QCOMPARE(TlsProof::verify(valid, nonce, "wrong", certificate).failure, TlsProof::Failure::InvalidProof);
@@ -249,25 +187,18 @@ private slots:
         QTemporaryDir dir; Controller controller(dir.filePath("settings.json"), nullptr, false, {}, {}, {}, false);
         const auto url = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
         QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"token", "synthetic-token"}, {"interval", 60}, {"notifications", false}}).isEmpty());
-        QTRY_VERIFY2(controller.state()["status"].toString() == QStringLiteral("ready"), qPrintable(controller.diagnosticText()));
-        QCOMPARE(proofs, 1); QCOMPARE(usage, 1); QCOMPARE(controller.backendUrl(), url);
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("offline"));
+        QCOMPARE(proofs, 1); QCOMPARE(usage, 0); QCOMPARE(controller.backendUrl(), url);
+        QVERIFY(controller.requiresHttpsUpgrade());
         QVERIFY(!controller.remoteVerificationPending());
-        controller.refresh(); QTRY_COMPARE(usage, 2); QTRY_VERIFY(!controller.state()["loading"].toBool()); QCOMPARE(proofs, 1);
-        // Re-saving unchanged connection settings while Ready neither reconnects nor resets the proof backoff.
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"interval", 60}, {"notifications", false}}).isEmpty());
-        QCOMPARE(controller.state()["status"].toString(), QStringLiteral("ready"));
-        QCOMPARE(usage, 2); QCOMPARE(proofs, 1);
-        controller.refresh(); QTRY_COMPARE(usage, 3); QTRY_VERIFY(!controller.state()["loading"].toBool()); QCOMPARE(proofs, 1);
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"token", "synthetic-token2"}, {"interval", 60}, {"notifications", false}}).isEmpty());
-        QTRY_COMPARE(usage, 4); QCOMPARE(proofs, 2);
-    }
-    void providerRequestsWaitForProofAndNeverUseTokenOnPlainHttp_data() {
-        QTest::addColumn<int>("usageStatus");
-        QTest::newRow("fallback-success") << 200;
-        QTest::newRow("fallback-failure") << 503;
+        controller.refresh();
+        controller.requestRefresh();
+        QVERIFY(controller.saveSettings({{"token", "synthetic-token2"}}).isEmpty());
+        QTRY_COMPARE(proofs, 2);
+        QTRY_COMPARE(controller.state()["status"].toString(), QStringLiteral("offline"));
+        QCOMPARE(usage, 0);
     }
     void providerRequestsWaitForProofAndNeverUseTokenOnPlainHttp() {
-        QFETCH(int, usageStatus);
         QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
         QPointer<QTcpSocket> proof;
         QList<QByteArray> plainRequests;
@@ -281,7 +212,7 @@ private slots:
                 if (!bytes.contains("\r\n\r\n") || socket->property("handled").toBool()) return;
                 socket->setProperty("handled", true);
                 plainRequests.append(bytes);
-                sendResponse(socket, TestUsage::snapshot(), usageStatus);
+                sendResponse(socket, TestUsage::snapshot(), 200);
             });
         });
         QTemporaryDir dir;
@@ -296,17 +227,14 @@ private slots:
         QVERIFY(plainRequests.isEmpty());
         proof->disconnectFromHost();
         QTRY_COMPARE(controller.state().value("status").toString(),
-            usageStatus == 200 ? QStringLiteral("ready") : QStringLiteral("offline"));
+            QStringLiteral("offline"));
         QCOMPARE(controller.providersCapability(), QStringLiteral("insecure"));
         QVERIFY(!controller.providersHint().isEmpty());
-        QCOMPARE(plainRequests.size(), 1);
-        QVERIFY(plainRequests[0].startsWith("GET /api/v1/usage "));
         controller.requestProviderDirectory();
         QCOMPARE(controller.setProviderEnabled("cursor", false, {}), controller.providersHint());
         controller.refresh();
-        QTRY_COMPARE(plainRequests.size(), 2);
-        QVERIFY(plainRequests[1].startsWith("GET /api/v1/usage "));
-        QVERIFY(HttpAssertions::hasHeader(plainRequests[1], "Authorization", "Bearer synthetic-token"));
+        controller.requestRefresh();
+        QVERIFY(!QTest::qWaitFor([&] { return !plainRequests.isEmpty(); }, 100));
     }
 
     void tokenlessHttpRejectsAnOtherwiseEligiblePutUntilReady() {

@@ -216,8 +216,10 @@ settings; direct browser credential forwarding requires HTTPS.
 For direct HTTP connections with a saved token, Headroom tries HTTPS on the same
 host and port before reading usage. A separate, unauthenticated nonce/HMAC proof
 verifies the server certificate with that token, then saves the HTTPS address and
-certificate pin. Failed upgrades leave HTTP selected and retry no more than once
-every six hours, or after changing connection settings. HTTPS never downgrades.
+certificate pin. A failed upgrade blocks the connection. Check the token, update
+the server or use SSH. On loopback, enable TLS with `headroom serve --tls on`
+if the server requires a token. Headroom retries an upgrade at most once per
+minute or when connection settings change. HTTPS never downgrades.
 System-trusted HTTPS needs no pin; untrusted HTTPS and certificate rotation use
 the same proof. A failed certificate verification blocks the connection. Changing
 the address's host or port clears the pin. Settings shows the encryption status.

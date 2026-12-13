@@ -3,7 +3,7 @@
 #include "controller.h"
 #include "appinfo.h"
 #include "http_assertions.h"
-#include "tls_fixture.h"
+#include "proofserver.h"
 #include <QtTest>
 #include "statemachine_assertions.h"
 #include <QTcpServer>
@@ -1838,22 +1838,14 @@ private slots:
     }
     void connectionLifecycle() {
         QTemporaryDir dir; const QString path = dir.filePath("settings.json");
-        QTcpServer server; QVERIFY(server.listen(QHostAddress::LocalHost));
+        ProofServer server; server.token = "test-secret"; QVERIFY(server.listen(QHostAddress::LocalHost));
         int status = 200; QByteArray body = TestUsage::snapshot(); QByteArray received;
-        connect(&server, &QTcpServer::newConnection, this, [&] {
-            auto socket = server.nextPendingConnection();
-            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                const QByteArray request = socket->readAll();
-                if (!request.isEmpty() && request[0] == char(0x16)) { socket->disconnectFromHost(); return; }
-                received += request;
-                if (!received.endsWith("\r\n\r\n")) return;
-                socket->write("HTTP/1.1 " + QByteArray::number(status) + " Test\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-                socket->disconnectFromHost();
-            });
-        });
+        server.serve = [&](QTcpSocket *socket, const QByteArray &request) {
+            received = request;
+            sendResponse(socket, body, status);
+        };
         Controller controller(path, nullptr, true, {}, disabledCredentials());
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("http://127.0.0.1:%1/base/").arg(server.serverPort())}, {"token", "test-secret"}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("https://127.0.0.1:%1/base/").arg(server.serverPort())}, {"token", "test-secret"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(controller.state()["status"].toString(), "ready");
         QVERIFY(received.startsWith("GET /base/api/v1/usage "));
         QVERIFY(HttpAssertions::hasHeader(received, "Authorization", "Bearer test-secret"));
@@ -2089,7 +2081,7 @@ private slots:
         qunsetenv("HEADROOM_FIXTURE_MODE"); qunsetenv("HEADROOM_FIXTURE_RECORD");
     }
     void controllerRefusesUsageRedirectWithBearer() {
-        QTemporaryDir dir; QTcpServer origin, destination;
+        QTemporaryDir dir; ProofServer origin; origin.token = "synthetic-bearer"; QTcpServer destination;
         QVERIFY(origin.listen(QHostAddress::LocalHost)); QVERIFY(destination.listen(QHostAddress::LocalHost));
         int destinationRequests = 0;
         connect(&destination, &QTcpServer::newConnection, this, [&] {
@@ -2097,74 +2089,51 @@ private slots:
                 ++destinationRequests; socket->disconnectFromHost(); socket->deleteLater();
             }
         });
-        connect(&origin, &QTcpServer::newConnection, this, [&] {
-            while (auto socket = origin.nextPendingConnection()) {
-                connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                    const auto request = socket->readAll();
-                    if (!request.isEmpty() && request[0] == char(0x16)) { socket->disconnectFromHost(); return; }
-                    if (!request.contains("\r\n\r\n")) return;
-                    const QByteArray location = "http://127.0.0.1:" + QByteArray::number(destination.serverPort()) + "/target";
-                    socket->write("HTTP/1.1 302 Found\r\nLocation: " + location + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                    socket->disconnectFromHost();
-                });
-            }
-        });
+        origin.serve = [&](QTcpSocket *socket, const QByteArray &) {
+            const QByteArray location = "http://127.0.0.1:" + QByteArray::number(destination.serverPort()) + "/target";
+            socket->write("HTTP/1.1 302 Found\r\nLocation: " + location + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            socket->disconnectFromHost();
+        };
         Controller controller(dir.filePath("settings.json"), nullptr, false, {}, disabledCredentials());
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("http://127.0.0.1:%1").arg(origin.serverPort())}, {"token", "synthetic-bearer"}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("https://127.0.0.1:%1").arg(origin.serverPort())}, {"token", "synthetic-bearer"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(controller.state()["status"].toString(), QString("offline"));
         QVERIFY(controller.state()["message"].toString().contains("redirected"));
         QCOMPARE(destinationRequests, 0);
     }
     void controllerRefusesSameOriginUsageRedirect() {
-        QTemporaryDir dir; QTcpServer origin; QVERIFY(origin.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir; ProofServer origin; origin.token = "synthetic-bearer"; QVERIFY(origin.listen(QHostAddress::LocalHost));
         int redirectedRequests = 0;
-        connect(&origin, &QTcpServer::newConnection, this, [&] {
-            while (auto socket = origin.nextPendingConnection()) connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                const auto request = socket->property("request").toByteArray() + socket->readAll();
-                if (!request.isEmpty() && request[0] == char(0x16)) { socket->disconnectFromHost(); return; }
-                socket->setProperty("request", request); if (!request.contains("\r\n\r\n")) return;
-                if (request.startsWith("GET /target ")) { ++redirectedRequests; socket->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]"); }
-                else socket->write("HTTP/1.1 302 Found\r\nLocation: /target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                socket->disconnectFromHost();
-            });
-        });
+        origin.serve = [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET /target ")) ++redirectedRequests;
+            socket->write("HTTP/1.1 302 Found\r\nLocation: /target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            socket->disconnectFromHost();
+        };
         Controller controller(dir.filePath("settings.json"), nullptr, false, {}, disabledCredentials());
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("http://127.0.0.1:%1").arg(origin.serverPort())}, {"token", "synthetic-bearer"}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("https://127.0.0.1:%1").arg(origin.serverPort())}, {"token", "synthetic-bearer"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(controller.state()["status"].toString(), QString("offline"));
         QVERIFY(controller.state()["message"].toString().contains("redirected")); QCOMPARE(redirectedRequests, 0);
     }
     void endpointAndTokenSwitchRejectsLateOldUsage() {
-        QTemporaryDir dir; QTcpServer oldServer, newServer;
+        QTemporaryDir dir; ProofServer oldServer, newServer;
+        oldServer.token = "old-token"; newServer.token = "new-token";
         QVERIFY(oldServer.listen(QHostAddress::LocalHost)); QVERIFY(newServer.listen(QHostAddress::LocalHost));
         QPointer<QTcpSocket> held; QByteArray oldRequest, newRequest;
-        connect(&oldServer, &QTcpServer::newConnection, this, [&] {
-            held = oldServer.nextPendingConnection();
-            auto socket = held.data();
-            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                const auto bytes = socket->readAll();
-                if (!bytes.isEmpty() && bytes[0] == char(0x16)) { socket->disconnectFromHost(); return; }
-                oldRequest += bytes;
-            });
-        });
+        oldServer.serve = [&](QTcpSocket *socket, const QByteArray &request) {
+            held = socket;
+            oldRequest = request;
+        };
         auto fresh = QJsonDocument::fromJson(TestUsage::snapshot()).array().at(1).toObject();
         fresh["provider_name"] = "Codex";
         const QByteArray freshBody = QJsonDocument(QJsonArray{fresh}).toJson(QJsonDocument::Compact);
-        connect(&newServer, &QTcpServer::newConnection, this, [&] {
-            auto socket = newServer.nextPendingConnection();
-            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                const auto bytes = socket->readAll();
-                if (!bytes.isEmpty() && bytes[0] == char(0x16)) { socket->disconnectFromHost(); return; }
-                newRequest += bytes; if (!newRequest.contains("\r\n\r\n")) return;
-                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-                    QByteArray::number(freshBody.size()) + "\r\nConnection: close\r\n\r\n" + freshBody);
-                socket->disconnectFromHost();
-            });
-        });
+        newServer.serve = [&](QTcpSocket *socket, const QByteArray &request) {
+            newRequest = request;
+            sendResponse(socket, freshBody);
+        };
         Controller controller(dir.filePath("settings.json"), nullptr, false, {}, disabledCredentials());
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("http://127.0.0.1:%1").arg(oldServer.serverPort())}, {"token", "old-token"}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("https://127.0.0.1:%1").arg(oldServer.serverPort())}, {"token", "old-token"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_VERIFY(held && oldRequest.contains("\r\n\r\n"));
         QVERIFY(HttpAssertions::hasHeader(oldRequest, "Authorization", "Bearer old-token"));
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("http://127.0.0.1:%1").arg(newServer.serverPort())}, {"token", "new-token"}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", QString("https://127.0.0.1:%1").arg(newServer.serverPort())}, {"token", "new-token"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(controller.state()["status"].toString(), QString("ready"));
         QVERIFY(HttpAssertions::hasHeader(newRequest, "Authorization", "Bearer new-token"));
         QCOMPARE(controller.providers().first().toMap()["provider_name"].toString(), QString("Codex"));

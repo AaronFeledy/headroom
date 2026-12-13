@@ -405,7 +405,7 @@ func TestUsageLookReusesVerifiedHTTPConnection(t *testing.T) {
 		want                              requests
 	}{
 		{name: "upgraded", want: requests{proof: 1, secureRead: 1, secureLook: 1}},
-		{name: "failed upgrade", noProof: true, want: requests{proof: 1, plainRead: 1}},
+		{name: "failed upgrade", noProof: true, want: requests{proof: 1}},
 		{name: "trusted HTTPS", trusted: true, want: requests{secureRead: 1, secureLook: 1}},
 		{name: "normalized HTTPS", trusted: true, emptyPort: true, want: requests{secureRead: 1, secureLook: 1}},
 		{name: "changed certificate", swap: true, want: requests{proof: 1, secureRead: 1}},
@@ -483,8 +483,8 @@ func TestUsageLookReusesVerifiedHTTPConnection(t *testing.T) {
 			var look lookAction
 			options := Options{Env: []string{"HEADROOM_AUTH_TOKEN=" + token}, HTTPClient: client, startupLook: &look}.defaults()
 			defer options.HTTPClient.CloseIdleConnections()
-			if _, _, err := fetchUsage(t.Context(), options, dashboardFlags{url: base}); err != nil {
-				t.Fatalf("initial usage read failed: %v", err)
+			if _, _, err := fetchUsage(t.Context(), options, dashboardFlags{url: base}); (err != nil) != test.noProof {
+				t.Fatalf("unexpected usage result: %v", err)
 			}
 			if test.swap {
 				current.Store(lookCertificate(t))

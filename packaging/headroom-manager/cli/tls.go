@@ -160,7 +160,7 @@ func authenticatedRequest(ctx context.Context, options Options, request *http.Re
 	if options.Now != nil {
 		now = options.Now()
 	}
-	if request.URL.Scheme == "http" && len(entry.pin) == 0 && (entry.lastUpgrade.IsZero() || now.Sub(entry.lastUpgrade) >= 6*time.Hour) {
+	if request.URL.Scheme == "http" && len(entry.pin) == 0 && (entry.lastUpgrade.IsZero() || now.Sub(entry.lastUpgrade) >= time.Minute) {
 		entry.lastUpgrade = now
 		upgrade := *request.URL
 		upgrade.Scheme = "https"
@@ -178,6 +178,9 @@ func authenticatedRequest(ctx context.Context, options Options, request *http.Re
 	target, err := url.Parse(entry.endpoint)
 	if err != nil {
 		return nil, err
+	}
+	if target.Scheme != "https" {
+		return nil, errors.New("cannot verify HTTPS with your access token; check the token, update the server or use SSH")
 	}
 	request = request.Clone(ctx)
 	request.URL = target
