@@ -71,6 +71,9 @@ func fetchUsage(ctx context.Context, options Options, flags dashboardFlags) (Loc
 	return snapshot, providers, nil
 }
 
+// A bad destination or credential setting cannot be fixed by waiting for a fresh reading.
+type connectionInputError struct{ error }
+
 func fetchHTTP(ctx context.Context, options Options, base string) ([]byte, error) {
 	usingDefault := base == ""
 	if base == "" {
@@ -78,11 +81,11 @@ func fetchHTTP(ctx context.Context, options Options, base string) ([]byte, error
 	}
 	endpoint, err := usageURL(base)
 	if err != nil {
-		return nil, err
+		return nil, connectionInputError{err}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return nil, connectionInputError{err}
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", "Headroom/"+options.Version)
@@ -92,7 +95,7 @@ func fetchHTTP(ctx context.Context, options Options, base string) ([]byte, error
 	if !usingDefault {
 		token, err = readToken(options.Env)
 		if err != nil {
-			return nil, err
+			return nil, connectionInputError{err}
 		}
 	}
 	var response *http.Response
@@ -113,7 +116,11 @@ func fetchHTTP(ctx context.Context, options Options, base string) ([]byte, error
 		return nil, errors.New("usage response exceeded the size limit")
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("usage server returned HTTP %d", response.StatusCode)
+		err := fmt.Errorf("usage server returned HTTP %d", response.StatusCode)
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return nil, connectionInputError{err}
+		}
+		return nil, err
 	}
 	if options.startupLook != nil {
 		*options.startupLook = httpLook(options, request.URL.String(), token)

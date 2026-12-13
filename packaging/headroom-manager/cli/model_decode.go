@@ -110,6 +110,13 @@ func decodeUsage(body []byte) ([]Provider, error) {
 			return nil, errors.New("usage server returned an invalid bucket contract")
 		}
 		if hasBuckets && provider.Error == nil {
+			var status struct {
+				FetchedAt time.Time       `json:"fetched_at"`
+				Failure   json.RawMessage `json:"failure_kind"`
+			}
+			if json.Unmarshal(raw["fetch_status"], &status) == nil && (len(status.Failure) == 0 || string(status.Failure) == "null") {
+				provider.fetchedAt = status.FetchedAt
+			}
 			var rawBuckets []map[string]json.RawMessage
 			if json.Unmarshal(bucketsJSON, &rawBuckets) != nil {
 				return nil, errors.New("usage server returned invalid meters")
