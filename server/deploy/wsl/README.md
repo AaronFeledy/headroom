@@ -64,11 +64,11 @@ Back up the Headroom settings file privately, select Remote mode, then set a
 nonempty server URL and its bearer token. Remote mode disables bundled server
 startup. Stop the old Windows server and disable any independent Windows service
 or scheduled task that launches it. Verify authenticated access and a WSL
-service restart before relying on the new service. Remote plain HTTP disables
-browser credential forwarding from Headroom; use current server-side discovery
+service restart before relying on the new service. Headroom requires HTTPS for bearer tokens and
+browser credential forwarding. Use current server-side discovery
 and HTTPS, or configure the encrypted [SSH connection](../../../docs/ssh.md)
 with SSH access enabled under the backend's OS account. The retained Qt setting names differ from the legacy
-WinForms JSON keys, but the server API and bearer-token behavior are unchanged.
+WinForms JSON keys.
 
 To roll back, repoint clients to the prior server and restore the appropriate
 private settings backup before disabling these units:
