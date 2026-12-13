@@ -172,3 +172,10 @@ func TestThirtyDayAndOptionalMeterBounds(t *testing.T) {
 		t.Fatal(data.Buckets, err)
 	}
 }
+
+func TestWeeklyAndThirtyDaysPreserveWeeklyOnlyHeader(t *testing.T) {
+	data, err := parseUsage([]byte(`{"rate_limit":{"primary_window":{"used_percent":18,"limit_window_seconds":604800},"secondary_window":{"used_percent":30,"limit_window_seconds":2592000,"reset_at":1783872000000}}}`), baseUsage())
+	if err != nil || data.ShowSecondary || data.Current.Utilization != 18 || data.Weekly.Utilization != 18 || len(data.Buckets) != 2 || data.Buckets[1].ResetsAt != nil {
+		t.Fatalf("%+v %v", data, err)
+	}
+}

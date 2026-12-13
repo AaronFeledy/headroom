@@ -30,7 +30,12 @@ func (e *extraUsageResponse) toBucket() (usage.Bucket, bool) {
 	}
 	util := usage.CreditUtilization(used, limit, e.Utilization)
 	status := formatExtraUsageStatus(used, limit)
+	measurement := ""
+	if e.Utilization == nil && limit <= 0 {
+		measurement = usage.MeasurementStatus
+	}
 	return usage.Bucket{
+		Measurement: measurement,
 		ID:          usage.BucketExtra,
 		Label:       "Extra usage",
 		Utilization: util,

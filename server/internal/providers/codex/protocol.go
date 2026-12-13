@@ -47,16 +47,13 @@ func parseUsage(body []byte, data usage.UsageData) (usage.UsageData, error) {
 		value := usageBucket(weekly)
 		buckets = append(buckets, usage.Bucket{ID: usage.BucketWeekly, Label: "Weekly", Utilization: value.Utilization, ResetsAt: value.ResetsAt})
 	}
+	// Only base limits may supply the legacy headers.
+	data = data.WithBuckets(buckets)
 	if monthly != nil {
 		buckets = append(buckets, windowBucket(monthly, usage.BucketMonthly, "30-Day"))
-	}
-	// Named windows and credit balances must never stand in for the base
-	// session or weekly limit in older clients.
-	data = data.WithBuckets(buckets)
-	if monthly != nil && weekly == nil {
-		data.Weekly = usage.UsageBucket{}
-		data.ShowSecondary = false
-		data.SecondaryLabel = "Weekly"
+		if len(buckets) == 1 {
+			data = data.WithBuckets(buckets)
+		}
 	}
 	data.Buckets = usage.NormalizeBuckets(append(buckets, decoded.optionalMeters(usage.MaxBuckets-len(buckets))...))
 	return data, nil
@@ -107,7 +104,7 @@ func usageBucket(window *whamWindow) usage.UsageBucket {
 		return usage.UsageBucket{}
 	}
 	var resetsAt *time.Time
-	if window.ResetAt != nil {
+	if window.ResetAt != nil && *window.ResetAt > 0 && *window.ResetAt <= 253402300799 {
 		parsed := time.Unix(*window.ResetAt, 0).UTC()
 		resetsAt = &parsed
 	}
@@ -157,7 +154,19 @@ func normalizeWindows(primary, secondary *whamWindow) (*whamWindow, *whamWindow)
 		}
 		return primary, nil
 	}
-	if windowRoleOf(primary) == windowRoleWeekly && windowRoleOf(secondary) != windowRoleWeekly {
+	if windowRoleOf(primary) == windowRoleWeekly && windowRoleOf(secondary) == windowRoleWeekly {
+		return nil, primary
+	}
+	if windowRoleOf(secondary) == windowRoleSession {
+		if windowRoleOf(primary) == windowRoleWeekly {
+			return secondary, primary
+		}
+		if windowRoleOf(primary) == windowRoleSession {
+			return primary, nil
+		}
+		return secondary, nil
+	}
+	if windowRoleOf(primary) == windowRoleWeekly {
 		return secondary, primary
 	}
 	return primary, secondary
