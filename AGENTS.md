@@ -508,7 +508,17 @@ selection is kept during an outage. Desktop reminders fire once per boundary,
 and currently valid Grok `reset_inventory` windows), unused weekly allowance
 (`unusedReminders`, default off), and a session used up or available again.
 Weekly and session reminders include Antigravity's per-group meters.
-They run after the banked-count observe and before early-reset detection, on
+With a current server, `server/internal/activity` evaluates transitions after a
+completed poll, alongside the independent automation observer. Only the local
+server flag `--event-hook` can select a hook. Read-only usage replies carry
+`warning_level`, window `history` and up to 24 `usage_events` per row. Pending
+decisions use null. The desktop owns delivery and acknowledgement. Store
+only hashed row and account keys, meter IDs, times, percentages, counts, and
+transition state under the default config directory. Reading a snapshot must
+never trigger a hook, a new poll, or a redemption.
+
+For older servers without `usage_events`, desktop reminders run after the
+banked-count observe and before early-reset detection, on
 snapshots, credential recoveries, and the 30-second tick while Ready, and make no
 requests. Disabled reminders and reminders for pinned hidden rows are recorded
 silently so enabling reminders or showing a card never replays them. The

@@ -45,3 +45,21 @@ func TestProviderFailureRetainsWarningHysteresis(t *testing.T) {
 		t.Fatal("removed providers kept stale warning state")
 	}
 }
+
+func TestServerWarningTakesPrecedence(t *testing.T) {
+	body := `[{"provider_name":"Claude","is_success":true,"error":null,"needs_reauth":false,
+        "buckets":[{"id":"weekly","label":"Weekly","utilization":5,"warning_level":2}]}]`
+	for _, test := range []struct {
+		level string
+		want  bool
+	}{{"2", true}, {"7", false}, {"null", false}, {`"bad"`, false}} {
+		providers, err := decodeUsage([]byte(strings.Replace(body, `"warning_level":2`, `"warning_level":`+test.level, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := render(providers, time.Now(), false, map[string]warningState{})
+		if strings.Contains(text, "Warning") != test.want {
+			t.Fatal(text)
+		}
+	}
+}

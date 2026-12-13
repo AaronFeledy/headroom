@@ -16,14 +16,18 @@ func (bucket *Bucket) UnmarshalJSON(data []byte) error {
 	type bucketJSON Bucket
 	var decoded struct {
 		bucketJSON
-		StartsAt    json.RawMessage `json:"starts_at"`
-		DetailText  json.RawMessage `json:"detail_text"`
-		Measurement json.RawMessage `json:"measurement"`
+		StartsAt     json.RawMessage `json:"starts_at"`
+		DetailText   json.RawMessage `json:"detail_text"`
+		WarningLevel json.RawMessage `json:"warning_level"`
+		Measurement  json.RawMessage `json:"measurement"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	*bucket = Bucket(decoded.bucketJSON)
+	if level := optionalDetail[int](decoded.WarningLevel); level != nil && *level >= 0 && *level <= 3 {
+		bucket.serverLevel = level
+	}
 	if len(decoded.Measurement) > 0 && string(decoded.Measurement) != "null" {
 		measurement := "unknown"
 		if err := json.Unmarshal(decoded.Measurement, &measurement); err != nil {

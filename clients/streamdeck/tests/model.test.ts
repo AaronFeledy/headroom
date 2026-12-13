@@ -202,3 +202,11 @@ test("decodeUsage follows the shared account identity fixture", () => {
     assert.equal(row.provider_type, undefined);
   }
 });
+
+test("server warning level takes precedence for a fresh meter", () => {
+  const view = (level: unknown) => keyView({ status: "ready", providers: [
+    { ...provider, buckets: [{ ...provider.buckets[0], warning_level: level }] }
+  ] }, { provider: "Codex" }, now);
+  assert.equal(view(2).color, "#ffb86c");
+  assert.equal(view(8).color, view(undefined).color);
+});

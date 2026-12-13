@@ -43,7 +43,8 @@ order. If no desktop is running, it reads `http://127.0.0.1:7823`. It does not
 start a server just to display usage. `headroom serve` starts the server
 explicitly. Explicit `--ssh` or `--url` options override discovery.
 
-The terminal uses the desktop warning policy: pressure relative to the remaining
+The terminal uses the server’s warning level when available. With older
+servers, it computes the same tiers using pressure relative to the remaining
 window, capacity guards near the limit, and lower exit thresholds to avoid
 flickering between tiers. Period lengths remain estimates when the API provides
 only a reset timestamp. Claude's banked resets are named by kind when the counts
@@ -292,6 +293,38 @@ the server's `auth` metadata. The text dashboard leaves out providers the server
 has never found a sign-in for (`account_presence: "absent"`); when no provider
 has one yet, it lists each provider's sign-in command instead. `--json` still
 includes every enabled provider.
+
+## Local event hooks
+
+To run a local program when the server detects a change, supply the absolute
+path to a trusted executable when starting the server.
+
+```sh
+headroom serve --event-hook /home/me/bin/quota-notice
+```
+
+The hook runs even with the desktop closed. Headroom starts it directly on
+the server machine with no arguments. It supplies `HEADROOM_PROVIDER` (the
+provider type, such as `Codex`) and `HEADROOM_EVENTS` (a JSON array of new
+decisions). It passes no sign-in data, account IDs, reset handles or inherited
+server environment. Use absolute paths inside the program. For example, a
+warning might produce this array.
+
+```json
+[{"id":"1790856300000000000-00","kind":"quota_low","meter":"weekly","level":2,"boundary":1791030000}]
+```
+
+Events include `quota_low`, `quota_reached`, `quota_reset`, `session_restored`,
+`unused_allowance`, `banked_changed`, `banked_expiring`, `provider_unavailable`
+and `provider_recovered`. Depending on the event, fields include the meter ID,
+warning level, boundary in Unix seconds, lead time in hours, or previous and
+current counts (omitted counts mean zero). A reset observed ahead of schedule
+has `early: true`. These events never spend a banked reset.
+
+Delivery is best effort. The server starts a hook at most once per provider
+row per minute, after saving its decision. It skips further batches during
+that minute, stops the process tree after five seconds and never retries a
+failed hook. Running a hook is optional and disabled by default.
 
 ## Install without a desktop
 

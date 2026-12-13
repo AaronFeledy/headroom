@@ -4,7 +4,7 @@ export const providers = { Claude: "Claude", Codex: "ChatGPT", Cursor: "Cursor",
   MuseCode: "Muse Code", Antigravity: "Antigravity", Muse: "Muse" } as const;
 export type ProviderID = keyof typeof providers;
 export type Settings = { provider?: string; account?: string; bucket?: string; display?: string; cliPath?: string };
-export type Bucket = { id: string; label: string; utilization: number; resets_at: string | null; starts_at?: unknown; status_text?: unknown; measurement?: unknown };
+export type Bucket = { id: string; label: string; utilization: number; resets_at: string | null; starts_at?: unknown; status_text?: unknown; measurement?: unknown; warning_level?: unknown };
 export type ProviderAccount = { id: string; label: string };
 export type Provider = {
   provider_name: string;
@@ -132,7 +132,9 @@ export function keyView(snapshot: Snapshot | undefined, raw: Settings, now = Dat
   const type = p.provider_type || p.provider_name;
   const pace = pacing(type, b, now);
   const window = JSON.stringify([p.provider_name, b.id, b.starts_at, b.resets_at, p.fetch_status?.credential_epoch]);
-  const level = warningLevel(b.utilization, pace, warning?.window === window ? warning.level : 0);
+  const reported = b.warning_level;
+  const level = reported === 0 || reported === 1 || reported === 2 || reported === 3
+    ? reported : warningLevel(b.utilization, pace, warning?.window === window ? warning.level : 0);
   if (warning) { warning.window = window; warning.level = level; }
   const amount = config.display === "remaining" ? 100 - b.utilization : b.utilization;
   return {

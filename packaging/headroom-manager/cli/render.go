@@ -112,7 +112,9 @@ func renderWithWidth(providers []Provider, now time.Time, color bool, warnings m
 			// Keep the last assessment while a known window awaits replacement.
 			// Percentage-only fallback on an expired reading creates false alerts.
 			expired := initialized && previous.window == window && bucket.ResetsAt != nil && !bucket.ResetsAt.After(now)
-			if !expired {
+			if bucket.serverLevel != nil {
+				severity = *bucket.serverLevel
+			} else if !expired {
 				severity = warningLevel(bucket.Utilization, pace, previous.level)
 			}
 			warnings[key] = warningState{level: severity, window: window}

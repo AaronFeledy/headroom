@@ -61,26 +61,30 @@ func (b UsageBucket) MarshalJSON() ([]byte, error) {
 }
 
 type Bucket struct {
-	ID          string
-	Label       string
-	Utilization float64
-	ResetsAt    *time.Time
-	StatusText  *string
-	StartsAt    *time.Time
-	DetailText  *string
-	Measurement string `json:"measurement"`
+	WarningLevel *int
+	History      *History
+	ID           string
+	Label        string
+	Utilization  float64
+	ResetsAt     *time.Time
+	StatusText   *string
+	StartsAt     *time.Time
+	DetailText   *string
+	Measurement  string `json:"measurement"`
 }
 
 func (b Bucket) MarshalJSON() ([]byte, error) {
 	type bucketJSON struct {
-		ID          string  `json:"id"`
-		Label       string  `json:"label"`
-		Utilization float64 `json:"utilization"`
-		ResetsAt    *string `json:"resets_at"`
-		StatusText  *string `json:"status_text"`
-		StartsAt    *string `json:"starts_at"`
-		DetailText  *string `json:"detail_text"`
-		Measurement *string `json:"measurement"`
+		WarningLevel *int     `json:"warning_level,omitempty"`
+		History      *History `json:"history,omitempty"`
+		ID           string   `json:"id"`
+		Label        string   `json:"label"`
+		Utilization  float64  `json:"utilization"`
+		ResetsAt     *string  `json:"resets_at"`
+		StatusText   *string  `json:"status_text"`
+		StartsAt     *string  `json:"starts_at"`
+		DetailText   *string  `json:"detail_text"`
+		Measurement  *string  `json:"measurement"`
 	}
 	var resetsAt *string
 	if b.ResetsAt != nil {
@@ -96,7 +100,7 @@ func (b Bucket) MarshalJSON() ([]byte, error) {
 	if b.Measurement != "" {
 		measurement = &b.Measurement
 	}
-	return json.Marshal(bucketJSON{StartsAt: startsAt, DetailText: b.DetailText, ID: b.ID, Label: b.Label, Utilization: b.Utilization, ResetsAt: resetsAt, StatusText: b.StatusText, Measurement: measurement})
+	return json.Marshal(bucketJSON{WarningLevel: b.WarningLevel, History: b.History, StartsAt: startsAt, DetailText: b.DetailText, ID: b.ID, Label: b.Label, Utilization: b.Utilization, ResetsAt: resetsAt, StatusText: b.StatusText, Measurement: measurement})
 }
 
 type Account struct {
@@ -113,6 +117,8 @@ func (a *Account) Clone() *Account {
 }
 
 type UsageData struct {
+	// Attached only when serving usage. Nil means the client owns notifications.
+	Events                *[]Event
 	FetchStatus           *FetchStatus
 	FetchFailure          *FetchFailure `json:"-"`
 	CredentialEpoch       *string       `json:"-"`
@@ -217,6 +223,7 @@ func (d UsageData) WithBuckets(buckets []Bucket) UsageData {
 
 func (d UsageData) MarshalJSON() ([]byte, error) {
 	type usageJSON struct {
+		Events                *[]Event               `json:"usage_events,omitempty"`
 		FetchStatus           *FetchStatus           `json:"fetch_status,omitempty"`
 		ProviderName          string                 `json:"provider_name"`
 		ProviderType          string                 `json:"provider_type"`
@@ -269,6 +276,7 @@ func (d UsageData) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(usageJSON{
+		Events:                d.Events,
 		FetchStatus:           d.FetchStatus,
 		Auth:                  auth,
 		AccountPresence:       presence,
