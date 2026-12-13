@@ -8,7 +8,7 @@
   "SDKVersion": 3,
   "CodePath": "bin/plugin.js",
   "Nodejs": {
-    "Version": "20"
+    "Version": "24"
   },
   "Software": {
     "MinimumVersion": "7.1"

@@ -20,7 +20,7 @@ await writeFile(path.join(out, "manifest.json"), JSON.stringify(manifest, null, 
 // Preserve the full shared SemVer; Stream Deck requires a numeric four-part version.
 await writeFile(path.join(out, "headroom-version.json"), JSON.stringify({ version }) + "\n");
 await build({ entryPoints: ["src/plugin.ts"], outfile: path.join(out, "bin/plugin.js"), bundle: true,
-  platform: "node", target: "node20", format: "cjs", legalComments: "eof" });
+  platform: "node", target: "node" + manifest.Nodejs.Version, format: "cjs", legalComments: "eof" });
 await cp("../../LICENSE", path.join(out, "LICENSE"));
 await mkdir(path.join(out, "imgs"), { recursive: true });
 await mkdir(path.join(out, "imgs/providers"), { recursive: true });
