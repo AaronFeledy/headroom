@@ -46,6 +46,20 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+func TestGuardRejectsEmptyTransport(t *testing.T) {
+	for _, flag := range []string{"--url=", "--ssh="} {
+		opts, _, _ := baseOptions([]byte(guardBody))
+		opts.Args = []string{"guard", flag, "codex", "weekly", "10"}
+		opts.FetchLocal = func(context.Context) (LocalSnapshot, error) {
+			t.Fatal("empty transport fell through to the desktop")
+			return LocalSnapshot{}, nil
+		}
+		if err := Run(t.Context(), opts); err == nil || errors.Is(err, ErrQuotaUnknown) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestGuardOfflineAndBadThreshold(t *testing.T) {
 	opts, _, _ := baseOptions([]byte(guardBody))
 	opts.FetchLocal = func(context.Context) (LocalSnapshot, error) {
