@@ -59,17 +59,23 @@ private slots:
         QCOMPARE(native.size(), 1);
     }
     void optionalReminderDoesNotMaskEarlyDrop() {
-        Notifications notifications;
-        QSignalSpy native(&notifications, &Notifications::desktopNotification);
-        auto row = provider({bucket(0, time().addDays(1))});
-        row["usage_events"] = QVariantList{};
-        notifications.observeServerEvents(row, true, false);
-        row["usage_events"] = QVariantList{
-            QVariantMap{{"id", "1760000000000000000-00"}, {"kind", "quota_reset"}, {"meter", "weekly"}, {"early", true}},
-            QVariantMap{{"id", "1760000000000000000-01"}, {"kind", "unused_allowance"}, {"meter", "weekly"}}};
-        notifications.observeServerEvents(row, true, false);
-        QCOMPARE(native.size(), 1);
-        QVERIFY(native.first()[0].toString().contains("reset early"));
+        const auto boundary = QDateTime::currentDateTimeUtc().addSecs(3600);
+        for (bool unused : {false, true}) {
+            Notifications notifications;
+            QSignalSpy native(&notifications, &Notifications::desktopNotification);
+            auto row = provider({bucket(0, boundary)});
+            row["usage_events"] = QVariantList{};
+            notifications.observeServerEvents(row, true, unused);
+            row["usage_events"] = QVariantList{
+                QVariantMap{{"id", "1760000000000000000-00"}, {"kind", "quota_reset"}, {"meter", "weekly"}, {"early", true}},
+                QVariantMap{{"id", "1760000000000000000-01"}, {"kind", "unused_allowance"}, {"meter", "weekly"},
+                    {"boundary", boundary.toSecsSinceEpoch()}}};
+            notifications.observeServerEvents(row, true, unused);
+            notifications.observeServerEvents(row, true, unused);
+            QCOMPARE(native.size(), unused ? 2 : 1);
+            QVERIFY(native.last()[0].toString().contains("reset early"));
+            if (unused) QVERIFY(native.first()[0].toString().contains("Unused allowance"));
+        }
     }
     void resumeOnlyPostsCurrentEvents() {
         Notifications notifications;

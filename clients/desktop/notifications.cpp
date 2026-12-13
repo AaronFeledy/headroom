@@ -123,7 +123,9 @@ void Notifications::observeServerEvents(const QVariantMap &provider, bool enable
         const auto meter = event.value("meter").toString();
         const auto kind = event.value("kind").toString();
         if (kind == "unused_allowance" && !unused) continue;
-        latest.insert(meter.isEmpty() ? kind : meter, event);
+        // A weekly meter can reset early and qualify for a reminder in the same poll.
+        const auto group = kind == "unused_allowance" ? "reminder:" : "usage:";
+        latest.insert(meter.isEmpty() ? kind : group + meter, event);
     }
     const auto now = QDateTime::currentSecsSinceEpoch();
     for (const auto &event : std::as_const(latest)) {
