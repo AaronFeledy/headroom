@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,38 @@ func TestGuard(t *testing.T) {
 				t.Fatalf("got %v, calls %d", err, calls)
 			}
 		})
+	}
+}
+
+func TestGuardConnectionErrors(t *testing.T) {
+	const url = "--url=http://example.test"
+	for _, tc := range []struct {
+		destination string
+		env         []string
+		code        int
+		unknown     bool
+	}{
+		{"--url=bogus", nil, 0, false},
+		{"--ssh=-bad", nil, 0, false},
+		{url, []string{"HEADROOM_AUTH_TOKEN=invalid\nvalue"}, 0, false},
+		{url, nil, http.StatusUnauthorized, false},
+		{url, nil, http.StatusForbidden, false},
+		{url, nil, http.StatusServiceUnavailable, true},
+	} {
+		opts, _, _ := baseOptions(nil)
+		opts.HTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			if tc.code == 0 {
+				t.Fatal("invalid settings reached the network")
+			}
+			r := response(nil)
+			r.StatusCode = tc.code
+			return r, nil
+		})
+		opts.Env = append([]string{}, tc.env...)
+		opts.Args = []string{"guard", tc.destination, "codex", "weekly", "10"}
+		if err := Run(t.Context(), opts); err == nil || errors.Is(err, ErrQuotaUnknown) != tc.unknown {
+			t.Fatalf("destination %s status %d: %v", tc.destination, tc.code, err)
+		}
 	}
 }
 

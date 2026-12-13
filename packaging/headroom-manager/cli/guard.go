@@ -54,6 +54,10 @@ func runGuard(ctx context.Context, options Options, args []string) error {
 	}
 	snapshot, providers, err := fetchUsage(ctx, options, flags)
 	if err != nil {
+		var invalid connectionInputError
+		if errors.As(err, &invalid) {
+			return err
+		}
 		return fmt.Errorf("%w: %w", ErrQuotaUnknown, err)
 	}
 	if snapshot.Status != "" && snapshot.Status != "ready" {

@@ -72,7 +72,8 @@ The command reads one cached snapshot with the dashboard's desktop, localhost,
 Exit 0 means enough quota, 4 means below the minimum, and 3 means unknown.
 Missing, expired, failed, status-only and offline readings are unknown, as are
 readings without a fetch time or older than `--max-age` (default 15 minutes).
-Treat other nonzero exits as errors.
+Invalid destinations, invalid token settings and rejected HTTP credentials
+exit 1. Treat other nonzero exits as errors.
 
 ## Extra Claude accounts
 

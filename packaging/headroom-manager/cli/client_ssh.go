@@ -78,7 +78,7 @@ func requestSSH(ctx context.Context, runner SSHFunc, call sshCall) ([]byte, erro
 	defer cancel()
 	target, err := parseSSH(call.destination)
 	if err != nil {
-		return nil, err
+		return nil, connectionInputError{err}
 	}
 	arguments := []string{"-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "PermitLocalCommand=no",
 		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
