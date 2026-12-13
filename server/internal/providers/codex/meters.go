@@ -30,6 +30,19 @@ var separators = regexp.MustCompile(`[^a-z0-9]+`)
 
 func (r whamResponse) optionalMeters(room int) []usage.Bucket {
 	var meters []usage.Bucket
+	var credits struct {
+		Balance    string `json:"balance"`
+		HasCredits bool   `json:"has_credits"`
+		Unlimited  bool   `json:"unlimited"`
+	}
+	if json.Unmarshal(r.Credits, &credits) == nil && !credits.Unlimited && len(credits.Balance) <= 32 && decimalBalance.MatchString(credits.Balance) {
+		balance, err := strconv.ParseFloat(credits.Balance, 64)
+		if err == nil && balance <= float64(usage.MaxSafeInteger) && (credits.HasCredits || balance > 0) {
+			text := strconv.FormatFloat(balance, 'f', -1, 64) + " credits left"
+			meters = append(meters, usage.Bucket{ID: usage.BucketCredits, Label: "Credits", Measurement: usage.MeasurementStatus, StatusText: &text})
+		}
+	}
+
 	var limits []json.RawMessage
 	_ = json.Unmarshal(r.Additional, &limits)
 	seen := map[string]bool{}
@@ -81,21 +94,9 @@ func (r whamResponse) optionalMeters(room int) []usage.Bucket {
 			}
 			seen[id] = true
 			meters = append(meters, windowBucket(w, id, name+" "+label))
-			if len(meters) == room {
+			if len(meters) >= room {
 				return meters
 			}
-		}
-	}
-	var credits struct {
-		Balance    string `json:"balance"`
-		HasCredits bool   `json:"has_credits"`
-		Unlimited  bool   `json:"unlimited"`
-	}
-	if json.Unmarshal(r.Credits, &credits) == nil && !credits.Unlimited && len(credits.Balance) <= 32 && decimalBalance.MatchString(credits.Balance) {
-		balance, err := strconv.ParseFloat(credits.Balance, 64)
-		if err == nil && balance <= float64(usage.MaxSafeInteger) && (credits.HasCredits || balance > 0) {
-			text := strconv.FormatFloat(balance, 'f', -1, 64) + " credits left"
-			meters = append(meters, usage.Bucket{ID: usage.BucketCredits, Label: "Credits", Measurement: usage.MeasurementStatus, StatusText: &text})
 		}
 	}
 	return meters

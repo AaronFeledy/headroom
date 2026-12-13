@@ -173,6 +173,18 @@ func TestThirtyDayAndOptionalMeterBounds(t *testing.T) {
 	}
 }
 
+func TestNamedMetersLeaveRoomForCredits(t *testing.T) {
+	const limit = `{"rate_limit":{"primary_window":{"used_percent":15,"limit_window_seconds":18000}},"limit_name":"`
+	var limits []string
+	for i := 'a'; i <= 'z'; i++ {
+		limits = append(limits, limit+string(i)+`"}`)
+	}
+	data, err := parseUsage([]byte(`{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":604800}},"credits":{"balance":"25"},"additional_rate_limits":[`+strings.Join(limits, ",")+`]}`), baseUsage())
+	if err != nil || len(data.Buckets) != 12 || data.Buckets[0].ID != "credits" || data.Buckets[11].ID != "weekly" {
+		t.Fatalf("%+v %v", data.Buckets, err)
+	}
+}
+
 func TestWeeklyAndThirtyDaysPreserveWeeklyOnlyHeader(t *testing.T) {
 	data, err := parseUsage([]byte(`{"rate_limit":{"primary_window":{"used_percent":18,"limit_window_seconds":604800},"secondary_window":{"used_percent":30,"limit_window_seconds":2592000,"reset_at":1783872000000}}}`), baseUsage())
 	if err != nil || data.ShowSecondary || data.Current.Utilization != 18 || data.Weekly.Utilization != 18 || len(data.Buckets) != 2 || data.Buckets[1].ResetsAt != nil {
