@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/activity"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/poller"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/resetauto"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
@@ -30,6 +31,7 @@ var accountFingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var resetKindPattern = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 
 type handler struct {
+	activity         *activity.Store
 	authToken        string
 	tlsFingerprint   string
 	cache            Cache
@@ -262,6 +264,9 @@ func (h *handler) route(w http.ResponseWriter, r *http.Request, method string, n
 func (h *handler) usageCollection(w http.ResponseWriter, _ *http.Request) {
 	data := entriesData(h.cache.Snapshot())
 	h.attachResetAutomation(data)
+	for i := range data {
+		h.activity.Attach(&data[i])
+	}
 	writeJSON(w, http.StatusOK, data)
 }
 
@@ -273,6 +278,7 @@ func (h *handler) providerUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := []usage.UsageData{entry.Data}
 	h.attachResetAutomation(data)
+	h.activity.Attach(&data[0])
 	writeJSON(w, http.StatusOK, data[0])
 }
 
@@ -371,6 +377,7 @@ func (h *handler) writeRefetchedProvider(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, "provider not found")
 		return
 	}
+	h.activity.Attach(&entry.Data)
 	writeJSON(w, http.StatusOK, credentialResponse{Provider: entry.Data.ProviderName, Refetched: !entry.FetchedAt.IsZero(), Usage: entry.Data})
 }
 

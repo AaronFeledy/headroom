@@ -27,6 +27,7 @@ type rawConfig struct {
 }
 
 type flagValues struct {
+	EventHook      string
 	ConfigPath     string
 	ListenAddr     string
 	AuthToken      string
@@ -124,6 +125,7 @@ func parseFlagsWithOutput(args []string, output io.Writer) (flagValues, error) {
 	fs.StringVar(&values.TLS, "tls", "", "TLS mode: auto, on, off")
 	fs.StringVar(&values.TLSCertFile, "tls-cert-file", "", "TLS certificate PEM file")
 	fs.StringVar(&values.TLSKeyFile, "tls-key-file", "", "TLS private key PEM file")
+	fs.StringVar(&values.EventHook, "event-hook", "", "absolute path to a local executable for usage events")
 	fs.StringVar(&values.PollInterval, "poll-interval", "", "provider poll interval")
 	fs.BoolVar(&values.DesktopSession, "desktop-session", false, "start a private desktop TLS session")
 	fs.BoolVar(&values.CheckConfig, "check-config", false, "validate configuration and exit without starting the server")
@@ -259,6 +261,7 @@ func applyProviderEnv(env map[string]string, cfg *Config) error {
 }
 
 func applyFlags(flags flagValues, cfg *Config) error {
+	cfg.EventHook = flags.EventHook
 	cfg.CheckConfig = flags.CheckConfig
 	if flags.Set["tls"] {
 		cfg.TLS = flags.TLS

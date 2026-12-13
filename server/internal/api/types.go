@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/activity"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/poller"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/resetauto"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
@@ -53,6 +54,7 @@ type ProviderPoller interface {
 }
 
 type Options struct {
+	Activity             *activity.Store
 	Cache                Cache
 	Cursor               CursorCredentials
 	Grok                 GrokCredentials

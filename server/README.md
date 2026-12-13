@@ -549,6 +549,40 @@ forbidden to execute even against fakes, and live provider test flags must never
 be enabled for validation. These details introduce no banking or billing
 mutations and no authentication-flow changes.
 
+## Usage history and warnings
+
+The server evaluates warnings and reminders after each completed poll. Reading
+the usage API has no effect on those decisions. Both usage endpoints can include
+these additional fields.
+
+- A percent meter's `warning_level` ranges from 0 (Normal) to 3 (Critical).
+- A meter's `history` contains `start`, `end` and up to 48 `points` for the
+  current window. Each point is a pair of Unix seconds and percent used.
+  Window times also use Unix seconds. Failed readings add no points. History
+  appears after two observations. Given three or more points over at least ten
+  minutes, `run_out_at` estimates when the average rate since the first point
+  would exhaust the allowance. It stays null if usage is flat or falling, the
+  allowance is exhausted, or the projection reaches or passes the reset.
+- A row's `usage_events` holds up to 24 recent decisions in order. Each has an
+  `id` and `kind`. Clients can remember the last ID per row and ignore earlier
+  events. A null list means the latest decision is pending. An empty list is
+  a valid baseline. Older servers omit the field. Delivery and acknowledgement
+  remain local to each client.
+
+Headroom saves percentages, timestamps, counts, and reminder state under
+`usage-activity/activity.json` in the default Headroom configuration directory,
+even with an explicit server configuration. Storage is capped at 2 MiB and 32
+rows with up to 12 meters each. Inactive rows age out after 35 days on a later
+poll. Keys hash the provider row and the upstream account identity when
+available. Providers without a stable account identifier use the row, and a
+change of credential epoch within the running process clears its history.
+No credentials, raw account IDs, or redemption handles are saved with the series.
+If the file cannot be saved, the server continues in memory and retries on the
+next observation. A newer schema is left untouched.
+
+See [local event hooks](../docs/cli.md#local-event-hooks) to run a program
+on the server machine when an event occurs.
+
 ## Configuration
 
 Config is applied in this order: defaults, YAML, environment variables, then CLI flags.

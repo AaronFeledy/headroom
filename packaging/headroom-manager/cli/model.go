@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/AaronFeledy/claude-usage-widget/server/meterpolicy"
 )
 
 type UsageBucket struct {
@@ -13,6 +15,7 @@ type UsageBucket struct {
 }
 
 type Bucket struct {
+	serverLevel *int
 	ID          string     `json:"id"`
 	Label       string     `json:"label"`
 	Utilization float64    `json:"utilization"`
@@ -163,34 +166,7 @@ func contains(values []string, value string) bool {
 }
 
 func warningLevel(used float64, pace pace, previous int) int {
-	enterPressure := [...]float64{0, .10, .25, .50}
-	exitPressure := [...]float64{0, .08, .20, .40}
-	enterCapacity := [...]float64{0, 95, 99, 100}
-	exitCapacity := [...]float64{0, 94, 98, 99.5}
-	enterFallback := [...]float64{0, 50, 75, 90}
-	exitFallback := [...]float64{0, 45, 70, 85}
-	result := 0
-	for level := 1; level <= 3; level++ {
-		recovering := previous >= level
-		reached := false
-		if pace.available {
-			pressureThreshold, capacityThreshold := enterPressure[level], enterCapacity[level]
-			if recovering {
-				pressureThreshold, capacityThreshold = exitPressure[level], exitCapacity[level]
-			}
-			reached = pace.pressure >= pressureThreshold-1e-9 || used >= capacityThreshold
-		} else {
-			threshold := enterFallback[level]
-			if recovering {
-				threshold = exitFallback[level]
-			}
-			reached = used >= threshold
-		}
-		if reached {
-			result = level
-		}
-	}
-	return result
+	return meterpolicy.WarningLevel(used, pace.available, pace.pressure, previous)
 }
 
 var warningNames = [...]string{"Normal", "Watch", "Warning", "Critical"}

@@ -38,6 +38,8 @@ type Config struct {
 	// ProviderPresenceDir holds the durable record of providers the user has an
 	// account with. It follows the default config base, not --config.
 	ProviderPresenceDir string
+	ActivityDir         string
+	EventHook           string
 }
 
 type AccountConfig struct {

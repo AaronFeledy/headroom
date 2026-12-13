@@ -19,7 +19,7 @@ func NewHandler(opts Options) http.Handler {
 		}
 		core = NewResetCore(ResetCoreOptions{Codex: opts.Codex, Claude: opts.Claude, Poller: opts.Poller, ProviderNames: opts.ProviderNames, Enabled: enabled})
 	}
-	h := &handler{cache: opts.Cache, cursor: opts.Cursor, grok: opts.Grok, muse: opts.Muse, codex: opts.Codex, poller: opts.Poller, version: version, providerNames: normalizedNames(opts.ProviderNames), reset: core, automation: opts.Automation}
+	h := &handler{activity: opts.Activity, cache: opts.Cache, cursor: opts.Cursor, grok: opts.Grok, muse: opts.Muse, codex: opts.Codex, poller: opts.Poller, version: version, providerNames: normalizedNames(opts.ProviderNames), reset: core, automation: opts.Automation}
 	h.authToken, h.tlsFingerprint = opts.AuthToken, opts.TLSCertificateSHA256
 	h.claude = opts.Claude
 	h.enablement, h.providerControl, h.admission = opts.Enablement, opts.ProviderControl, opts.Admission

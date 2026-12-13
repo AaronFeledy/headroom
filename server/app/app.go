@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/accountconfig"
+	"github.com/AaronFeledy/claude-usage-widget/server/internal/activity"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/api"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/config"
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/poller"
@@ -180,7 +181,12 @@ func runDesktopSession(ctx context.Context, cfg config.Config, logger *slog.Logg
 func runtimeHandler(ctx context.Context, cfg config.Config, built builtPoller, target accountconfig.Target, options api.Options) http.Handler {
 	options.Reset = api.NewResetCore(api.ResetCoreOptions{Codex: built.codex, Claude: built.claude, Poller: built.poller, Enabled: built.poller.Enabled})
 	logger, _ := options.Logger.(*slog.Logger)
-	options.Automation = buildResetAutomation(ctx, cfg, logger, options.Reset, built.poller)
+	options.Automation = resetauto.New(resetauto.Options{Dir: cfg.ResetAutomationDir, Executor: options.Reset.AutomationExecutor(), Lifetime: ctx, Logger: logger})
+	options.Activity = activity.New(cfg.ActivityDir, cfg.EventHook, logger)
+	built.poller.SetAfterPoll(func(name string, entry poller.Entry) {
+		options.Automation.Observe(name, entry)
+		options.Activity.Observe(ctx, entry.Data, entry.FetchedAt)
+	})
 	control := newProviderControl(cfg, built, target, options)
 	options.Admission, options.ProviderControl, options.Grok = control.admission, control, &control.grok
 	return api.NewHandler(built.apiOptions(options))
@@ -188,14 +194,6 @@ func runtimeHandler(ctx context.Context, cfg config.Config, built builtPoller, t
 
 func sshProviderHandler(token string, handler http.Handler) http.Handler {
 	return api.TrustedProviderTransport(sshaccess.InjectAuthorization(token, handler))
-}
-
-// buildResetAutomation creates the one process-wide component and installs its
-// post-poll observer before the poller starts.
-func buildResetAutomation(ctx context.Context, cfg config.Config, logger *slog.Logger, core *api.ResetCore, providerPoller *poller.Poller) *resetauto.Automation {
-	automation := resetauto.New(resetauto.Options{Dir: cfg.ResetAutomationDir, Executor: core.AutomationExecutor(), Lifetime: ctx, Logger: logger})
-	providerPoller.SetAfterPoll(automation.Observe)
-	return automation
 }
 
 func acknowledgeReady(ctx context.Context, ready func(Ready) error, info Ready) error {

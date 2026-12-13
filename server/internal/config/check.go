@@ -68,6 +68,7 @@ func buildConfig(data []byte, opts LoadOptions, source buildContext) (Config, er
 	if defaultPath, err := DefaultPath(source.goos, opts.Env); err == nil {
 		cfg.TLSDir = tlsDirectory(defaultPath)
 		cfg.ResetStateDir = filepath.Join(filepath.Dir(defaultPath), "claude-reset-state")
+		cfg.ActivityDir = filepath.Join(filepath.Dir(defaultPath), "usage-activity")
 		cfg.ProviderPresenceDir = filepath.Join(filepath.Dir(defaultPath), "provider-presence")
 	}
 	cfg.ResetAutomationDir = ResetAutomationDirectory(source.goos, opts.Env)
@@ -76,6 +77,9 @@ func buildConfig(data []byte, opts LoadOptions, source buildContext) (Config, er
 	}
 	if err := validateTLS(cfg); err != nil {
 		return Config{}, err
+	}
+	if cfg.EventHook != "" && (!filepath.IsAbs(cfg.EventHook) || filepath.VolumeName(cfg.EventHook) != "" && len(filepath.VolumeName(cfg.EventHook)) != 2) {
+		return Config{}, fmt.Errorf("event-hook requires an absolute local executable path: %w", ErrInvalidConfig)
 	}
 	if cfg.PollInterval <= 0 {
 		return Config{}, fmt.Errorf("poll interval must be positive: %w", ErrInvalidConfig)

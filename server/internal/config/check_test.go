@@ -75,3 +75,18 @@ func Test_Check_resolves_relative_credentials_path_against_server_directory(t *t
 		t.Fatalf("server directory collision = %v", sameDir)
 	}
 }
+
+func TestEventHookLocalPath(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{filepath.Join(dir, "fixture"), "relative", "https://example.org/hook"} {
+		opts := config.LoadOptions{Args: []string{"--config", filepath.Join(dir, "config.yaml"), "--event-hook", path}, Env: []string{"HOME=" + dir, "USERPROFILE=" + dir}}
+		cfg, err := config.Check(nil, opts)
+		if filepath.IsAbs(path) {
+			if err != nil || cfg.EventHook != path {
+				t.Fatal(err)
+			}
+		} else if !errors.Is(err, config.ErrInvalidConfig) {
+			t.Fatal("accepted nonlocal path")
+		}
+	}
+}
