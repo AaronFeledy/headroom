@@ -82,6 +82,7 @@ Popup {
             url: url.text, token: token.text, forgetToken: forget.checked, sshUrl: sshUrl.text,
             interval: panel.selectedInterval, notifications: notifications.checked,
             unusedReminders: unusedReminders.checked, shareBrowserSignIns: shareBrowser.checked,
+            showRemaining: meterDisplay.currentIndex === 1,
             trayProvider: panel.trayProviderValues[trayProvider.currentIndex]
         })
         if (!error.text) { token.text = ""; panel.close() }
@@ -112,6 +113,7 @@ Popup {
         interval.currentIndex = intervalValues.indexOf(selectedInterval)
         notifications.checked = backend.settings.notifications; error.text = ""
         unusedReminders.checked = backend.settings.unusedReminders
+        meterDisplay.currentIndex = backend.settings.showRemaining ? 1 : 0
         trayProvider.currentIndex = Math.max(0, trayProviderValues.indexOf(backend.settings.trayProvider))
         shareBrowser.checked = backend.settings.shareBrowserSignIns
         if (requestedSection) {
@@ -615,6 +617,20 @@ Popup {
                     id: interval; objectName: "refreshInterval"; model: panel.intervalValues.map(value => panel.intervalLabel(value))
                     Accessible.name: "Refresh interval"
                     onActivated: panel.selectedInterval = panel.intervalValues[currentIndex]
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ColumnLayout { Layout.fillWidth: true; spacing: 6
+                    Caption { text: "Usage meters" }
+                    Text {
+                        text: trayAvailable ? "Percentage shown on cards and in the tray" : "Percentage shown on cards"
+                        color: Theme.muted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.Wrap
+                    }
+                }
+                Choice {
+                    id: meterDisplay; objectName: "meterDisplay"; model: ["Used", "Remaining"]
+                    Accessible.name: "Usage meters"
                 }
             }
             RowLayout {

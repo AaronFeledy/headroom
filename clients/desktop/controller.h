@@ -124,7 +124,7 @@ public:
     Q_INVOKABLE QString displayName(const QString &provider) const;
     Q_INVOKABLE QVariantMap loginCopy(const QVariantMap &provider) const;
     // Keys: mode, url, token, interval, notifications, forgetToken, sshUrl,
-    // shareBrowserSignIns, trayProvider, unusedReminders. Absent keys keep their
+    // shareBrowserSignIns, trayProvider, unusedReminders, showRemaining. Absent keys keep their
     // values, except that an absent or empty token keeps the saved token only for
     // the same address, so a token is never carried to another server.
     Q_INVOKABLE QString saveSettings(const QVariantMap &patch);
@@ -155,6 +155,8 @@ public:
     Q_INVOKABLE void cancelProviderCliConsent();
     Q_INVOKABLE void cancelProviderCliInstall();
     Q_INVOKABLE void dismissProviderCliInstall();
+    Q_INVOKABLE void setShowRemaining(bool enabled);
+    bool showRemaining() const { return m_settingsService.value().showRemaining; }
     Q_INVOKABLE void copyText(const QString &text);
     QString primary() const;
     QString trayProvider() const;

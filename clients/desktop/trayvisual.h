@@ -18,6 +18,8 @@ struct Model {
     bool unread = false;
     double used = -1;
     double expected = -1;
+    // The ring and tooltip show the allowance left; used and expected stay as reported.
+    bool remaining = false;
     Usage::WarningLevel level = Usage::WarningLevel::Normal;
     Usage::WarningLevel secondary = Usage::WarningLevel::Normal;
     // Whether each successfully read provider has a Critical meter, including
@@ -33,6 +35,7 @@ struct IconKey {
     Kind kind = Kind::Setup;
     QString iconProvider;
     bool unread = false;
+    bool remaining = false;
     int usedArc = -1;
     int expectedMilli = -1;
     Usage::WarningLevel level = Usage::WarningLevel::Normal;
@@ -41,8 +44,8 @@ struct IconKey {
     int phaseMilli = 0;
     bool flash = false;
     bool operator==(const IconKey &other) const {
-        return std::tie(kind, iconProvider, unread, usedArc, expectedMilli, level, secondary, fireMilli, phaseMilli, flash)
-            == std::tie(other.kind, other.iconProvider, other.unread, other.usedArc, other.expectedMilli,
+        return std::tie(kind, iconProvider, unread, remaining, usedArc, expectedMilli, level, secondary, fireMilli, phaseMilli, flash)
+            == std::tie(other.kind, other.iconProvider, other.unread, other.remaining, other.usedArc, other.expectedMilli,
                         other.level, other.secondary, other.fireMilli, other.phaseMilli, other.flash);
     }
     bool operator!=(const IconKey &other) const { return !(*this == other); }
@@ -51,7 +54,7 @@ using Assessment = std::function<QVariantMap(const QString &, const QVariantMap 
 // The ring shows the shown provider's percent meter with id `meter`, or its
 // first percent meter when `meter` is empty or absent.
 Model build(const QVariantMap &state, const QVariantList &providers, const QString &shown, const QString &meter,
-            const Assessment &assessment, const QDateTime &now = QDateTime::currentDateTimeUtc());
+            const Assessment &assessment, const QDateTime &now = QDateTime::currentDateTimeUtc(), bool remaining = false);
 // Percentage points a provider in the same tier must lead by to take the tray.
 constexpr double SwitchMargin = 5;
 struct Selection {

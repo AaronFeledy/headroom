@@ -151,7 +151,7 @@ QVariantMap Controller::settings() const {
         : QStringLiteral("Headroom must verify HTTPS before sending the access token.");
     return {{"mode", m_mode}, {"url", m_url}, {"sshUrl", m_sshUrl}, {"hasToken", !m_token.isEmpty()}, {"interval", m_interval},
         {"notifications", m_notifications}, {"unusedReminders", m_settingsService.value().unusedReminders},
-        {"trayProvider", m_settingsService.value().trayProvider}, {"primary", primary()}, {"connectionStatus", connectionStatus},
+        {"trayProvider", m_settingsService.value().trayProvider}, {"showRemaining", showRemaining()}, {"primary", primary()}, {"connectionStatus", connectionStatus},
         {"shareBrowserSignIns", m_settingsService.value().shareBrowserSignIns}, {"browserSharingStatus", m_credentials.sharingStatus()}};
 }
 QString Controller::connectionStatusName(ConnectionStatus status) {
@@ -547,7 +547,7 @@ QString Controller::saveSettings(const QVariantMap &patch) {
     static const QHash<QString, int> types{{"mode", QMetaType::QString}, {"url", QMetaType::QString},
         {"token", QMetaType::QString}, {"sshUrl", QMetaType::QString}, {"trayProvider", QMetaType::QString},
         {"interval", QMetaType::Int}, {"notifications", QMetaType::Bool}, {"forgetToken", QMetaType::Bool},
-        {"shareBrowserSignIns", QMetaType::Bool}, {"unusedReminders", QMetaType::Bool}};
+        {"shareBrowserSignIns", QMetaType::Bool}, {"unusedReminders", QMetaType::Bool}, {"showRemaining", QMetaType::Bool}};
     for (auto it = patch.cbegin(); it != patch.cend(); ++it) {
         const int type = types.value(it.key(), QMetaType::UnknownType), actual = it->typeId();
         // QML numbers may arrive as doubles; only whole numbers are intervals.
@@ -568,6 +568,7 @@ QString Controller::saveSettings(const QVariantMap &patch) {
     const bool forgetToken = patch.value("forgetToken", false).toBool();
     updated.shareBrowserSignIns = patch.value("shareBrowserSignIns", updated.shareBrowserSignIns).toBool();
     updated.unusedReminders = patch.value("unusedReminders", updated.unusedReminders).toBool();
+    updated.showRemaining = patch.value("showRemaining", updated.showRemaining).toBool();
     updated.trayProvider = patch.value("trayProvider", updated.trayProvider).toString();
     if (mode != "local" && mode != "remote" && mode != "ssh") return "Choose a Local, HTTP(S), or SSH connection.";
     if (!SettingsService::validTrayProvider(updated.trayProvider)) return "Choose which provider the tray shows.";
@@ -837,6 +838,7 @@ QSet<QString> Controller::updateMeterStates() {
                 retained["available"] = false;
                 retained["detail"] = "The reset time has passed. Waiting for the backend's replacement window.\nState: "
                     + Usage::warningName(prior->level) + ". The previous warning state is retained until fresh window data arrives.";
+                retained["remainingDetail"] = retained["detail"];
                 m_concerns.insert(key, retained);
                 continue;
             }
@@ -845,8 +847,9 @@ QSet<QString> Controller::updateMeterStates() {
             assessment["severity"] = int(transition.to);
             assessment["level"] = Usage::warningName(transition.to);
             assessment["color"] = Usage::warningColor(transition.to);
-            assessment["detail"] = assessment["detail"].toString() + "\nState: " + Usage::warningName(transition.to)
-                + ". Lower recovery thresholds prevent repeated alerts near a boundary.";
+            for (const auto &detail : {QStringLiteral("detail"), QStringLiteral("remainingDetail")})
+                assessment[detail] = assessment[detail].toString() + "\nState: " + Usage::warningName(transition.to)
+                    + ". Lower recovery thresholds prevent repeated alerts near a boundary.";
             m_concerns.insert(key, assessment);
             if (transition.changed)
                 log("Warning", "Meter transitioned from " + Usage::warningName(transition.from) + " to " + Usage::warningName(transition.to) + ".");
@@ -914,6 +917,15 @@ QString Controller::countdown(const QString &timestamp) const { return Usage::co
 QString Controller::resetTimeLabel(const QString &timestamp) const { return Usage::resetTimeLabel(timestamp); }
 void Controller::setPrimary(const QString &name) {
     moveProvider(name, primary(), false);
+}
+void Controller::setShowRemaining(bool enabled) {
+    if (enabled == showRemaining()) return;
+    const QString error = m_settingsService.saveShowRemaining(enabled);
+    if (!error.isEmpty()) {
+        m_notificationCenter.post("providerCard_" + primary(), "Usage display could not be saved", error, 2);
+        return;
+    }
+    emit settingsChanged();
 }
 QString Controller::saveStartupPreference(bool enabled) {
     const QString error = m_settingsService.saveStartupPreference(enabled);

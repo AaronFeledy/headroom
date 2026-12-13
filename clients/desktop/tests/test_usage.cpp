@@ -396,20 +396,22 @@ private slots:
         QTemporaryDir dir;
         ControllerFixture controller(dir.filePath("settings.json"));
         QVERIFY(controller.saveSettings({{"mode", "local"}, {"interval", 120.0}, {"trayProvider", "constrained"},
-            {"unusedReminders", true}}).isEmpty());
+            {"unusedReminders", true}, {"showRemaining", true}}).isEmpty());
         QVERIFY(controller.saveSettings({{"notifications", false}}).isEmpty());
         const auto settings = controller.settings();
         QCOMPARE(settings["mode"].toString(), "local"); QCOMPARE(settings["interval"].toInt(), 120);
         QCOMPARE(settings["trayProvider"].toString(), "constrained"); QVERIFY(settings["unusedReminders"].toBool());
+        QVERIFY(settings["showRemaining"].toBool());
         QVERIFY(!settings["notifications"].toBool());
         for (const auto &invalid : {QVariantMap{{"primary", "Codex"}}, QVariantMap{{"pinnedHiddenProviders", QStringList{"Claude"}}},
                 QVariantMap{{"interval", "60"}},
                 QVariantMap{{"interval", 60.5}}, QVariantMap{{"notifications", 1}}, QVariantMap{{"mode", "ftp"}},
-                QVariantMap{{"trayProvider", "busiest"}}})
+                QVariantMap{{"trayProvider", "busiest"}}, QVariantMap{{"showRemaining", 1}}})
             QVERIFY(!controller.saveSettings(invalid).isEmpty());
         QCOMPARE(controller.settings(), settings);
         SettingsService saved(controller.settingsPath(), false);
         QCOMPARE(saved.value().trayProvider, QStringLiteral("constrained")); QVERIFY(saved.value().unusedReminders);
+        QVERIFY(saved.value().showRemaining);
     }
     void accountIdentityNormalizationAndPrivateBridge() {
         auto rows = QJsonDocument::fromJson(TestUsage::snapshot()).array();

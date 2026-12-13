@@ -117,7 +117,7 @@ ApplicationWindow {
     onProvidersChanged: { if (filter !== "All providers" && !providers.some(p => p.provider_name === filter)) filter = "All providers" }
     readonly property bool presentingNotifications: visible && active && visibility !== Window.Minimized
         && !settings.visible && !diagnostics.visible && !filterMenu.visible && !resetOptions.visible
-        && !notificationPopup.visible && !dashboardMenu.visible
+        && !notificationPopup.visible && !dashboardMenu.visible && !meterDisplayMenu.visible
     onPresentingNotificationsChanged: if (presentingNotifications) Qt.callLater(presentNotifications)
     onVisibleChanged: {
         if (!visible) {
@@ -185,7 +185,8 @@ ApplicationWindow {
         escapeFocus.forceActiveFocus()
     }
     function dismissOverlayOrHide() {
-        if (notificationPopup.opened) notificationPopup.close()
+        if (meterDisplayMenu.visible) meterDisplayMenu.close()
+        else if (notificationPopup.opened) notificationPopup.close()
         else if (resetOptions.opened) resetOptions.close()
         else if (settings.opened) settings.close()
         else if (diagnostics.opened) diagnostics.close()
@@ -196,6 +197,17 @@ ApplicationWindow {
     Action { id: refreshAction; objectName: "refreshAction"; text: "Refresh usage"; shortcut: "Ctrl+R"; enabled: !window.state.loading && window.refreshStatus.retrySeconds === 0; onTriggered: backend.requestRefresh() }
     Action { id: settingsAction; objectName: "settingsAction"; text: "Settings"; shortcut: "Ctrl+,"; onTriggered: settings.open() }
     Action { id: quitAction; objectName: "quitAction"; text: "Quit Headroom"; shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
+    readonly property Menu meterDisplayMenu: Menu {
+        objectName: "meterDisplayMenu"
+        palette.window: Theme.surface; palette.windowText: Theme.foreground
+        palette.light: Theme.selection; palette.midlight: Theme.selection
+        palette.mid: Theme.selection; palette.dark: Theme.comment
+        onClosed: window.restoreEscapeFocus()
+        MenuItem {
+            text: backend.settings.showRemaining ? "Show percent used on all meters" : "Show percent left on all meters"
+            onTriggered: backend.setShowRemaining(!backend.settings.showRemaining)
+        }
+    }
     Menu {
         id: dashboardMenu; objectName: "dashboardMenu"
         palette.window: Theme.surface; palette.windowText: Theme.foreground
