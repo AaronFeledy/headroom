@@ -56,8 +56,8 @@ A desktop or CLI with a token verifies that certificate through the
 unauthenticated `GET /api/v1/tls/proof` HMAC challenge, pins it, upgrades a saved
 `http://` URL to `https://`, and never downgrades. Over HTTPS, never send the
 bearer token before the peer is system-trusted or pinned, and never replace a
-pin without a new proof. If the upgrade fails, legacy desktop usage polling
-still sends its bearer over the saved HTTP URL.
+pin without a new proof. If the upgrade fails, the CLI and desktop block authenticated HTTP, including
+usage, refresh, and version checks. Tokenless HTTP is unchanged.
 
 The public `headroom` command displays usage, `headroom serve` runs the server,
 `headroom update` updates the managed installation, `headroom providers`
@@ -624,8 +624,7 @@ The directory GET and the on/off PUT are sent only over a verified transport,
 checked before a request is built: Ready on the current connection generation
 after an accepted snapshot, no TLS proof in flight or upgrade due, and Local
 (the bundled child's session, or an attached server with no bearer token), SSH,
-remote `https`, or remote `http` with no saved token. The legacy HTTP usage
-fallback does not apply to these routes. Remote `http` with a saved token never
+remote `https`, or remote `http` with no saved token. Remote `http` with a saved token never
 gets them: the capability is `insecure`, as it is for a `403 tls_required`
 reply. They use their own reply slot, are dropped on a changed generation,
 never change the connection status,

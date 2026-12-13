@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
         remoteUpdate.setBackend(capture || isolated ? QString() : controller.backendUrl());
         remoteUpdate.setEnabled(updateService.publicUpdatesAllowed() && !updateService.busy());
         // Never send the bearer before a pending HTTPS upgrade has been decided.
-        const bool deferBackend = capture || controller.remoteVerificationPending();
+        const bool deferBackend = capture || controller.requiresHttpsUpgrade() || controller.remoteVerificationPending();
         appInfo.setBackend(deferBackend ? QString() : controller.backendUrl(),
                            deferBackend ? QString() : controller.backendToken(),
                            deferBackend ? QSslCertificate() : controller.backendCertificate(),

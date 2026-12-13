@@ -1092,8 +1092,8 @@ certificate can be verified using a fresh nonce and the token-keyed HMAC proof,
 without sending the token. The proof binds the exact peer leaf certificate;
 authenticated requests then use an in-memory pin with certificate verification
 enabled. Rotation requires a new successful proof. An explicit HTTP URL with a
-token attempts HTTPS on the same host and port first; older HTTP-only servers
-remain supported. Never disable verification on authenticated clients merely
+token requires a successful HTTPS upgrade on the same host and port. Update
+older servers or use SSH. Never disable verification on authenticated clients merely
 to accept a self-signed server.
 
 ## Authentication Safety

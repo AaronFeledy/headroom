@@ -6,8 +6,20 @@
 #include <QSslServer>
 #include <QSslError>
 #include <QDebug>
+#include <QCryptographicHash>
+#include <QMessageAuthenticationCode>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrlQuery>
 
 namespace TlsFixture {
+inline QByteArray proofJson(const QByteArray &nonce, const QByteArray &token, const QSslCertificate &certificate) {
+    const auto fingerprint = QCryptographicHash::hash(certificate.toDer(), QCryptographicHash::Sha256).toHex();
+    const auto proof = QMessageAuthenticationCode::hash(QByteArrayLiteral("headroom-tls-proof-v1\n")
+        + nonce.toLower() + '\n' + fingerprint, token, QCryptographicHash::Sha256).toHex();
+    return QJsonDocument(QJsonObject{{"certificate_sha256", QString::fromLatin1(fingerprint)},
+        {"proof", QString::fromLatin1(proof)}}).toJson(QJsonDocument::Compact);
+}
 inline bool selectNativeTestBackend()
 {
 #ifdef Q_OS_MACOS

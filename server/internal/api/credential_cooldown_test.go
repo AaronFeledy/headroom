@@ -322,9 +322,9 @@ func Test_Credentials_spacing_preserves_present_auth_and_pulls_next_due_to_spaci
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- p2.Run(runCtx, time.Minute) }()
-	// Advance to t=0:05 (end of 5m spacing, 55m before the original 60m draw).
+	// Set the clock before Run starts reading it on the scheduler goroutine.
 	clock.now = time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)
+	go func() { done <- p2.Run(runCtx, time.Minute) }()
 	tick <- clock.now
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

@@ -148,7 +148,7 @@ QVariantMap Controller::settings() const {
     if (QUrl(m_url).scheme() == QStringLiteral("https")) connectionStatus = m_settingsService.value().remoteCertificate.isEmpty()
         ? QStringLiteral("Encrypted.") : QStringLiteral("Encrypted. The server's identity was verified with your access token.");
     else connectionStatus = m_token.isEmpty() ? QStringLiteral("Not encrypted.")
-        : QStringLiteral("Not encrypted. Headroom switches to HTTPS automatically when the server supports it.");
+        : QStringLiteral("Headroom must verify HTTPS before sending the access token.");
     return {{"mode", m_mode}, {"url", m_url}, {"sshUrl", m_sshUrl}, {"hasToken", !m_token.isEmpty()}, {"interval", m_interval},
         {"notifications", m_notifications}, {"unusedReminders", m_settingsService.value().unusedReminders},
         {"trayProvider", m_settingsService.value().trayProvider}, {"primary", primary()}, {"connectionStatus", connectionStatus},
@@ -197,6 +197,10 @@ QVariantMap Controller::loginCopy(const QVariantMap &provider) const {
                               m_credentials.checked(provider.value(QStringLiteral("provider_name")).toString()));
 }
 
+bool Controller::requiresHttpsUpgrade() const {
+    return m_mode == "remote" && !m_token.isEmpty() && QUrl(m_url).scheme() == "http";
+}
+
 bool Controller::remoteVerificationPending() const {
     return m_mode == QStringLiteral("remote") && (m_request == Request::Proof || TlsProof::shouldUpgrade(QUrl(m_url), !m_token.isEmpty(),
         QDateTime::currentSecsSinceEpoch(), m_nextUpgradeAttempt));
@@ -206,7 +210,7 @@ void Controller::verifyRemote(bool upgrade) {
     if (m_request != Request::None || m_mode != QStringLiteral("remote") || m_token.isEmpty()) return;
     startRequest(Request::Proof); m_proofAttempted = true;
     const bool rotation = !backendCertificate().isNull();
-    m_nextUpgradeAttempt = QDateTime::currentSecsSinceEpoch() + 6 * 3600;
+    m_nextUpgradeAttempt = QDateTime::currentSecsSinceEpoch() + (upgrade ? 60 : 6 * 3600);
     emit changed();
     const quint64 generation = m_connectionGeneration;
     m_tlsProof.request(QUrl(m_url), m_token.toUtf8(), [this, upgrade, rotation, generation](TlsProof::Result result) {
@@ -215,7 +219,6 @@ void Controller::verifyRemote(bool upgrade) {
         if (!result.verified()) {
             log(QStringLiteral("Connection"), QStringLiteral("Token-verified HTTPS proof did not succeed."));
             if (upgrade) {
-                // Publish the plaintext capability before usage falls back; that read can fail.
                 m_providerDirectoryWanted = true;
                 fetchWantedProviderDirectory();
                 requestUsage();
@@ -395,6 +398,10 @@ void Controller::requestUsage() {
     syncOfflineCountdown();
     if (m_mode == QStringLiteral("remote") && TlsProof::shouldUpgrade(QUrl(m_url), !m_token.isEmpty(),
         QDateTime::currentSecsSinceEpoch(), m_nextUpgradeAttempt)) { verifyRemote(true); return; }
+    if (requiresHttpsUpgrade()) {
+        fail(tr("Could not verify HTTPS. Check your access token, update the server or use SSH."), QStringLiteral("certificate"));
+        return;
+    }
     const auto url = Usage::endpoint(backendUrl());
     if (url.isEmpty()) { fail("Enter a valid HTTP or HTTPS backend address in settings."); return; }
     const ServerConnection transport = m_mode == QStringLiteral("local")

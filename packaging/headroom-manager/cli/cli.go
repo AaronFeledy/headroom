@@ -175,7 +175,7 @@ func runDashboard(ctx context.Context, options Options) error {
 		fmt.Fprintln(options.Stderr, "Usage: headroom [dashboard options]\n       headroom serve [server options]\n       headroom update [--this-install-only [--version VERSION] | --reconcile]\n       headroom desktop\n       headroom pair windows-wsl [pairing options]\n       headroom accounts list [--config PATH] [--json]\n       headroom accounts add claude <id> [--label LABEL] [--config-dir DIR] [--config PATH]\n       headroom accounts login claude <id> [--config PATH]\n       headroom accounts set claude <id> [--label LABEL] [--enable | --disable] [--config PATH]\n       headroom accounts remove claude <id> [--config PATH]\n       headroom providers list [--config PATH]\n       headroom providers enable <id> [--accept-terms] [--install-cli | --no-install-cli] [--config PATH]\n       headroom providers disable <id> [--config PATH]\n       headroom providers install <id> [--yes]\n       headroom providers uninstall <id>\n       headroom providers login <id>\n       headroom version")
 		set.PrintDefaults()
 		fmt.Fprintln(options.Stderr, "The live terminal dashboard can request a Muse reading on startup; one-shot, plain, JSON, and piped output do not.")
-		fmt.Fprintln(options.Stderr, "Remote HTTP authentication: HEADROOM_AUTH_TOKEN or HEADROOM_AUTH_TOKEN_FILE")
+		fmt.Fprintln(options.Stderr, "Remote authentication requires HTTPS: HEADROOM_AUTH_TOKEN or HEADROOM_AUTH_TOKEN_FILE")
 		fmt.Fprintln(options.Stderr, "Token files require owner-only permissions on Linux/macOS; use HEADROOM_AUTH_TOKEN on Windows.")
 	}
 	if err := set.Parse(options.Args); err != nil {

@@ -1,6 +1,6 @@
 #include "usagefixture.h"
 #include "scripted_backend.h"
-#include "tls_fixture.h"
+#include "proofserver.h"
 #include <QtTest>
 #include "statemachine_assertions.h"
 #include <QTemporaryDir>
@@ -167,11 +167,16 @@ private slots:
         QVERIFY(controller.state()["retrySeconds"].toInt() > 15);
     }
     void everyBackendFailureMasksRawProviders() {
-        QTemporaryDir dir; ScriptedBackend backend; QVERIFY(backend.listen());
+        QTemporaryDir dir; ProofServer backend; QVERIFY(backend.listen(QHostAddress::LocalHost));
+        backend.token = "synthetic-bearer";
         int status = 200; bool reachable = true; QByteArray body = TestUsage::snapshot();
-        backend.respond = [&](const QByteArray &) { return reachable ? httpResponse(status, status == 200 ? body : QByteArray("{}")) : QByteArray(); };
+        backend.serve = [&](QTcpSocket *socket, const QByteArray &) {
+            if (!reachable) { socket->abort(); return; }
+            sendResponse(socket, status == 200 ? body : QByteArray("{}"), status);
+        };
         Controller controller(dir.filePath("settings.json"), nullptr, false, {}, disabledCredentials());
-        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", backend.url()}, {"token", "synthetic-bearer"}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        const auto url = QStringLiteral("https://127.0.0.1:%1").arg(backend.serverPort());
+        QVERIFY(controller.saveSettings(QVariantMap{{"mode", "remote"}, {"url", url}, {"token", "synthetic-bearer"}, {"interval", 60}, {"notifications", false}}).isEmpty());
         QTRY_COMPARE(controller.state()["status"].toString(), QString("ready"));
         auto masked = [&](const QString &kind) {
             QTRY_VERIFY(!controller.state()["loading"].toBool());

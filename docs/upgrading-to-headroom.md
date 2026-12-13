@@ -125,7 +125,8 @@ do not need their provider keys renamed.
 
 Browser credential recovery now requires the verified bundled local session,
 HTTPS, or an SSH-capable client and backend. An existing plain HTTP connection
-can still supply usage, but browser cookies will not be forwarded to it. Current
+can supply usage only without a token. For authenticated loopback, start the
+server with `headroom serve --tls on`. Current
 servers bound off-loopback also answer HTTPS on the same port; once both sides are
 updated, Headroom verifies the certificate with your token and upgrades a saved
 `http://` address automatically. Servers now read cursor-agent's login for any
