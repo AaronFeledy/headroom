@@ -20,7 +20,21 @@ func parseUsage(body []byte, data usage.UsageData) (usage.UsageData, error) {
 		data.Subtitle = decoded.PlanType
 	}
 	data.RateLimitResetCredits = parseResetCredits(decoded.RateLimitResetCredits)
-	current, weekly := normalizeWindows(decoded.RateLimit.PrimaryWindow, decoded.RateLimit.SecondaryWindow)
+	primary, secondary := decoded.RateLimit.PrimaryWindow, decoded.RateLimit.SecondaryWindow
+	if !validWindow(primary) {
+		primary = nil
+	}
+	if !validWindow(secondary) {
+		secondary = nil
+	}
+	var monthly *whamWindow
+	if windowRoleOf(primary) == windowRoleMonthly {
+		monthly, primary = primary, nil
+	}
+	if windowRoleOf(secondary) == windowRoleMonthly {
+		monthly, secondary = secondary, nil
+	}
+	current, weekly := normalizeWindows(primary, secondary)
 	data.ProviderName = providerName
 	// Some plans expose only a weekly window. Absence is not zero usage:
 	// preserve real zero-valued windows, but never invent a missing limit.
@@ -33,7 +47,16 @@ func parseUsage(body []byte, data usage.UsageData) (usage.UsageData, error) {
 		value := usageBucket(weekly)
 		buckets = append(buckets, usage.Bucket{ID: usage.BucketWeekly, Label: "Weekly", Utilization: value.Utilization, ResetsAt: value.ResetsAt})
 	}
-	return data.WithBuckets(buckets), nil
+	// Only base limits may supply the legacy headers.
+	data = data.WithBuckets(buckets)
+	if monthly != nil {
+		buckets = append(buckets, windowBucket(monthly, usage.BucketMonthly, "30-Day"))
+		if len(buckets) == 1 {
+			data = data.WithBuckets(buckets)
+		}
+	}
+	data.Buckets = usage.NormalizeBuckets(append(buckets, decoded.optionalMeters(usage.MaxBuckets-len(buckets))...))
+	return data, nil
 }
 
 const maxDesktopSafeInteger int64 = 9007199254740991
@@ -81,11 +104,11 @@ func usageBucket(window *whamWindow) usage.UsageBucket {
 		return usage.UsageBucket{}
 	}
 	var resetsAt *time.Time
-	if window.ResetAt != nil {
+	if window.ResetAt != nil && *window.ResetAt > 0 && *window.ResetAt <= 253402300799 {
 		parsed := time.Unix(*window.ResetAt, 0).UTC()
 		resetsAt = &parsed
 	}
-	return usage.UsageBucket{Utilization: window.UsedPercent, ResetsAt: resetsAt}
+	return usage.UsageBucket{Utilization: *window.UsedPercent, ResetsAt: resetsAt}
 }
 
 func isInvalidGrantBody(body []byte) bool {
@@ -131,7 +154,19 @@ func normalizeWindows(primary, secondary *whamWindow) (*whamWindow, *whamWindow)
 		}
 		return primary, nil
 	}
-	if windowRoleOf(primary) == windowRoleWeekly && windowRoleOf(secondary) != windowRoleWeekly {
+	if windowRoleOf(primary) == windowRoleWeekly && windowRoleOf(secondary) == windowRoleWeekly {
+		return nil, primary
+	}
+	if windowRoleOf(secondary) == windowRoleSession {
+		if windowRoleOf(primary) == windowRoleWeekly {
+			return secondary, primary
+		}
+		if windowRoleOf(primary) == windowRoleSession {
+			return primary, nil
+		}
+		return secondary, nil
+	}
+	if windowRoleOf(primary) == windowRoleWeekly {
 		return secondary, primary
 	}
 	return primary, secondary
@@ -143,6 +178,7 @@ const (
 	windowRoleUnknown windowRole = iota
 	windowRoleSession
 	windowRoleWeekly
+	windowRoleMonthly
 )
 
 func windowRoleOf(window *whamWindow) windowRole {
@@ -152,6 +188,8 @@ func windowRoleOf(window *whamWindow) windowRole {
 	switch *window.LimitWindowSeconds {
 	case 18000:
 		return windowRoleSession
+	case 2592000:
+		return windowRoleMonthly
 	case 604800:
 		return windowRoleWeekly
 	default:
@@ -173,6 +211,8 @@ type refreshResponse struct {
 }
 
 type whamResponse struct {
+	Additional            json.RawMessage `json:"additional_rate_limits"`
+	Credits               json.RawMessage `json:"credits"`
 	PlanType              *string         `json:"plan_type"`
 	RateLimitResetCredits json.RawMessage `json:"rate_limit_reset_credits"`
 	RateLimit             struct {
@@ -182,7 +222,7 @@ type whamResponse struct {
 }
 
 type whamWindow struct {
-	UsedPercent        float64 `json:"used_percent"`
-	ResetAt            *int64  `json:"reset_at"`
-	LimitWindowSeconds *int64  `json:"limit_window_seconds"`
+	UsedPercent        *float64 `json:"used_percent"`
+	ResetAt            *int64   `json:"reset_at"`
+	LimitWindowSeconds *int64   `json:"limit_window_seconds"`
 }

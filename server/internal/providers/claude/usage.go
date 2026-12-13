@@ -14,6 +14,7 @@ import (
 )
 
 type usageResponse struct {
+	Spend             json.RawMessage      `json:"spend"`
 	FiveHour          *usageBucketResponse `json:"five_hour"`
 	SevenDay          *usageBucketResponse `json:"seven_day"`
 	SevenDayOAuthApps *usageBucketResponse `json:"seven_day_oauth_apps"`
@@ -163,14 +164,24 @@ func parseUsageResponse(body []byte, subscription *string) (usage.UsageData, err
 		buckets = append(buckets, bucket)
 	}
 
+	base := usage.UsageData{ProviderName: providerName, Subtitle: subscription, SessionFromFiveHour: sessionFromFiveHour}
 	if extra, ok := response.ExtraUsage.toBucket(); ok {
+		if details := response.extraSpend(); details != nil {
+			base.UsageDetails = &usage.UsageDetails{Finances: details}
+			item := details.Items[0]
+			status := usd(*item.ExtraUsedMinor) + " used"
+			if item.ExtraCapMinor != nil {
+				status = usd(*item.ExtraUsedMinor) + " / " + usd(*item.ExtraCapMinor)
+			}
+			extra.StatusText = &status
+		}
 		buckets = append(buckets, extra)
 	}
 	if len(buckets) == 0 {
 		return usage.UsageData{}, fmt.Errorf("no usage windows in response")
 	}
 
-	base := usage.UsageData{ProviderName: providerName, Subtitle: subscription, SessionFromFiveHour: sessionFromFiveHour}
+	attachPlan(&base)
 	return base.WithBuckets(buckets), nil
 }
 
