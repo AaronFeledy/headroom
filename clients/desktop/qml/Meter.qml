@@ -27,18 +27,7 @@ ColumnLayout {
     readonly property bool remaining: backend.settings.showRemaining
     // Where a used or elapsed percentage sits on the bar.
     function barPercent(value) { return meter.remaining ? 100 - value : value }
-    ContextMenu.menu: meter.statusOnly ? null : displayMenu
-    Menu {
-        id: displayMenu; objectName: "meterMenu_" + meter.providerName + "_" + meter.bucket.id
-        palette.window: Theme.surface; palette.windowText: Theme.foreground
-        palette.light: Theme.selection; palette.midlight: Theme.selection
-        palette.mid: Theme.selection; palette.dark: Theme.comment
-        onClosed: meter.Window.window.restoreEscapeFocus()
-        MenuItem {
-            text: meter.remaining ? "Show percent used on all meters" : "Show percent left on all meters"
-            onTriggered: backend.setShowRemaining(!meter.remaining)
-        }
-    }
+    ContextMenu.menu: meter.statusOnly || !meter.Window.window ? null : meter.Window.window.meterDisplayMenu
     function detailOf(source) { return (meter.remaining ? source.remainingDetail : source.detail) || "" }
     readonly property string providerDetails: bucket.detail_text || ""
     readonly property string usageDetails: (meter.stale

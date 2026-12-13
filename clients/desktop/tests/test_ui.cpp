@@ -855,8 +855,7 @@ private slots:
         QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
                           source->mapToScene(QPointF(source->width() / 2, 3)).toPoint());
         QVERIFY(!orderMenu->property("opened").toBool());
-        const auto reorderedMeter = findItem(window->contentItem(), "meter_Codex_weekly"); QVERIFY(reorderedMeter);
-        const auto meterMenu = reorderedMeter->findChild<QObject *>("meterMenu_Codex_weekly"); QVERIFY(meterMenu);
+        const auto meterMenu = window->findChild<QObject *>("meterDisplayMenu"); QVERIFY(meterMenu);
         QTRY_VERIFY(meterMenu->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(meterMenu, "close"));
         QTRY_VERIFY(!meterMenu->property("opened").toBool());
@@ -1513,7 +1512,7 @@ private slots:
         engine.rootContext()->setContextProperty("captureMode", true);
         engine.load(QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty()); auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
-        window->show(); QVERIFY(QTest::qWaitForWindowExposed(window));
+        TrayPopup popup(window, true); popup.show(); QVERIFY(QTest::qWaitForWindowExposed(window));
         QTRY_COMPARE(controller.providers().size(), 2);
         QTRY_VERIFY(findItem(window->contentItem(), "meterValue_Codex_weekly"));
         const auto value = findItem(window->contentItem(), "meterValue_Codex_weekly");
@@ -1537,15 +1536,20 @@ private slots:
         QCOMPARE(shown("Claude_session"), QStringLiteral("95% left"));
         QVERIFY(SettingsService(controller.settingsPath(), false).value().showRemaining);
 
-        for (const auto &part : {"meterPercent_", "usageGraph_"}) {
-            const auto item = findItem(window->contentItem(), QString(part) + "Codex_weekly"); QVERIFY(item);
-            const auto meter = findItem(window->contentItem(), "meter_Codex_weekly"); QVERIFY(meter);
-            const auto menu = meter->findChild<QObject *>("meterMenu_Codex_weekly"); QVERIFY(menu);
+        const auto menu = window->findChild<QObject *>("meterDisplayMenu"); QVERIFY(menu);
+        for (const auto &part : {"meterPercent_Codex_weekly", "usageGraph_Claude_weekly"}) {
+            const auto item = findItem(window->contentItem(), part); QVERIFY(item);
             const bool before = controller.showRemaining();
             const auto point = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
             QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, point);
             QTRY_VERIFY(menu->property("opened").toBool());
+            QVERIFY(!window->property("presentingNotifications").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QVERIFY(window->isVisible());
             QCOMPARE(controller.showRemaining(), before);
+            QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, point);
+            QTRY_VERIFY(menu->property("opened").toBool());
             QTest::keyClick(window, Qt::Key_Down); QTest::keyClick(window, Qt::Key_Return);
             QTRY_COMPARE(controller.showRemaining(), !before);
             QTRY_VERIFY(!menu->property("opened").toBool());
@@ -1554,6 +1558,8 @@ private slots:
         }
         QVERIFY(QMetaObject::invokeMethod(panel, "open")); QTRY_VERIFY(panel->property("opened").toBool());
         QCOMPARE(display->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->property("visible").toBool());
     }
     void trayFollowsTheProviderClosestToALimit() {
         QTemporaryDir dir; QVERIFY(dir.isValid());
