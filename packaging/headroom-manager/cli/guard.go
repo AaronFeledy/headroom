@@ -35,7 +35,13 @@ func runGuard(ctx context.Context, options Options, args []string) error {
 		}
 		return err
 	}
-	if set.NArg() != 3 || set.Arg(0) == "" || set.Arg(1) == "" || *age <= 0 || (flags.ssh != "" && flags.url != "") {
+	emptyTransport := false
+	set.Visit(func(f *flag.Flag) {
+		if (f.Name == "url" || f.Name == "ssh") && strings.TrimSpace(f.Value.String()) == "" {
+			emptyTransport = true
+		}
+	})
+	if emptyTransport || set.NArg() != 3 || set.Arg(0) == "" || set.Arg(1) == "" || *age <= 0 || (flags.ssh != "" && flags.url != "") {
 		return errors.New("usage: headroom guard [--max-age DURATION] [--url URL | --ssh HOST] PROVIDER METER MIN_LEFT")
 	}
 	minimum, err := strconv.ParseFloat(set.Arg(2), 64)
@@ -79,7 +85,7 @@ func runGuard(ctx context.Context, options Options, args []string) error {
 		if statusOnly(b) || b.ResetsAt != nil && !b.ResetsAt.After(now) || b.StartsAt != nil && b.StartsAt.After(now) {
 			return ErrQuotaUnknown
 		}
-		if b.Utilization > 100-minimum {
+		if b.Utilization+minimum > 100 {
 			return ErrQuotaLow
 		}
 		return nil

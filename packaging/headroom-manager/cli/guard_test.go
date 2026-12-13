@@ -15,6 +15,7 @@ func TestGuard(t *testing.T) {
 		want                 error
 	}{
 		{"equal", "chatgpt weekly 20", "", "", nil},
+		{"decimal equality", "chatgpt weekly 99.9", "80", "0.1", nil},
 		{"low", "codex weekly 21", "", "", ErrQuotaLow},
 		{"other account", "claude:work weekly 20", `"Codex"`, `"Claude (Work)","account":{"id":"work","label":"Work"},"provider_type":"Claude"`, nil},
 		{"unknown provider", "claude weekly 20", "", "", ErrQuotaUnknown},
