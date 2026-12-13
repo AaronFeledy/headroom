@@ -252,6 +252,44 @@ private slots:
         QVERIFY(!kindButton->isVisible());
         QVERIFY(!kindCount->activeFocusOnTab());
     }
+    void usageHistoryChart() {
+        QTemporaryDir dir;
+        auto rows = QJsonDocument::fromJson(weeklyPayload(35, 15)).array();
+        auto row = rows[0].toObject();
+        auto buckets = row["buckets"].toArray();
+        auto weekly = buckets[1].toObject();
+        const auto end = QDateTime::fromString(weekly["resets_at"].toString(), Qt::ISODate).toSecsSinceEpoch();
+        weekly["history"] = QJsonObject{{"start", end - 7 * 86400}, {"end", end}, {"run_out_at", end - 4 * 86400},
+            {"points", QJsonArray{QJsonArray{end - 600000, 3}, QJsonArray{end - 560000, 15}, QJsonArray{end - 518400, 35}}}};
+        buckets[1] = weekly; row["buckets"] = buckets; rows[0] = row;
+        ControllerFixture controller(dir.filePath("settings.json"), QJsonDocument(rows).toJson());
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &controller);
+        engine.rootContext()->setContextProperty("startupService", &startup);
+        engine.rootContext()->setContextProperty("appInfo", &appInfo);
+        engine.rootContext()->setContextProperty("updateService", &updateService);
+        engine.rootContext()->setContextProperty("remoteUpdateService", &remoteUpdate);
+        engine.rootContext()->setContextProperty("trayAvailable", true);
+        engine.rootContext()->setContextProperty("startHidden", true);
+        engine.rootContext()->setContextProperty("captureMode", true);
+        engine.load(QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(460, 800); window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 2);
+        auto toggle = findItem(window->contentItem(), "usageDetailsToggle_Claude");
+        QVERIFY(toggle && toggle->isVisible());
+        toggle->forceActiveFocus(); QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(findItem(window->contentItem(), "usageChart_Claude_weekly"));
+        auto chart = findItem(window->contentItem(), "usageChart_Claude_weekly");
+        QTRY_VERIFY(chart->width() > 100);
+        QVERIFY(chart->property("forecast").toString().contains("Estimated limit"));
+        controller.replaceSnapshot(weeklyPayload(35, 15));
+        QTRY_VERIFY(!findItem(window->contentItem(), "usageChart_Claude_weekly"));
+    }
     void richReadOnlyDetails() {
         QTemporaryDir dir;
         ControllerFixture controller(dir.filePath("settings.json"), TestUsage::richSnapshot());

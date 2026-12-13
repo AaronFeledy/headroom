@@ -88,6 +88,11 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
         retainReadings({replacement}, false);
         const bool restoredVisibility = restoreSignedInProviders();
         m_notificationCenter.resetUsageBaseline(name);
+        if (replacement.contains("usage_events")) {
+            const auto settings = m_settingsService.value();
+            const bool notify = m_notifications && !settings.pinnedHiddenProviders.contains(Usage::rowKey(replacement));
+            m_notificationCenter.observeServerEvents(replacement, notify, settings.unusedReminders);
+        }
         m_notificationCenter.observeUsage(m_providers, false);
         updateMeterStates();
         if (restoredVisibility) emit settingsChanged();
@@ -508,6 +513,10 @@ void Controller::acceptSnapshot(const QVariantList &providers) {
         const auto provider = value.toMap();
         const QString name = provider["provider_name"].toString();
         const bool canNotify = !pinned.contains(Usage::rowKey(provider));
+        if (provider.contains("usage_events")) {
+            m_notificationCenter.observeServerEvents(provider, m_notifications && canNotify, m_settingsService.value().unusedReminders);
+            continue;
+        }
         if (!canNotify) muted.insert(name);
         const QString type = Usage::providerType(provider);
         if ((type != "Codex" && type != "Claude") || !provider["is_success"].toBool()) continue;
@@ -613,6 +622,7 @@ QString Controller::saveSettings(const QVariantMap &patch) {
         m_maskedProviders.clear();
         m_lastGood = 0;
         m_warningStates.clear();
+        m_notificationCenter.clearEventCursors();
         m_concerns.clear();
         m_notificationCenter.resetBankedResetBaseline();
         m_notificationCenter.resetUsageBaseline();
@@ -817,7 +827,7 @@ QSet<QString> Controller::updateMeterStates() {
         const auto provider = value.toMap();
         const auto name = provider["provider_name"].toString();
         if (!provider["is_success"].toBool()) { failedProviders.insert(name); continue; }
-        const bool notify = m_notifications && !pinned.contains(Usage::rowKey(provider));
+        const bool notify = !provider.contains("usage_events") && m_notifications && !pinned.contains(Usage::rowKey(provider));
         for (const auto &item : provider["buckets"].toList()) {
             const auto bucket = item.toMap();
             const MeterKey key(name, bucket["id"].toString());
@@ -842,8 +852,16 @@ QSet<QString> Controller::updateMeterStates() {
                 m_concerns.insert(key, retained);
                 continue;
             }
-            auto transition = Usage::advanceWarning(m_warningStates[key], bucket["utilization"].toDouble(),
-                assessment["available"].toBool(), assessment["pressure"].toDouble(), window);
+            auto &state = m_warningStates[key];
+            Usage::WarningTransition transition;
+            if (bucket.contains("warning_level")) {
+                const auto level = Usage::WarningLevel(bucket["warning_level"].toInt());
+                transition = {state.level, level, state.level != level, false, state.window != window};
+                state = {level, window, true};
+            } else {
+                transition = Usage::advanceWarning(state, bucket["utilization"].toDouble(),
+                    assessment["available"].toBool(), assessment["pressure"].toDouble(), window);
+            }
             assessment["severity"] = int(transition.to);
             assessment["level"] = Usage::warningName(transition.to);
             assessment["color"] = Usage::warningColor(transition.to);

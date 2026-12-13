@@ -10,7 +10,9 @@ ColumnLayout {
     readonly property var rows: { details.clock; return backend.detailRows(provider) }
     readonly property var summary: { details.clock; return backend.detailSummary(provider) }
     objectName: "usageDetails_" + provider.provider_name
-    visible: rows.length > 0 || summary.length > 0
+    readonly property var trends: provider.is_success && !provider.stale
+        ? (provider.buckets || []).filter(b => b.history && backend.isPercent(b)) : []
+    visible: rows.length > 0 || summary.length > 0 || trends.length > 0
     spacing: 6
     Repeater {
         model: details.summary
@@ -31,7 +33,7 @@ ColumnLayout {
     }
     ActionButton {
         objectName: "usageDetailsToggle_" + details.provider.provider_name
-        visible: details.rows.length > 0
+        visible: details.rows.length > 0 || details.trends.length > 0
         quiet: true
         checkable: true
         checked: details.expanded
@@ -43,6 +45,16 @@ ColumnLayout {
         Accessible.name: text
         Accessible.description: "Read-only usage information"
         onClicked: details.expanded = checked
+    }
+    Repeater {
+        model: details.expanded ? details.trends : []
+        UsageChart {
+            required property var modelData
+            bucket: modelData
+            providerName: details.provider.provider_name
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+        }
     }
     Repeater {
         model: details.expanded ? details.rows : []
