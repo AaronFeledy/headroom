@@ -35,6 +35,7 @@ struct IconKey {
     Kind kind = Kind::Setup;
     QString iconProvider;
     bool unread = false;
+    bool remaining = false;
     int usedArc = -1;
     int expectedMilli = -1;
     Usage::WarningLevel level = Usage::WarningLevel::Normal;
@@ -43,8 +44,8 @@ struct IconKey {
     int phaseMilli = 0;
     bool flash = false;
     bool operator==(const IconKey &other) const {
-        return std::tie(kind, iconProvider, unread, usedArc, expectedMilli, level, secondary, fireMilli, phaseMilli, flash)
-            == std::tie(other.kind, other.iconProvider, other.unread, other.usedArc, other.expectedMilli,
+        return std::tie(kind, iconProvider, unread, remaining, usedArc, expectedMilli, level, secondary, fireMilli, phaseMilli, flash)
+            == std::tie(other.kind, other.iconProvider, other.unread, other.remaining, other.usedArc, other.expectedMilli,
                         other.level, other.secondary, other.fireMilli, other.phaseMilli, other.flash);
     }
     bool operator!=(const IconKey &other) const { return !(*this == other); }

@@ -198,6 +198,7 @@ TrayVisual::IconKey TrayVisual::iconKey(const Model &model, const AttentionFrame
     key.iconProvider = (model.providerType.isEmpty() ? model.provider : model.providerType).toLower();
     if (isMeter(model.kind)) {
         key.level = model.level;
+        key.remaining = model.remaining;
         key.secondary = model.secondary;
         key.usedArc = model.used > 0 ? qRound(qBound(0.0, model.used, 100.0) / 100.0 * 5760) : -1;
         key.expectedMilli = model.expected >= 0 && std::isfinite(model.expected)

@@ -290,6 +290,8 @@ private slots:
         sameVisual.tooltip = "Different tooltip text only";
         QCOMPARE(TrayVisual::iconKey(base), TrayVisual::iconKey(sameVisual));
 
+        auto remaining = base; remaining.remaining = true;
+        QVERIFY(TrayVisual::iconKey(base) != TrayVisual::iconKey(remaining));
         auto changedUsage = base;
         changedUsage.used = 43;
         QVERIFY(TrayVisual::iconKey(base) != TrayVisual::iconKey(changedUsage));
