@@ -266,13 +266,6 @@ Rectangle {
         preventStealing: true
         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
         drag.target: dragGhost
-        // A drag never emits clicked, so percentages can switch modes and still drag the card.
-        onClicked: function(mouse) {
-            for (let i = 0; i < meterRepeater.count; i++) {
-                const meter = meterRepeater.itemAt(i)
-                if (meter.valueContains(dragMouse, mouse.x, mouse.y)) return meter.switchDisplay()
-            }
-        }
         onPressed: function(mouse) { let p = mapToItem(Overlay.overlay, mouse.x, mouse.y); dragGhost.x = p.x - 16; dragGhost.y = p.y - 16 }
         onReleased: dragGhost.Drag.drop()
         onCanceled: dragGhost.Drag.cancel()
@@ -444,7 +437,6 @@ Rectangle {
                 columns: Math.max(1, Math.min(meterModel.count - (card.stacked ? 1 : 0), Math.floor((availableWidth + columnSpacing) / (190 + columnSpacing))))
                 columnSpacing: 24; rowSpacing: card.compact ? 16 : 22; uniformCellWidths: true
                 Repeater {
-                    id: meterRepeater
                     model: meterModel
                     Meter {
                         required property var entry

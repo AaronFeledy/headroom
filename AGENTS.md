@@ -495,7 +495,7 @@ the default packaged UI.
 
 Desktop settings saves pass one named patch map to `Controller::saveSettings`
 (`mode`, `url`, `token`, `interval`, `notifications`, `forgetToken`, `sshUrl`,
-`shareBrowserSignIns`, `trayProvider`, `unusedReminders`): absent keys keep their
+`shareBrowserSignIns`, `trayProvider`, `unusedReminders`, `showRemaining`): absent keys keep their
 values, and unknown keys or wrong types are rejected. An absent or empty token
 keeps the saved token only for the same address; never carry a token to another
 server. The tray shows the first provider (`trayProvider: first`, the default)
@@ -640,8 +640,9 @@ and Show only, with an "update the server" hint); for either request any other
 unreadable PUT reply not covered by those rules is that row's `error`,
 followed by a directory refetch. An older desktop never calls these routes.
 
-The desktop saves `showRemaining` outside the settings patch map. Clicking a
-percentage changes only how meters and the tray display usage.
+The Usage meters setting and the context menu on percentage meters share
+`showRemaining`. It affects the display of the meters and tray only. Preserve
+ordinary clicks and card dragging. The default displays usage consumed.
 
 Additive `usage_details` and nullable bucket `measurement` are defined in
 `server/internal/usage/details.go` and `types.go`. Preserve legacy fields, stable

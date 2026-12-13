@@ -540,7 +540,7 @@ QString Controller::saveSettings(const QVariantMap &patch) {
     static const QHash<QString, int> types{{"mode", QMetaType::QString}, {"url", QMetaType::QString},
         {"token", QMetaType::QString}, {"sshUrl", QMetaType::QString}, {"trayProvider", QMetaType::QString},
         {"interval", QMetaType::Int}, {"notifications", QMetaType::Bool}, {"forgetToken", QMetaType::Bool},
-        {"shareBrowserSignIns", QMetaType::Bool}, {"unusedReminders", QMetaType::Bool}};
+        {"shareBrowserSignIns", QMetaType::Bool}, {"unusedReminders", QMetaType::Bool}, {"showRemaining", QMetaType::Bool}};
     for (auto it = patch.cbegin(); it != patch.cend(); ++it) {
         const int type = types.value(it.key(), QMetaType::UnknownType), actual = it->typeId();
         // QML numbers may arrive as doubles; only whole numbers are intervals.
@@ -561,6 +561,7 @@ QString Controller::saveSettings(const QVariantMap &patch) {
     const bool forgetToken = patch.value("forgetToken", false).toBool();
     updated.shareBrowserSignIns = patch.value("shareBrowserSignIns", updated.shareBrowserSignIns).toBool();
     updated.unusedReminders = patch.value("unusedReminders", updated.unusedReminders).toBool();
+    updated.showRemaining = patch.value("showRemaining", updated.showRemaining).toBool();
     updated.trayProvider = patch.value("trayProvider", updated.trayProvider).toString();
     if (mode != "local" && mode != "remote" && mode != "ssh") return "Choose a Local, HTTP(S), or SSH connection.";
     if (!SettingsService::validTrayProvider(updated.trayProvider)) return "Choose which provider the tray shows.";

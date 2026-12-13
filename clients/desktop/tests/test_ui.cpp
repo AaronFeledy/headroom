@@ -855,6 +855,11 @@ private slots:
         QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
                           source->mapToScene(QPointF(source->width() / 2, 3)).toPoint());
         QVERIFY(!orderMenu->property("opened").toBool());
+        const auto reorderedMeter = findItem(window->contentItem(), "meter_Codex_weekly"); QVERIFY(reorderedMeter);
+        const auto meterMenu = reorderedMeter->findChild<QObject *>("meterMenu_Codex_weekly"); QVERIFY(meterMenu);
+        QTRY_VERIFY(meterMenu->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(meterMenu, "close"));
+        QTRY_VERIFY(!meterMenu->property("opened").toBool());
         auto filterButton = findItem(window->contentItem(), "providerFilter"); QVERIFY(filterButton);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           filterButton->mapToScene(QPointF(filterButton->width() / 2, filterButton->height() / 2)).toPoint());
@@ -1491,7 +1496,7 @@ private slots:
                     QJsonObject{{"id", "weekly"}, {"label", "Weekly"}, {"utilization", used}, {"resets_at", reset}}}}});
         return QJsonDocument(rows).toJson();
     }
-    void clickingAPercentageSwitchesUsedAndLeft() {
+    void meterDisplaySettingsAndContextMenu() {
         QTemporaryDir dir; QVERIFY(dir.isValid());
         ControllerFixture controller(dir.filePath("settings.json"), weeklyPayload(20, 97));
         StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
@@ -1519,40 +1524,36 @@ private slots:
         };
         QCOMPARE(shown("Codex_weekly"), QStringLiteral("97% used"));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, label);
-        QCOMPARE(shown("Codex_weekly"), QStringLiteral("3% left"));
-        QCOMPARE(shown("Claude_session"), QStringLiteral("95% left"));
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, label);
         QCOMPARE(shown("Codex_weekly"), QStringLiteral("97% used"));
-    }
-    void draggingAPercentageDoesNotSwitchUsedAndLeft() {
-        QTemporaryDir dir; QVERIFY(dir.isValid());
-        ControllerFixture controller(dir.filePath("settings.json"), weeklyPayload(20, 97));
-        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
-        AppInfo appInfo; UpdateService updateService(false);
-        RemoteUpdateService remoteUpdate;
-        QQmlApplicationEngine engine;
-        engine.rootContext()->setContextProperty("backend", &controller);
-        engine.rootContext()->setContextProperty("startupService", &startup);
-        engine.rootContext()->setContextProperty("appInfo", &appInfo);
-        engine.rootContext()->setContextProperty("updateService", &updateService);
-        engine.rootContext()->setContextProperty("remoteUpdateService", &remoteUpdate);
-        engine.rootContext()->setContextProperty("trayAvailable", true);
-        engine.rootContext()->setContextProperty("startHidden", false);
-        engine.rootContext()->setContextProperty("captureMode", true);
-        engine.load(QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty()); auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
-        window->show(); QVERIFY(QTest::qWaitForWindowExposed(window));
-        QTRY_COMPARE(controller.providers().size(), 2);
-        QTRY_VERIFY(findItem(window->contentItem(), "meterValue_Codex_weekly"));
-        const auto value = findItem(window->contentItem(), "meterValue_Codex_weekly");
-        const QPoint label = value->mapToScene(QPointF(value->width() / 2, value->height() / 2)).toPoint();
-        // Even a drag that ends back on the label is not a click.
-        const QPoint away = label - QPoint(120, 0);
-        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, label);
-        for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, label + (away - label) * i / 10, 15);
-        for (int i = 1; i <= 10; ++i) QTest::mouseMove(window, away + (label - away) * i / 10, 15);
-        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, label);
-        QVERIFY(!controller.showRemaining());
+
+        auto panel = window->findChild<QObject *>("settingsPanel"); QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "open")); QTRY_VERIFY(panel->property("opened").toBool());
+        const auto display = findItem(window->contentItem(), "meterDisplay"); QVERIFY(display);
+        QCOMPARE(display->property("currentIndex").toInt(), 0);
+        QVERIFY(display->setProperty("currentIndex", 1));
+        QVERIFY(QMetaObject::invokeMethod(panel, "saveAndConnect"));
+        QTRY_VERIFY(!panel->property("opened").toBool());
+        QTRY_COMPARE(shown("Codex_weekly"), QStringLiteral("3% left"));
+        QCOMPARE(shown("Claude_session"), QStringLiteral("95% left"));
+        QVERIFY(SettingsService(controller.settingsPath(), false).value().showRemaining);
+
+        for (const auto &part : {"meterPercent_", "usageGraph_"}) {
+            const auto item = findItem(window->contentItem(), QString(part) + "Codex_weekly"); QVERIFY(item);
+            const auto meter = findItem(window->contentItem(), "meter_Codex_weekly"); QVERIFY(meter);
+            const auto menu = meter->findChild<QObject *>("meterMenu_Codex_weekly"); QVERIFY(menu);
+            const bool before = controller.showRemaining();
+            const auto point = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+            QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, point);
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QCOMPARE(controller.showRemaining(), before);
+            QTest::keyClick(window, Qt::Key_Down); QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(controller.showRemaining(), !before);
+            QTRY_VERIFY(!menu->property("opened").toBool());
+            QCOMPARE(SettingsService(controller.settingsPath(), false).value().showRemaining, !before);
+            QCOMPARE(shown("Codex_weekly"), before ? QStringLiteral("97% used") : QStringLiteral("3% left"));
+        }
+        QVERIFY(QMetaObject::invokeMethod(panel, "open")); QTRY_VERIFY(panel->property("opened").toBool());
+        QCOMPARE(display->property("currentIndex").toInt(), 1);
     }
     void trayFollowsTheProviderClosestToALimit() {
         QTemporaryDir dir; QVERIFY(dir.isValid());

@@ -27,10 +27,18 @@ ColumnLayout {
     readonly property bool remaining: backend.settings.showRemaining
     // Where a used or elapsed percentage sits on the bar.
     function barPercent(value) { return meter.remaining ? 100 - value : value }
-    // One choice for every meter and the tray.
-    function switchDisplay() { backend.setShowRemaining(!meter.remaining) }
-    // The card's drag area owns the mouse, so it asks whether a click hit the percentage.
-    function valueContains(source, x, y) { return usageValue.visible && usageValue.contains(usageValue.mapFromItem(source, x, y)) }
+    ContextMenu.menu: meter.statusOnly ? null : displayMenu
+    Menu {
+        id: displayMenu; objectName: "meterMenu_" + meter.providerName + "_" + meter.bucket.id
+        palette.window: Theme.surface; palette.windowText: Theme.foreground
+        palette.light: Theme.selection; palette.midlight: Theme.selection
+        palette.mid: Theme.selection; palette.dark: Theme.comment
+        onClosed: meter.Window.window.restoreEscapeFocus()
+        MenuItem {
+            text: meter.remaining ? "Show percent used on all meters" : "Show percent left on all meters"
+            onTriggered: backend.setShowRemaining(!meter.remaining)
+        }
+    }
     function detailOf(source) { return (meter.remaining ? source.remainingDetail : source.detail) || "" }
     readonly property string providerDetails: bucket.detail_text || ""
     readonly property string usageDetails: (meter.stale
@@ -82,23 +90,8 @@ ColumnLayout {
             Layout.alignment: meterHeader.inlineValue ? Qt.AlignRight : Qt.AlignLeft
             spacing: 5
             objectName: "meterValue_" + meter.providerName + "_" + meter.bucket.id
-            readonly property string switchText: meter.remaining ? "Show percent used" : "Show percent left"
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.name: percentLabel.text + " " + unitLabel.text + ", " + backend.displayName(meter.providerName) + " " + meter.bucket.label
-            Accessible.description: switchText
-            Accessible.onPressAction: meter.switchDisplay()
-            Keys.onPressed: function(event) {
-                if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].indexOf(event.key) < 0) return
-                event.accepted = true
-                if (!event.isAutoRepeat) meter.switchDisplay()
-            }
-            HoverHandler { id: valueHover; cursorShape: Qt.PointingHandCursor }
-            ToolTip.visible: valueHover.hovered || activeFocus
-            ToolTip.text: switchText
-            ToolTip.delay: 500
-            Text { id: percentLabel; objectName: "meterPercent_" + meter.providerName + "_" + meter.bucket.id; text: Math.max(0, meter.barPercent(Math.round(meter.bucket.utilization))) + "%"; color: meter.stale ? Theme.muted : meter.warning ? meter.usageColor : Theme.foreground; font.pixelSize: meter.compact ? 20 : 24; font.weight: Font.Medium; font.letterSpacing: -0.7 }
-            Text { id: unitLabel; objectName: "meterUnit_" + meter.providerName + "_" + meter.bucket.id; text: meter.remaining ? "left" : "used"; font.underline: valueHover.hovered || usageValue.activeFocus; color: Theme.muted; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 4 }
+            Text { objectName: "meterPercent_" + meter.providerName + "_" + meter.bucket.id; text: Math.max(0, meter.barPercent(Math.round(meter.bucket.utilization))) + "%"; color: meter.stale ? Theme.muted : meter.warning ? meter.usageColor : Theme.foreground; font.pixelSize: meter.compact ? 20 : 24; font.weight: Font.Medium; font.letterSpacing: -0.7 }
+            Text { objectName: "meterUnit_" + meter.providerName + "_" + meter.bucket.id; text: meter.remaining ? "left" : "used"; color: Theme.muted; font.pixelSize: 11; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 4 }
         }
     }
     Item {

@@ -518,12 +518,12 @@ Orders are local to each client, and the default order is Claude, ChatGPT,
 Cursor, Grok, OpenCode Go, Muse Code, Antigravity, then Muse. The provider shown
 in the tray has a subtle glow on its card.
 
-Click any meter's percentage, such as "5% used", to switch every meter and the
-tray to the allowance left ("95% left"), and click again to switch back. Bars and
-the tray ring then show what is left, and pace markers, period notches, and
-pacing details flip with them. Warning colors, pace labels, notifications, and
-the tray's choice of provider don't change. The choice is saved immediately
-without reconnecting, and percent used is the default.
+In **Settings**, set **Usage meters** to **Used** (the default) or
+**Remaining**. You can also right-click a meter or its percentage and select
+the other display mode. This saves the same preference for all cards and the
+tray. For example, a meter showing "5% used" switches to "95% left". The bars,
+tray ring, pace markers, period notches and pacing details follow the setting.
+Warning colors, pace labels, notifications and provider selection stay the same.
 
 By default the first visible provider supplies the tray meter. A provider without usable
 data then produces an unknown tray meter instead of silently switching providers.
