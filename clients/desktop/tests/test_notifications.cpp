@@ -58,6 +58,19 @@ private slots:
         notifications.observeServerEvents(row, true, true);
         QCOMPARE(native.size(), 1);
     }
+    void optionalReminderDoesNotMaskEarlyDrop() {
+        Notifications notifications;
+        QSignalSpy native(&notifications, &Notifications::desktopNotification);
+        auto row = provider({bucket(0, time().addDays(1))});
+        row["usage_events"] = QVariantList{};
+        notifications.observeServerEvents(row, true, false);
+        row["usage_events"] = QVariantList{
+            QVariantMap{{"id", "1760000000000000000-00"}, {"kind", "quota_reset"}, {"meter", "weekly"}, {"early", true}},
+            QVariantMap{{"id", "1760000000000000000-01"}, {"kind", "unused_allowance"}, {"meter", "weekly"}}};
+        notifications.observeServerEvents(row, true, false);
+        QCOMPARE(native.size(), 1);
+        QVERIFY(native.first()[0].toString().contains("reset early"));
+    }
     void resumeOnlyPostsCurrentEvents() {
         Notifications notifications;
         QSignalSpy native(&notifications, &Notifications::desktopNotification);

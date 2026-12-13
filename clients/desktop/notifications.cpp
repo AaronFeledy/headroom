@@ -121,7 +121,9 @@ void Notifications::observeServerEvents(const QVariantMap &provider, bool enable
         cursor = id;
         if (baseline || !enabled || !provider.value("is_success").toBool()) continue;
         const auto meter = event.value("meter").toString();
-        latest.insert(meter.isEmpty() ? event.value("kind").toString() : meter, event);
+        const auto kind = event.value("kind").toString();
+        if (kind == "unused_allowance" && !unused) continue;
+        latest.insert(meter.isEmpty() ? kind : meter, event);
     }
     const auto now = QDateTime::currentSecsSinceEpoch();
     for (const auto &event : std::as_const(latest)) {
@@ -148,7 +150,7 @@ void Notifications::observeServerEvents(const QVariantMap &provider, bool enable
             const auto where = provider.value("rate_limit_reset_credits").isNull() ? "providerCard_" : "bankedResets_";
             post(where + name, display + " · Banked reset expiring", "A banked reset expires in " + remaining + ".",
                  event.value("lead_hours").toInt() == 1 ? 2 : 0);
-        } else if (kind == "unused_allowance" && unused && used <= 75 && !remaining.isEmpty()) {
+        } else if (kind == "unused_allowance" && used <= 75 && !remaining.isEmpty()) {
             post(target, title + " · Unused allowance", "At least 25% remains. The allowance resets in " + remaining + ".");
         } else if (kind == "quota_reset" && used == 0 && event.value("early").toBool()) {
             post(target, title + " · Usage reset early", "Usage dropped to zero before the scheduled reset.",
