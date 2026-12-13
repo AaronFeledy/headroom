@@ -255,3 +255,28 @@ func Test_parseUsageResponse_extra_usage_disabled_zero_hidden(t *testing.T) {
 	}
 	assertBuckets(t, got.Buckets, []bucketExpectation{{"session", "Current Session", 10}})
 }
+
+func TestPlanAndVerifiedExtraSpend(t *testing.T) {
+	plan := "Ultra"
+	for _, tc := range []struct {
+		spend string
+		want  bool
+	}{
+		{`{"used":{"currency":"USD","amount_minor":501,"exponent":2},"limit":{"currency":"USD","amount_minor":1000,"exponent":2}}`, true},
+		{`{"used":{"currency":"USD","amount_minor":502,"exponent":2}}`, false},
+		{`{"used":{"currency":"EUR","amount_minor":501,"exponent":2}}`, false},
+		{`false`, false},
+	} {
+		data, err := parseUsageResponse([]byte(`{"extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":501},"spend":`+tc.spend+`}`), &plan)
+		if err != nil || data.UsageDetails == nil || *data.UsageDetails.Plan.Label != plan {
+			t.Fatal(data, err)
+		}
+		finance := data.UsageDetails.Finances
+		if (finance != nil) != tc.want {
+			t.Fatal(finance)
+		}
+		if tc.want && (*finance.Items[0].ExtraUsedMinor != 501 || *finance.Items[0].ExtraCapMinor != 1000 || *data.Buckets[0].StatusText != "$5.01 / $10.00") {
+			t.Fatal(finance)
+		}
+	}
+}

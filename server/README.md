@@ -143,13 +143,20 @@ the tool.
 ChatGPT (`Codex`) meters follow the windows returned by OpenAI. A weekly-only
 allowance produces one `weekly` bucket; an absent five-hour window does not
 produce a `session` bucket. A reported window with zero usage remains visible.
+A literal 2,592,000-second window is a 30-day meter (`monthly`). Named limits
+use `session_`, `weekly_` or `monthly_` and the normalized metered feature
+(falling back to the limit name). The separate credit balance is status-only.
+Named limits and credits never replace the base weekly allowance.
 
 Claude meters follow the windows returned by Anthropic in the same way: a plan
 with no five-hour limit reports `weekly` and any `weekly_*` meters without a
 `session` bucket. Claude's `subtitle` is the plan name Anthropic's profile
 reports for the current sign-in, for example `Ultra`. The server reads that
 profile only alongside banked-reset status; without a reported plan name, the
-subtitle is the plan saved in the credentials file.
+subtitle is the plan saved in the credentials file. The same label appears in
+`usage_details.plan`. Extra spend and cap appear as USD minor units only when
+the corresponding `spend` amounts, currency and exponent confirm the units of
+the legacy extra usage fields.
 
 Successful ChatGPT (`Codex`) usage entries include read-only
 `rate_limit_reset_credits` metadata when the upstream response reports a valid

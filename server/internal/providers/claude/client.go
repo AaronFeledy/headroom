@@ -197,6 +197,7 @@ func (c *Client) applyPlanSubtitle(ctx context.Context, creds *credentials, data
 	}
 	plan := c.bank.planName
 	data.Subtitle = &plan
+	attachPlan(data)
 }
 
 func (c *Client) reauthUsageData(message string) usage.UsageData {

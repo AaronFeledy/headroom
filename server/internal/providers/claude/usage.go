@@ -14,6 +14,7 @@ import (
 )
 
 type usageResponse struct {
+	Spend             json.RawMessage      `json:"spend"`
 	FiveHour          *usageBucketResponse `json:"five_hour"`
 	SevenDay          *usageBucketResponse `json:"seven_day"`
 	SevenDayOAuthApps *usageBucketResponse `json:"seven_day_oauth_apps"`
@@ -171,6 +172,20 @@ func parseUsageResponse(body []byte, subscription *string) (usage.UsageData, err
 	}
 
 	base := usage.UsageData{ProviderName: providerName, Subtitle: subscription, SessionFromFiveHour: sessionFromFiveHour}
+	if details := response.extraSpend(); details != nil {
+		base.UsageDetails = &usage.UsageDetails{Finances: details}
+		for i, b := range buckets {
+			if b.ID == usage.BucketExtra {
+				item := details.Items[0]
+				status := usd(*item.ExtraUsedMinor) + " used"
+				if item.ExtraCapMinor != nil {
+					status = usd(*item.ExtraUsedMinor) + " / " + usd(*item.ExtraCapMinor)
+				}
+				buckets[i].StatusText = &status
+			}
+		}
+	}
+	attachPlan(&base)
 	return base.WithBuckets(buckets), nil
 }
 

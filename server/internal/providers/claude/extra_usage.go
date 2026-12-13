@@ -1,10 +1,12 @@
 package claude
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
 )
@@ -60,3 +62,51 @@ func formatCredits(value float64) string {
 	formatted := strconv.FormatFloat(value, 'f', 2, 64)
 	return strings.TrimRight(strings.TrimRight(formatted, "0"), ".")
 }
+
+func attachPlan(data *usage.UsageData) {
+	if data.Subtitle == nil {
+		return
+	}
+	label := cleanPlanName(*data.Subtitle)
+	if label == "" {
+		return
+	}
+	if data.UsageDetails == nil {
+		data.UsageDetails = &usage.UsageDetails{}
+	}
+	data.UsageDetails.Plan = &usage.PlanDetails{Observation: usage.Observation{State: usage.DetailOK}, Label: &label}
+}
+
+type spendAmount struct {
+	Currency string `json:"currency"`
+	Exponent int    `json:"exponent"`
+	Minor    *int64 `json:"amount_minor"`
+}
+
+func (a spendAmount) matches(value *float64) bool {
+	return a.Currency == "USD" && a.Exponent == 2 && a.Minor != nil && *a.Minor >= 0 && *a.Minor <= usage.MaxSafeInteger &&
+		value != nil && *value == float64(*a.Minor)
+}
+
+// The legacy credit fields alone do not establish a currency or scale.
+func (r usageResponse) extraSpend() *usage.FinancialDetails {
+	var spend struct {
+		Used  spendAmount `json:"used"`
+		Limit spendAmount `json:"limit"`
+	}
+	extra := r.ExtraUsage
+	if extra == nil || json.Unmarshal(r.Spend, &spend) != nil || !spend.Used.matches(extra.UsedCredits) {
+		return nil
+	}
+	if _, show := extra.toBucket(); !show {
+		return nil
+	}
+	item := usage.FinancialItem{Currency: "USD", ExtraUsedMinor: spend.Used.Minor, ExtraEnabled: extra.IsEnabled}
+	if spend.Limit.matches(extra.MonthlyLimit) {
+		item.ExtraCapMinor = spend.Limit.Minor
+	}
+	now := time.Now().UTC()
+	return &usage.FinancialDetails{Observation: usage.Observation{State: usage.DetailOK, ObservedAt: &now}, Items: []usage.FinancialItem{item}}
+}
+
+func usd(minor int64) string { return fmt.Sprintf("$%d.%02d", minor/100, minor%100) }
