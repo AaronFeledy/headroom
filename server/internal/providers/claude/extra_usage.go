@@ -103,9 +103,6 @@ func (r usageResponse) extraSpend() *usage.FinancialDetails {
 	if extra == nil || json.Unmarshal(r.Spend, &spend) != nil || !spend.Used.matches(extra.UsedCredits) {
 		return nil
 	}
-	if _, show := extra.toBucket(); !show {
-		return nil
-	}
 	item := usage.FinancialItem{Currency: "USD", ExtraUsedMinor: spend.Used.Minor, ExtraEnabled: extra.IsEnabled}
 	if spend.Limit.matches(extra.MonthlyLimit) {
 		item.ExtraCapMinor = spend.Limit.Minor

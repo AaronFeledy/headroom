@@ -24,6 +24,7 @@ func windowBucket(w *whamWindow, id, label string) usage.Bucket {
 	return b
 }
 
+var decimalBalance = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 var meterName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}$`)
 var separators = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -90,9 +91,9 @@ func (r whamResponse) optionalMeters(room int) []usage.Bucket {
 		HasCredits bool   `json:"has_credits"`
 		Unlimited  bool   `json:"unlimited"`
 	}
-	if json.Unmarshal(r.Credits, &credits) == nil && !credits.Unlimited && len(credits.Balance) <= 32 {
+	if json.Unmarshal(r.Credits, &credits) == nil && !credits.Unlimited && len(credits.Balance) <= 32 && decimalBalance.MatchString(credits.Balance) {
 		balance, err := strconv.ParseFloat(credits.Balance, 64)
-		if err == nil && balance >= 0 && balance <= float64(usage.MaxSafeInteger) && (balance == 0 || balance >= 1e-12) && (credits.HasCredits || balance > 0) {
+		if err == nil && balance <= float64(usage.MaxSafeInteger) && (credits.HasCredits || balance > 0) {
 			text := strconv.FormatFloat(balance, 'f', -1, 64) + " credits left"
 			meters = append(meters, usage.Bucket{ID: usage.BucketCredits, Label: "Credits", Measurement: usage.MeasurementStatus, StatusText: &text})
 		}
