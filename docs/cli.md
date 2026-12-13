@@ -60,6 +60,20 @@ extra line under the banked-reset line, for example
 state: `--json` passes the field through unchanged, and the CLI never arms,
 cancels, or redeems anything.
 
+## Check quota before a job
+
+`headroom guard chatgpt weekly 20` succeeds when at least 20% remains.
+Use `headroom guard --max-age 30m claude:work session 10` for an extra account.
+Use the meter `id` from `headroom --json` and the provider name in the API
+(`chatgpt` also selects `Codex`). Put options before the three arguments.
+
+The command reads one cached snapshot with the dashboard's desktop, localhost,
+`--url` or `--ssh` selection. It never starts a server or requests fresh usage.
+Exit 0 means enough quota, 4 means below the minimum, and 3 means unknown.
+Missing, expired, failed, status-only and offline readings are unknown, as are
+readings without a fetch time or older than `--max-age` (default 15 minutes).
+Treat other nonzero exits as errors.
+
 ## Extra Claude accounts
 
 `headroom accounts` manages extra Claude accounts in this computer's server

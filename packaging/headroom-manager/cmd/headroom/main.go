@@ -53,6 +53,12 @@ func main() {
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "headroom:", err)
+		switch {
+		case errors.Is(err, cli.ErrQuotaUnknown):
+			os.Exit(3)
+		case errors.Is(err, cli.ErrQuotaLow):
+			os.Exit(4)
+		}
 		os.Exit(1)
 	}
 }
