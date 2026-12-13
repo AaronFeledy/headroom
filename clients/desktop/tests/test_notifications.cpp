@@ -1,4 +1,5 @@
 #include "notifications.h"
+#include "usage.h"
 #include <QtTest>
 #include "statemachine_assertions.h"
 #include <limits>
@@ -20,6 +21,61 @@ class NotificationsTest : public QObject {
 private slots:
     void init() {
         failOnStateMachineWarning();
+    }
+    void legacyAndPendingEvents() {
+        QVariantList rows;
+        const QByteArray base = R"({"provider_name":"Claude","is_success":true,"needs_reauth":false,"error":null,"buckets":[]})";
+        QVERIFY(Usage::parse("[" + base + "]", rows));
+        QVERIFY(!rows.first().toMap().contains("usage_events"));
+        auto row = QJsonDocument::fromJson(base).object();
+        for (const auto &events : {QJsonValue(QJsonValue::Null), QJsonValue(QJsonArray{})}) {
+            row["usage_events"] = events;
+            QVERIFY(Usage::parse(QJsonDocument(QJsonArray{row}).toJson(), rows));
+            const auto parsed = rows.first().toMap();
+            QVERIFY(parsed.contains("usage_events"));
+            QCOMPARE(parsed.value("usage_events").isNull(), events.isNull());
+        }
+    }
+    void serverEventsAreAcknowledgedEvenWhileMuted() {
+        Notifications notifications;
+        QSignalSpy native(&notifications, &Notifications::desktopNotification);
+        auto weekly = bucket(97, time().addDays(1));
+        weekly["warning_level"] = 3;
+        auto row = provider({weekly});
+        row["usage_events"] = QVariantList{};
+        notifications.observeServerEvents(row, true, true);
+        auto event = QVariantMap{{"id", "1760000000000000000-00"}, {"kind", "quota_low"}, {"meter", "weekly"}, {"level", 3}};
+        row["usage_events"] = QVariantList{event};
+        notifications.observeServerEvents(row, true, true);
+        notifications.observeServerEvents(row, true, true);
+        QCOMPARE(native.size(), 1);
+        QCOMPARE(native.first()[2].toInt(), 3);
+        event["id"] = "1760000000000000001-00";
+        row["usage_events"] = QVariantList{event};
+        notifications.observeServerEvents(row, false, true);
+        notifications.observeServerEvents(row, true, true);
+        notifications.clearEventCursors();
+        notifications.observeServerEvents(row, true, true);
+        QCOMPARE(native.size(), 1);
+    }
+    void resumeOnlyPostsCurrentEvents() {
+        Notifications notifications;
+        QSignalSpy native(&notifications, &Notifications::desktopNotification);
+        auto weekly = bucket(90, time().addDays(1));
+        weekly["warning_level"] = 2;
+        auto row = provider({weekly});
+        row["usage_events"] = QVariantList{};
+        notifications.observeServerEvents(row, true, true);
+        auto event = [](int sequence, int level) {
+            return QVariantMap{{"id", QString("1760000000000000000-0%1").arg(sequence)},
+                {"kind", "quota_low"}, {"meter", "weekly"}, {"level", level}};
+        };
+        row["usage_events"] = QVariantList{event(0, 2), event(1, 3)};
+        notifications.observeServerEvents(row, true, true);
+        QCOMPARE(native.size(), 0);
+        row["usage_events"] = QVariantList{event(2, 2), event(3, 2)};
+        notifications.observeServerEvents(row, true, true);
+        QCOMPARE(native.size(), 1);
     }
     void earlyUsageResetAcrossProvidersAndWindowChanges_data() {
         QTest::addColumn<QString>("name");

@@ -1,5 +1,6 @@
 #include "notifications.h"
 #include "usage.h"
+#include <QRegularExpression>
 #include <cmath>
 #include <algorithm>
 #include <utility>
@@ -90,6 +91,10 @@ void Notifications::observeBankedResetCount(const QString &provider, qint64 coun
     const auto before = baseline.count;
     baseline.count = count; baseline.accountFingerprint = accountFingerprint;
     if (before < 0 || count == before || !enabled) return;
+    postBankedChange(provider, before, count);
+}
+
+void Notifications::postBankedChange(const QString &provider, qint64 before, qint64 count) {
     const auto delta = count - before;
     // Report what the snapshot establishes; decreases need not mean expiry.
     const QString title = Usage::displayName(provider) + (delta > 0 ? " banked resets increased" : " banked resets decreased");
@@ -97,6 +102,69 @@ void Notifications::observeBankedResetCount(const QString &provider, qint64 coun
         .arg(before).arg(count).arg(delta > 0 ? "+" : "").arg(delta);
     post("bankedResets_" + provider, title, message, delta < 0 ? 2 : 0,
         {{"delta", delta}, {"previousCount", before}, {"count", count}});
+}
+
+void Notifications::observeServerEvents(const QVariantMap &provider, bool enabled, bool unused) {
+    // A pending poll decision cannot establish the connection's baseline.
+    if (provider.value("usage_events").isNull()) return;
+    const auto key = Usage::rowKey(provider);
+    const auto name = provider.value("provider_name").toString();
+    const auto display = Usage::displayName(name);
+    const bool baseline = !m_eventCursors.contains(key);
+    auto &cursor = m_eventCursors[key];
+    static const QRegularExpression eventId(QStringLiteral("^[0-9]{19}-[0-9]{2}$"));
+    QMap<QString, QVariantMap> latest;
+    for (const auto &item : provider.value("usage_events").toList()) {
+        const auto event = item.toMap();
+        const auto id = event.value("id").toString();
+        if (!eventId.match(id).hasMatch() || id <= cursor) continue;
+        cursor = id;
+        if (baseline || !enabled || !provider.value("is_success").toBool()) continue;
+        const auto meter = event.value("meter").toString();
+        latest.insert(meter.isEmpty() ? event.value("kind").toString() : meter, event);
+    }
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    for (const auto &event : std::as_const(latest)) {
+        const auto kind = event.value("kind").toString();
+        const auto meter = event.value("meter").toString();
+        QVariantMap bucket;
+        for (const auto &entry : provider.value("buckets").toList()) {
+            if (entry.toMap().value("id") == meter) bucket = entry.toMap();
+        }
+        const auto label = bucket.value("label").toString();
+        if (!meter.isEmpty() && label.isEmpty()) continue;
+        const auto used = bucket.value("utilization").toDouble();
+        const auto target = "meter_" + name + "_" + meter;
+        const auto title = display + " · " + label;
+        const auto boundary = event.value("boundary").toLongLong();
+        const auto remaining = boundary > now ? Usage::remainingText(boundary - now) : QString();
+        if (kind == "banked_changed") {
+            const auto count = event.value("count").toLongLong();
+            const auto previous = event.value("previous").toLongLong();
+            const auto current = provider.value("rate_limit_reset_credits").toMap().value("available_count");
+            if (!current.isNull() && count == current.toLongLong() && count >= 0 && previous >= 0 && previous != count)
+                postBankedChange(name, previous, count);
+        } else if (kind == "banked_expiring" && !remaining.isEmpty()) {
+            const auto where = provider.value("rate_limit_reset_credits").isNull() ? "providerCard_" : "bankedResets_";
+            post(where + name, display + " · Banked reset expiring", "A banked reset expires in " + remaining + ".",
+                 event.value("lead_hours").toInt() == 1 ? 2 : 0);
+        } else if (kind == "unused_allowance" && unused && used <= 75 && !remaining.isEmpty()) {
+            post(target, title + " · Unused allowance", "At least 25% remains. The allowance resets in " + remaining + ".");
+        } else if (kind == "quota_reset" && used == 0 && event.value("early").toBool()) {
+            post(target, title + " · Usage reset early", "Usage dropped to zero before the scheduled reset.",
+                 0, {{"kind", "earlyUsageReset"}, {"provider", name}});
+        } else if (kind == "session_restored" && used < 99.5) {
+            post(target, title + " · Available again", "The session allowance is available again.");
+        } else if (kind == "quota_reached" && used >= 100 && (!boundary || boundary > now)) {
+            post(target, title + " · Limit reached", remaining.isEmpty() ? "The allowance is used up."
+                : "The allowance resets in " + remaining + ".", 3);
+        } else if (kind == "quota_low" && (!boundary || boundary > now)) {
+            const int level = event.value("level").toInt();
+            if ((level == 2 || level == 3) && bucket.value("warning_level").toInt() == level)
+                post(target, title + " · " + Usage::warningName(Usage::WarningLevel(level)),
+                     "Usage is approaching the limit.", level);
+        }
+    }
 }
 
 void Notifications::resetAutomaticResetBaseline(const QString &provider) {
@@ -206,6 +274,7 @@ void Notifications::observeUsage(const QVariantList &providers, bool enabled, co
     for (const auto &value : providers) {
         const auto provider = value.toMap();
         const auto name = provider.value("provider_name").toString();
+        if (provider.contains("usage_events")) continue;
         const bool notify = enabled && !mutedProviders.contains(name);
         present.insert(name);
         if (!provider.value("is_success").toBool()) {

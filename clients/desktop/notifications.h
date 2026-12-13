@@ -22,6 +22,8 @@ public:
     // Server-owned automatic resets report their last event; the first
     // observation on a connection (even with no event yet) is the baseline, and
     // a connection change resets it so the current event does not notify.
+    void observeServerEvents(const QVariantMap &provider, bool enabled, bool unused);
+    void clearEventCursors() { m_eventCursors.clear(); }
     void observeAutomaticReset(const QString &provider, const QVariantMap &event, bool enabled);
     void resetAutomaticResetBaseline(const QString &provider = {});
     // Superseded meters and muted providers skip early-reset alerts, not baselines.
@@ -37,6 +39,7 @@ signals:
     void presentationChanged();
     void desktopNotification(const QString &title, const QString &message, int severity);
 private:
+    void postBankedChange(const QString &provider, qint64 before, qint64 count);
     struct UsageSample {
         double utilization;
         QDateTime resetsAt;
@@ -51,6 +54,7 @@ private:
         QString accountFingerprint;
     };
     QHash<QString, BankedResetBaseline> m_bankedResetBaselines;
+    QHash<QString, QString> m_eventCursors;
     QHash<QString, QString> m_automaticResetBaselines;
     QVariantList m_pending, m_presented;
     QSet<QString> m_highlights;

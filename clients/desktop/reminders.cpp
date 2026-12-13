@@ -42,7 +42,7 @@ QList<Reminder> Reminders::evaluate(const QVariantList &providers, const QDateTi
     static const QRegularExpression fingerprintPattern(QStringLiteral("\\A[0-9a-f]{64}\\z"));
     for (const auto &value : providers) {
         const auto row = value.toMap();
-        if (!row.value("is_success").toBool()) continue;
+        if (row.contains("usage_events") || !row.value("is_success").toBool()) continue;
         const QString name = row.value("provider_name").toString();
         if (name.isEmpty()) continue;
         const QString key = Usage::rowKey(row);

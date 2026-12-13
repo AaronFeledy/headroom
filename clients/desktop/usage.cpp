@@ -220,6 +220,30 @@ QUrl Usage::refreshEndpoint(const QString &base) {
     return url;
 }
 
+namespace {
+bool validHistory(const QJsonObject &bucket) {
+    const auto history = bucket["history"].toObject();
+    const auto points = history["points"].toArray();
+    const auto start = history["start"].toInteger();
+    const auto end = history["end"].toInteger();
+    const auto reset = QDateTime::fromString(bucket["resets_at"].toString(), Qt::ISODateWithMs);
+    if (points.size() < 2 || points.size() > 48 || start <= 0 || end <= start || end - start > 366 * 86400
+        || !reset.isValid() || qAbs(reset.toSecsSinceEpoch() - end) > 60) return false;
+    auto previous = start - 1;
+    for (const auto &value : points) {
+        const auto point = value.toArray();
+        if (point.size() != 2) return false;
+        const auto at = point[0].toInteger();
+        const auto used = point[1].toDouble(-1);
+        if (at <= previous || at >= end || used < 0 || used > 100) return false;
+        previous = at;
+    }
+    const auto forecast = history["run_out_at"];
+    return forecast.isNull() || forecast.isUndefined()
+        || (forecast.toInteger() > previous && forecast.toInteger() < end);
+}
+}
+
 bool Usage::parse(const QByteArray &json, QVariantList &providers) {
     QJsonParseError error;
     const auto doc = QJsonDocument::fromJson(json, &error);
@@ -324,6 +348,9 @@ bool Usage::parse(const QByteArray &json, QVariantList &providers) {
             }
         }
         p["fetch_status"] = fetchStatus;
+        const auto events = p.value("usage_events");
+        if ((!events.isArray() && !events.isNull()) || events.toArray().size() > 24)
+            p.remove("usage_events");
         QJsonArray buckets;
         if (p["error"].isNull()) {
             if (p.contains("buckets") && !p["buckets"].isArray()) return false;
@@ -380,6 +407,9 @@ bool Usage::parse(const QByteArray &json, QVariantList &providers) {
             if (!b["measurement"].isNull() && !b["measurement"].isUndefined()
                 && b["measurement"] != "percent" && b["measurement"] != "status")
                 b["measurement"] = "unknown";
+            const int level = b["warning_level"].toInt(-1);
+            if (level < 0 || level > 3) b.remove("warning_level");
+            if (!validHistory(b)) b.remove("history");
             buckets[i] = b;
         }
         p["buckets"] = buckets;

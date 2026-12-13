@@ -86,7 +86,16 @@ Session and weekly reminders apply to each of Antigravity's group meters separat
 All of these follow the notification setting. Reminders that come due while they
 are turned off are recorded without being shown, so turning them on doesn't replay
 them. Each fires once per expiry or reset time; a time that moves by up to a minute
-counts as the same one. Headroom records the reminders it has handled beside the
+counts as the same one.
+
+With a current server, each completed poll updates the shared warning levels
+and records reminder decisions. Each desktop still controls native delivery
+and acknowledgement. The first snapshot on a connection establishes a
+baseline. On resume, the desktop checks the latest alert for each meter
+against the current reading before posting. Muting notifications or pinning
+a hidden card still advances the desktop's position in the event list.
+
+With older servers the desktop decides reminders locally. It records them beside the
 settings file, in `settings.reminders.json` (an explicit `--config name.json` uses
 `name.reminders.json`), so restarting doesn't repeat them. The record holds only a
 hash of the provider row and account, the meter, the time, and which reminders
@@ -597,6 +606,13 @@ and **Escape** closes an open overlay, or hides the window to the tray when one 
 On macOS, Qt maps those Control shortcuts to the standard Command key.
 
 ## Read-only provider details and compatibility
+
+Open **Details** to see the remaining allowance over the current window.
+The solid line tracks readings. The dashed diagonal shows even use through
+the reset. An orange projection appears when the observed rate would use up
+the allowance before reset. It needs at least three observations spanning
+ten minutes. The estimate can move as usage changes. Charts require a
+server that supplies history and at least two readings in the window.
 
 The display policy is to show known, meaningful provider metadata alongside the
 existing meters, not invent extra quotas. Additive `usage_details` can describe
