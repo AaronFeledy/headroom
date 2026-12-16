@@ -139,10 +139,9 @@ func parseSpendBalance(raw json.RawMessage) (string, *int64) {
 		return "", nil
 	}
 	var direct spendAmount
-	if json.Unmarshal(raw, &direct) == nil && direct.Minor != nil {
-		if cur := validCurrencyCode(direct.Currency); cur != "" && direct.Exponent == 2 && *direct.Minor >= 0 && *direct.Minor <= usage.MaxSafeInteger {
-			v := *direct.Minor
-			return cur, &v
+	if json.Unmarshal(raw, &direct) == nil {
+		if cur, minor := direct.currencyMinor(); minor != nil {
+			return cur, minor
 		}
 	}
 	var nested struct {
@@ -151,16 +150,25 @@ func parseSpendBalance(raw json.RawMessage) (string, *int64) {
 	}
 	if json.Unmarshal(raw, &nested) == nil {
 		for _, candidate := range []*spendAmount{nested.Credits, nested.Money} {
-			if candidate == nil || candidate.Minor == nil {
+			if candidate == nil {
 				continue
 			}
-			if cur := validCurrencyCode(candidate.Currency); cur != "" && candidate.Exponent == 2 && *candidate.Minor >= 0 && *candidate.Minor <= usage.MaxSafeInteger {
-				v := *candidate.Minor
-				return cur, &v
+			if cur, minor := candidate.currencyMinor(); minor != nil {
+				return cur, minor
 			}
 		}
 	}
 	return "", nil
+}
+
+// currencyMinor accepts only a valid currency code with two-digit minor units.
+func (a spendAmount) currencyMinor() (string, *int64) {
+	cur := validCurrencyCode(a.Currency)
+	if cur == "" || a.Exponent != 2 || a.Minor == nil || *a.Minor < 0 || *a.Minor > usage.MaxSafeInteger {
+		return "", nil
+	}
+	v := *a.Minor
+	return cur, &v
 }
 
 func parseSpendAutoReload(raw json.RawMessage) *bool {

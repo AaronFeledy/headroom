@@ -71,6 +71,34 @@ func TestFetchAttachesCreditsAndCachesBetweenPolls(t *testing.T) {
 	}
 }
 
+func TestFetchSkipsCreditsWhenFetchBudgetIsShort(t *testing.T) {
+	fixture := newAGYFixture(t)
+	fixture.installOwn(t)
+	var creditRuns atomic.Int32
+	provider := NewProvider(Options{
+		Environment: winprofile.Environment{GOOS: "linux", Home: fixture.home, Env: noEnv},
+		Search: providercli.Search{
+			Candidates: []string{fixture.own},
+			LookPath:   func(string) (string, error) { return "", exec.ErrNotFound },
+			Platform:   &testPlatform,
+		},
+		Run: func(_ context.Context, cmd clirun.Command) (clirun.Result, error) {
+			if !slices.Equal(cmd.Args, []string{"usage", "--json"}) {
+				creditRuns.Add(1)
+			}
+			return clirun.Result{Stdout: []byte(sampleUsage)}, nil
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), creditsTimeout/2)
+	defer cancel()
+
+	data, err := provider.Fetch(ctx)
+
+	if err != nil || data.Error != nil || creditRuns.Load() != 0 {
+		t.Fatalf("err=%v data.Error=%v creditRuns=%d", err, data.Error, creditRuns.Load())
+	}
+}
+
 func TestDecodeCreditsEnvelopeValidatesBounds(t *testing.T) {
 	if got, ok := decodeCreditsEnvelope([]byte(`{"status":"SUCCESS","command":{"name":"credits","data":{"remaining_credits":0}}}`)); !ok || got != 0 {
 		t.Fatalf("zero = (%v, %v), want (0, true)", got, ok)

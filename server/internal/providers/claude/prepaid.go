@@ -49,12 +49,8 @@ func (c *Client) attachPrepaidCredits(ctx context.Context, creds *credentials, d
 	if data == nil || ctx.Err() != nil {
 		return
 	}
-	// If /api/oauth/usage already carried an authoritative prepaid balance, avoid
-	// an extra HTTP round trip.
-	if hasPrepaidBalance(data.UsageDetails) {
-		return
-	}
-	if !c.canQueryAuxiliaryAPI() {
+	// The usage reply's spend.balance already answers it.
+	if hasPrepaidBalance(data.UsageDetails) || !c.canQueryAuxiliaryAPI() {
 		return
 	}
 	if lockResetMutex(ctx, &c.bankMu) != nil {
@@ -100,30 +96,31 @@ func (c *Client) attachPrepaidCredits(ctx context.Context, creds *credentials, d
 			retryAfter = failure.RetryAfter
 			data.FetchFailure = failure
 		}
-		c.bank.prepaidDelay = min(5*time.Minute, max(time.Minute, c.bank.prepaidDelay*2))
-		c.bank.prepaidNext = time.Now().Add(c.bank.prepaidDelay)
-		if retryAfter.After(c.bank.prepaidNext) {
-			c.bank.prepaidNext = retryAfter
-		}
-		if c.bank.prepaid != nil && now.Sub(c.bank.prepaid.observedAt) <= prepaidStaleTTL {
-			applyPrepaidToUsage(data, c.bank.prepaid, usage.DetailStale)
-		}
+		c.backOffPrepaid(data, now, retryAfter)
 		return
 	}
 
 	parsed, ok := decodePrepaidCredits(body, time.Now().UTC())
 	if !ok {
-		c.bank.prepaidDelay = min(5*time.Minute, max(time.Minute, c.bank.prepaidDelay*2))
-		c.bank.prepaidNext = time.Now().Add(c.bank.prepaidDelay)
-		if c.bank.prepaid != nil && now.Sub(c.bank.prepaid.observedAt) <= prepaidStaleTTL {
-			applyPrepaidToUsage(data, c.bank.prepaid, usage.DetailStale)
-		}
+		c.backOffPrepaid(data, now, time.Time{})
 		return
 	}
 	c.bank.prepaidDelay = 0
 	c.bank.prepaidNext = time.Time{}
 	c.bank.prepaid = parsed
 	applyPrepaidToUsage(data, parsed, usage.DetailOK)
+}
+
+// backOffPrepaid requires bankMu.
+func (c *Client) backOffPrepaid(data *usage.UsageData, now, retryAfter time.Time) {
+	c.bank.prepaidDelay = min(5*time.Minute, max(time.Minute, c.bank.prepaidDelay*2))
+	c.bank.prepaidNext = time.Now().Add(c.bank.prepaidDelay)
+	if retryAfter.After(c.bank.prepaidNext) {
+		c.bank.prepaidNext = retryAfter
+	}
+	if c.bank.prepaid != nil && now.Sub(c.bank.prepaid.observedAt) <= prepaidStaleTTL {
+		applyPrepaidToUsage(data, c.bank.prepaid, usage.DetailStale)
+	}
 }
 
 func (c *Client) canQueryAuxiliaryAPI() bool {
@@ -271,9 +268,6 @@ func decodePrepaidCredits(body []byte, observed time.Time) (*prepaidCache, bool)
 }
 
 func applyPrepaidToUsage(data *usage.UsageData, cached *prepaidCache, state string) {
-	if data == nil || cached == nil {
-		return
-	}
 	if data.UsageDetails == nil {
 		data.UsageDetails = &usage.UsageDetails{}
 	}

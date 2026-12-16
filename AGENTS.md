@@ -314,14 +314,17 @@ replaced. Rows sort as the CLI sorts them (`opencode-go` before `opencode`, then
 `active DESC, time_created DESC, id DESC`): never filter `active = 1`, refuse two
 active rows for one integration, and treat OAuth `expires: 0` as no expiry. A
 console credential is used only on the usage endpoint's own origin and sends
-`x-opencode-org-id`. Each poll makes exactly one
-`GET https://opencode.ai/zen/go/v1/usage`; the bearer token never follows a
-redirect to another origin, and reported percentages are already 0-100 and never
-scaled. The `session` (`5-Hour`), `weekly`, and `monthly` meters carry no
-reported window start, so clients assume five hours, seven days, and the calendar
-month ending at the reset. It has no browser-credential push, credential route,
-SSH forward other than the shared on/off route, usage details, or resets;
-do not add them without an explicit task.
+`x-opencode-org-id`. Each poll makes one
+`GET https://opencode.ai/zen/go/v1/usage`; a console sign-in may add one cached
+(5-minute) same-origin `GET /console/api/billing/status` for
+`usage_details.finances`, whose failure never degrades usage or auth. The
+bearer token never follows a redirect to another origin, and reported
+percentages are already 0-100 and never scaled. The `session` (`5-Hour`),
+`weekly`, and `monthly` meters carry no reported window start, so clients assume
+five hours, seven days, and the calendar month ending at the reset. It has no
+browser-credential push, credential route, SSH forward other than the shared
+on/off route, other usage details, or resets; do not add them without an
+explicit task.
 Full rules, source names, sign-in guidance, and the upstream contract test are
 in `server/internal/providers/opencodego/doc.go`.
 
@@ -339,9 +342,9 @@ failed run is never retried within seconds; a failure after the process started
 sets `FetchFailure.Responded`, so a manual refresh cannot start another run
 inside the spacing. Neither has a browser-credential
 push, credential route, SSH forward other than the shared on/off route, usage
-details, or resets; do not add them without an explicit task. Tests never
-execute a real `muse` or `agy`; they
-inject a `clirun.Runner`. Full rules are in each package's `doc.go`.
+details (except Antigravity's `credits`), or resets; do not add them without
+an explicit task. Tests never execute a real `muse` or `agy`; they inject a
+`clirun.Runner`. Full rules are in each package's `doc.go`.
 
 Muse Code is enabled by default and runs `muse usage --json` (30-second bound)
 because Meta's Model API Terms section 3.2 limit the subscription credential to
@@ -363,10 +366,14 @@ runs `agy usage --json` every five to thirty minutes, and on Windows a failed
 sign-in can open a browser. Each poll uses the official quota subcommand
 without starting a conversation (CLI 1.5.22 or newer required), with
 `AGY_CLI_DISABLE_AUTO_UPDATE=true` (90-second bound), and ignores
-`credentials_path`. On Unix, failing `open` and `xdg-open` shims lead `PATH` and
-`BROWSER` so a failed sign-in cannot open a browser; Windows has none. Gemini
-maps to `session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and
-other groups to `session_<slug>`/`weekly_<slug>`; disabled buckets are omitted.
+`credentials_path`. After a successful usage run it may also run
+`agy -p /credits --output-format json` the same way (20-second bound, cached 10
+minutes fresh and 30 stale, skipped when the fetch budget can't cover it) for
+`usage_details.credits`; its failure never degrades usage or auth. On Unix,
+failing `open` and `xdg-open` shims lead `PATH` and `BROWSER` so a failed
+sign-in cannot open a browser; Windows has none. Gemini maps to
+`session`/`weekly`, `3p` to `session_claude_gpt`/`weekly_claude_gpt`, and other
+groups to `session_<slug>`/`weekly_<slug>`; disabled buckets are omitted.
 The same run applies to the user's own `agy` and to Headroom's copy. Headroom
 does not redistribute `agy`: the user's computer downloads Google's unmodified
 release from the manifest Google's own installer uses, checks Google's sha512,
@@ -411,7 +418,8 @@ or manifest URL. Keep every HTTP client, download, extraction, lock, and write
 path for the copy out of the server module, and never add a route, SSH forward,
 `SshTransport::allowsRequest` entry, IPC request, or `usage-server` mode that
 lets a client start an install. `agy` is started in exactly two places: the
-provider's `usage --json` through `clirun`, and `headroom providers login`.
+provider's `usage --json` and `-p /credits` runs through `clirun`, and
+`headroom providers login`.
 
 Muse is disabled by default and stays opt-in (`providers.muse.enabled`):
 muse.ai's Terms (effective 2026-11-17) forbid reverse engineering and bulk
@@ -457,7 +465,8 @@ Discovery is bounded
 `weekly` (percent, never scaled, with the account's own reset time) and a
 status-only `extra` (`Additional tokens`) only for a positive top-up balance,
 with the tier as subtitle. There is no sign-in command; `sign_in_url` is
-`https://muse.ai`. It has no usage details or resets; do not add them without an
+`https://muse.ai`. Its only usage detail is `finances` with the top-up balance
+as `prepaid_remaining_minor`, and it has no resets; do not add them without an
 explicit task. Tests never contact muse.ai or read real browser profiles: they
 inject a transport and use synthetic cookie databases in temp directories, and
 never print cookie values. Full rules are in

@@ -228,20 +228,13 @@ bool CreditTracker::observeProviders(const QVariantList &providers, const QStrin
 }
 
 QVariantMap CreditTracker::claimDelta(const QString &providerName) {
-    const auto it = m_pending.find(providerName);
-    if (it == m_pending.end()) return {};
-    const Pending claimed = it.value();
-    m_pending.erase(it);
-    m_records.insert(claimed.scope, {claimed.scope, claimed.kind, claimed.unit, claimed.current, QDateTime::currentSecsSinceEpoch()});
+    const QVariantMap claimed = pendingDelta(providerName);
+    if (claimed.isEmpty()) return {};
+    const Pending pending = m_pending.take(providerName);
+    m_records.insert(pending.scope, {pending.scope, pending.kind, pending.unit, pending.current, QDateTime::currentSecsSinceEpoch()});
     m_dirty = true;
     flush();
-    return {
-        {QStringLiteral("delta"), claimed.delta},
-        {QStringLiteral("positive"), claimed.delta > 0.0},
-        {QStringLiteral("text"), claimed.text},
-        {QStringLiteral("kind"), claimed.kind},
-        {QStringLiteral("unit"), claimed.unit},
-    };
+    return claimed;
 }
 
 QVariantMap CreditTracker::pendingDelta(const QString &providerName) const {

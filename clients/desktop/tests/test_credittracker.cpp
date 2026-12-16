@@ -87,7 +87,7 @@ private slots:
             QCOMPARE(tracker.pendingDelta(QStringLiteral("Claude"))[QStringLiteral("text")].toString(), QString::fromUtf8("\u2212$1.50"));
         }
 
-        // App restarts before the user opened the UI: persisted baseline is still 100 / $25.00!
+        // App restarts before the user opened the UI: persisted baseline is still 100 / $25.00.
         {
             CreditTracker restarted(path);
             QVERIFY(restarted.observeProviders({codexProvider(75.5), usdProvider(QStringLiteral("Claude"), 3000)}, QStringLiteral("local")));

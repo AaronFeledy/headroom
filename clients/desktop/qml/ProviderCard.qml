@@ -429,7 +429,6 @@ Rectangle {
                                 implicitHeight: creditRow.implicitHeight
                                 width: Math.min(implicitWidth, card.stacked ? 260 : 138)
                                 opacity: stale ? 0.68 : 1.0
-                                // Calm, borderless at rest; pulses softly in green/orange when the balance changes.
                                 Rectangle {
                                     id: creditPulse
                                     objectName: "creditPulse_" + card.name
@@ -515,12 +514,13 @@ Rectangle {
                                     deltaText = event.text
                                     lastChangeText = event.text
                                     rise = 0
-                                    riseLimit = Math.min(30, Math.max(0, creditSlot.mapToItem(card, 0, (creditSlot.height - height) / 2).y - 4))
+                                    const topOffset = creditSlot.shown ? (creditSlot.height - height) / 2 : -height / 2
+                                    riseLimit = Math.min(30, Math.max(0, creditSlot.mapToItem(card, 0, topOffset).y - 4))
                                     creditFloatAway.restart()
                                 }
-                                x: card.stacked || !creditSlot.shown ? parent.width - width : 0
+                                x: card.stacked ? parent.width - width : 0
                                 anchors.verticalCenter: parent.verticalCenter
-                                transformOrigin: (card.stacked || !creditSlot.shown) ? Item.Right : Item.Left
+                                transformOrigin: card.stacked ? Item.Right : Item.Left
                                 text: deltaText
                                 textFormat: Text.PlainText
                                 color: positive ? Theme.green : Theme.orange

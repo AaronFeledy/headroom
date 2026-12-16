@@ -73,27 +73,16 @@ func (r whamResponse) parseCredits(observed time.Time) (*usage.CreditBalanceDeta
 		LimitReached: credits.OverageLimitReached,
 		DetailText:   detailText,
 	}
-	if credits.Unlimited {
-		text := "Unlimited credits"
-		return details, &usage.Bucket{
-			ID:          usage.BucketCredits,
-			Label:       "Credits",
-			Measurement: usage.MeasurementStatus,
-			StatusText:  &text,
-			DetailText:  detailText,
-		}
+	var text string
+	switch {
+	case credits.Unlimited:
+		text = "Unlimited credits"
+	case credits.HasCredits || *remaining > 0:
+		text = formatCreditNumber(*remaining) + " credits left"
+	default:
+		return details, nil
 	}
-	if credits.HasCredits || (remaining != nil && *remaining > 0) {
-		text := formatCreditNumber(*remaining) + " credits left"
-		return details, &usage.Bucket{
-			ID:          usage.BucketCredits,
-			Label:       "Credits",
-			Measurement: usage.MeasurementStatus,
-			StatusText:  &text,
-			DetailText:  detailText,
-		}
-	}
-	return details, nil
+	return details, &usage.Bucket{ID: usage.BucketCredits, Label: "Credits", Measurement: usage.MeasurementStatus, StatusText: &text, DetailText: detailText}
 }
 
 func formatCreditNumber(value float64) string {

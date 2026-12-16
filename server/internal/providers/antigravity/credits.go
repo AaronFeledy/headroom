@@ -68,7 +68,9 @@ func (p *Provider) attachCredits(ctx context.Context, binary string, data *usage
 		applyCredits(data, *cached.remaining, cached.observedAt, usage.DetailOK)
 		return
 	}
-	if now.Before(cached.next) {
+	// The credits run must not eat into the usage run's fetch budget.
+	deadline, bounded := ctx.Deadline()
+	if now.Before(cached.next) || (bounded && time.Until(deadline) < creditsTimeout) {
 		if cached.remaining != nil && now.Sub(cached.observedAt) <= creditsStaleTTL {
 			applyCredits(data, *cached.remaining, cached.observedAt, usage.DetailStale)
 		}

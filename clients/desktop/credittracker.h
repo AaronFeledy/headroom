@@ -4,27 +4,16 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// Persists each provider row's last-viewed credit balance beside settings.json
-// and computes pending +# / -# deltas when balances change while the UI is
-// closed or while the user is actively viewing the dashboard.
+// Persists each provider row's last-viewed credit balance beside settings.json.
+// Baselines advance only when a delta is claimed by a visible card.
 class CreditTracker {
 public:
     explicit CreditTracker(QString path = {});
 
-    // Inspects a freshly accepted usage snapshot and updates pending deltas
-    // against persisted last-viewed baselines. Returns true when pending deltas
-    // changed. Never mutates baselines for failed, stale, or unknown readings.
+    // Returns true when pending deltas changed.
     bool observeProviders(const QVariantList &providers, const QString &connectionScope);
-
-    // Claims and commits the pending delta for providerName once its card is
-    // visible to the user, advancing the persisted baseline to the current
-    // balance so reopening with no further change will not replay the animation.
     QVariantMap claimDelta(const QString &providerName);
-
-    // Non-destructive inspection of any unclaimed delta for providerName.
     QVariantMap pendingDelta(const QString &providerName) const;
-
-    // Drops unclaimed in-memory deltas (e.g. when switching server connections).
     void clearPending();
 
     QString error() const { return m_error; }
