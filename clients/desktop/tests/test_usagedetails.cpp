@@ -184,6 +184,58 @@ private slots:
             }
         }
     }
+    void creditInfoAcrossProviders() {
+        QJsonObject codex{
+            {"provider_name", "Codex"}, {"is_success", true}, {"error", QJsonValue::Null}, {"needs_reauth", false},
+            {"buckets", QJsonArray{}},
+            {"usage_details", QJsonObject{{"credits", QJsonObject{
+                {"state", "ok"}, {"unit", "credits"}, {"label", "Credits"},
+                {"remaining", 56222.0312}, {"unlimited", false}, {"limit_reached", true},
+                {"detail_text", "~120–240 local msgs"}
+            }}}}
+        };
+        QVariantList ps;
+        QVERIFY(Usage::parse(QJsonDocument(QJsonArray{codex}).toJson(), ps));
+        const auto info = Usage::creditInfo(ps[0].toMap());
+        QVERIFY(info["known"].toBool());
+        QVERIFY(info["visible"].toBool());
+        QCOMPARE(info["valueText"].toString(), QString("56,222.03"));
+        QCOMPARE(info["unitText"].toString(), QString("credits"));
+        QVERIFY(info["limitReached"].toBool());
+        QVERIFY(info["tooltip"].toString().contains("~120–240 local msgs"));
+        QVERIFY(Usage::detailRows(ps[0].toMap()).join('\n').contains("56,222.03 remaining"));
+
+        QJsonObject agy{
+            {"provider_name", "Antigravity"}, {"is_success", true}, {"error", QJsonValue::Null}, {"needs_reauth", false},
+            {"buckets", QJsonArray{}},
+            {"usage_details", QJsonObject{{"credits", QJsonObject{
+                {"state", "ok"}, {"unit", "ai_credits"}, {"label", "AI Credits"},
+                {"remaining", 2500.0}, {"unlimited", false}
+            }}}}
+        };
+        QVERIFY(Usage::parse(QJsonDocument(QJsonArray{agy}).toJson(), ps));
+        const auto agyInfo = Usage::creditInfo(ps[0].toMap());
+        QCOMPARE(agyInfo["valueText"].toString(), QString("2,500"));
+        QCOMPARE(agyInfo["unitText"].toString(), QString("AI credits"));
+
+        QJsonObject legacyCodex{
+            {"provider_name", "Codex"}, {"is_success", true}, {"error", QJsonValue::Null}, {"needs_reauth", false},
+            {"buckets", QJsonArray{QJsonObject{
+                {"id", "credits"}, {"label", "Credits"}, {"utilization", 0.0}, {"measurement", "status"},
+                {"status_text", "12,345.5 credits left"}
+            }}}
+        };
+        QVERIFY(Usage::parse(QJsonDocument(QJsonArray{legacyCodex}).toJson(), ps));
+        const auto legacyInfo = Usage::creditInfo(ps[0].toMap());
+        QVERIFY(legacyInfo["visible"].toBool());
+        QCOMPARE(legacyInfo["valueText"].toString(), QString("12,345.5"));
+        QCOMPARE(legacyInfo["source"].toString(), QString("legacy_bucket"));
+
+        QCOMPARE(Usage::formatCreditDelta(150.0, "usd"), QString("+$1.50"));
+        QCOMPARE(Usage::formatCreditDelta(-35.0, "usd"), QString::fromUtf8("\u2212$0.35"));
+        QCOMPARE(Usage::formatCreditDelta(-1234.5, "credits"), QString::fromUtf8("\u22121,234.5"));
+        QCOMPARE(Usage::formatCreditDelta(0.001, "credits"), QString());
+    }
 };
 QTEST_GUILESS_MAIN(UsageDetailsTest)
 #include "test_usagedetails.moc"

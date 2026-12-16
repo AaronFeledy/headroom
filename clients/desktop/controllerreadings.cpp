@@ -55,6 +55,7 @@ void Controller::invalidateConnection() {
     // snapshot restores them.
     markBackendUnavailable(false, connectionReset);
     m_tray = {};
+    m_creditTracker.clearPending();
     m_transientSince.clear();
     m_diagnosticAttempts.clear();
     m_recovery.stop(); m_recoveryStep = 0; m_refreshBaseline.clear(); m_refreshAcceptedAt = 0;

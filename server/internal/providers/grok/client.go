@@ -28,9 +28,18 @@ type billingConfig struct {
 	MonthlyLimit         billingValue          `json:"monthlyLimit"`
 	OnDemandUsed         billingValue          `json:"onDemandUsed"`
 	OnDemandCap          billingValue          `json:"onDemandCap"`
+	AdditionalUsageLimit *additionalUsageLimit `json:"additionalUsageLimit"`
 	BillingPeriodEnd     string                `json:"billingPeriodEnd"`
 	CreditUsagePercent   *float64              `json:"creditUsagePercent"`
 	CurrentPeriod        *billingPeriod        `json:"currentPeriod"`
+}
+
+type additionalUsageLimit struct {
+	State    string      `json:"state"`
+	Limit    *minorValue `json:"limit"`
+	Spent    *minorValue `json:"spent"`
+	ResetsAt string      `json:"resetsAt"`
+	Reached  *bool       `json:"reached"`
 }
 
 type billingValue struct {

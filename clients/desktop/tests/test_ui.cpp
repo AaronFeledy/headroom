@@ -3772,6 +3772,181 @@ private slots:
             qPrintable(banner->property("text").toString()));
     }
 
+    void creditsBadgeAndDeltaAnimations_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("compact") << QSize(539, 940);
+        QTest::newRow("wide") << QSize(960, 820);
+    }
+
+    void creditsBadgeAndDeltaAnimations() {
+        QFETCH(QSize, size);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString reset = QDateTime::currentDateTimeUtc().addSecs(3 * 3600).toString(Qt::ISODate);
+        const auto buildSnapshot = [&](double codexCredits, qint64 claudeCents, double agyCredits, qint64 grokCents) {
+            QJsonObject claude{
+                {"provider_name", "Claude"}, {"provider_type", "Claude"}, {"subtitle", "Ultra"}, {"is_success", true},
+                {"error", QJsonValue::Null}, {"needs_reauth", false},
+                {"buckets", QJsonArray{
+                    QJsonObject{{"id", "session"}, {"label", "Current Session"}, {"utilization", 22.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                    QJsonObject{{"id", "weekly"}, {"label", "Weekly"}, {"utilization", 38.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                }},
+                {"rate_limit_reset_credits", QJsonObject{{"available_count", 2}}},
+                {"usage_details", QJsonObject{{"finances", QJsonObject{
+                    {"state", "ok"}, {"observed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                    {"items", QJsonArray{QJsonObject{{"currency", "USD"}, {"prepaid_remaining_minor", claudeCents}, {"auto_top_up_enabled", true}}}}
+                }}}}
+            };
+            QJsonObject codex{
+                {"provider_name", "Codex"}, {"provider_type", "Codex"}, {"subtitle", "Pro"}, {"is_success", true},
+                {"error", QJsonValue::Null}, {"needs_reauth", false},
+                {"buckets", QJsonArray{
+                    QJsonObject{{"id", "credits"}, {"label", "Credits"}, {"utilization", 0.0}, {"measurement", "status"}, {"status_text", QString("%1 credits left").arg(codexCredits)}},
+                    QJsonObject{{"id", "session"}, {"label", "5-Hour"}, {"utilization", 14.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                    QJsonObject{{"id", "weekly"}, {"label", "Weekly"}, {"utilization", 41.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                }},
+                {"usage_details", QJsonObject{{"credits", QJsonObject{
+                    {"state", "ok"}, {"observed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                    {"unit", "credits"}, {"label", "Credits"}, {"remaining", codexCredits},
+                    {"unlimited", false}, {"limit_reached", false},
+                    {"detail_text", "~120–240 local msgs · ~30–60 cloud msgs"}
+                }}}}
+            };
+            QJsonObject agy{
+                {"provider_name", "Antigravity"}, {"provider_type", "Antigravity"}, {"is_success", true},
+                {"error", QJsonValue::Null}, {"needs_reauth", false},
+                {"buckets", QJsonArray{
+                    QJsonObject{{"id", "session"}, {"label", "Gemini 5-Hour"}, {"utilization", 18.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                    QJsonObject{{"id", "weekly"}, {"label", "Gemini Weekly"}, {"utilization", 35.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                }},
+                {"usage_details", QJsonObject{{"credits", QJsonObject{
+                    {"state", "ok"}, {"observed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                    {"unit", "ai_credits"}, {"label", "AI Credits"}, {"remaining", agyCredits}, {"unlimited", false}
+                }}}}
+            };
+            QJsonObject grok{
+                {"provider_name", "Grok"}, {"provider_type", "Grok"}, {"subtitle", "SuperGrok"}, {"is_success", true},
+                {"error", QJsonValue::Null}, {"needs_reauth", false},
+                {"buckets", QJsonArray{
+                    QJsonObject{{"id", "weekly"}, {"label", "Weekly"}, {"utilization", 26.0}, {"resets_at", reset}, {"measurement", "percent"}},
+                }},
+                {"usage_details", QJsonObject{{"finances", QJsonObject{
+                    {"state", "ok"}, {"observed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                    {"items", QJsonArray{QJsonObject{{"currency", "USD"}, {"prepaid_remaining_minor", grokCents}}}}
+                }}}}
+            };
+            return QJsonDocument(QJsonArray{claude, codex, agy, grok}).toJson();
+        };
+
+        ControllerFixture controller(dir.filePath("settings.json"), buildSnapshot(56222.03, 2500, 2500.0, 2002));
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo info; UpdateService updates(false); RemoteUpdateService remote;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &controller);
+        engine.rootContext()->setContextProperty("startupService", &startup);
+        engine.rootContext()->setContextProperty("appInfo", &info);
+        engine.rootContext()->setContextProperty("updateService", &updates);
+        engine.rootContext()->setContextProperty("remoteUpdateService", &remote);
+        engine.rootContext()->setContextProperty("trayAvailable", true);
+        engine.rootContext()->setContextProperty("startHidden", true);
+        engine.rootContext()->setContextProperty("captureMode", false);
+        engine.load(QUrl::fromLocalFile(QString(SOURCE_DIR) + "/qml/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(size);
+        window->show(); window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 4);
+
+        auto badge = [&](const QString &p) { return findItem(window->contentItem(), "creditBadge_" + p); };
+        auto value = [&](const QString &p) { return findItem(window->contentItem(), "creditValue_" + p); };
+        auto delta = [&](const QString &p) { return findItem(window->contentItem(), "creditDelta_" + p); };
+        auto card = [&](const QString &p) { return findItem(window->contentItem(), "providerCard_" + p); };
+        auto deltaInsideCard = [&](const QString &p) {
+            auto d = delta(p), c = card(p);
+            if (!d || !c) return false;
+            const QRectF bounds = d->mapRectToItem(c, QRectF(QPointF(), d->size()));
+            return QRectF(QPointF(), c->size()).contains(bounds);
+        };
+
+        // 1. All 4 providers render their credits pill cleanly, and Codex's redundant
+        // status-only credits bucket is deduplicated from the meter grid.
+        QTRY_VERIFY(badge("Codex") && badge("Codex")->isVisible());
+        QCOMPARE(value("Codex")->property("text").toString(), QString("56,222.03"));
+        QCOMPARE(value("Claude")->property("text").toString(), QString("$25.00"));
+        QCOMPARE(value("Antigravity")->property("text").toString(), QString("2,500"));
+        QCOMPARE(value("Grok")->property("text").toString(), QString("$20.02"));
+        QVERIFY(!findItem(window->contentItem(), "meter_Codex_credits"));
+        QTest::qWait(80);
+        // First-ever baseline does not trigger spurious animations.
+        QVERIFY(!delta("Codex")->property("running").toBool());
+        QVERIFY(!delta("Claude")->property("running").toBool());
+
+        const QString capture = qEnvironmentVariable("HEADROOM_TEST_CAPTURE_DIR");
+        if (!capture.isEmpty()) {
+            QDir().mkpath(capture);
+            QVERIFY(window->grabWindow().save(QDir(capture).filePath(QString("credits-steady-%1.png").arg(size.width()))));
+        }
+
+        // 2. While hidden, multiple polls reduce balances. Upon reopening, the
+        // accumulated delta animates once and commits the new baseline.
+        window->hide();
+        QTRY_VERIFY(!window->property("presentingNotifications").toBool());
+        controller.replaceSnapshot(buildSnapshot(56210.03, 2400, 2500.0, 2002));
+        controller.replaceSnapshot(buildSnapshot(56197.03, 2350, 2500.0, 2002));
+        QTest::qWait(50);
+        QVERIFY(!delta("Codex")->property("running").toBool());
+
+        window->show(); window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(delta("Codex")->property("running").toBool());
+        QCOMPARE(delta("Codex")->property("text").toString(), QString::fromUtf8("\u221225"));
+        QTRY_VERIFY(delta("Claude")->property("running").toBool());
+        QCOMPARE(delta("Claude")->property("text").toString(), QString::fromUtf8("\u2212$1.50"));
+        QVERIFY(!delta("Antigravity")->property("running").toBool());
+        QVERIFY(deltaInsideCard("Codex"));
+        QVERIFY(deltaInsideCard("Claude"));
+        if (!capture.isEmpty()) {
+            QTest::qWait(180);
+            QVERIFY(window->grabWindow().save(QDir(capture).filePath(QString("credits-delta-minus-%1.png").arg(size.width()))));
+        }
+        QTRY_VERIFY(!delta("Codex")->property("running").toBool());
+        QTRY_VERIFY(!delta("Claude")->property("running").toBool());
+
+        // Closing and immediately reopening with no change must not replay animations.
+        window->hide();
+        window->show(); window->requestActivate();
+        QTest::qWait(100);
+        QVERIFY(!delta("Codex")->property("running").toBool());
+        QVERIFY(!delta("Claude")->property("running").toBool());
+
+        // 3. Live balance increase while actively viewing animates immediately in green.
+        controller.replaceSnapshot(buildSnapshot(56297.03, 2850, 2500.0, 2002));
+        QTRY_VERIFY(delta("Codex")->property("running").toBool());
+        QCOMPARE(delta("Codex")->property("text").toString(), QString("+100"));
+        QTRY_VERIFY(delta("Claude")->property("running").toBool());
+        QCOMPARE(delta("Claude")->property("text").toString(), QString("+$5.00"));
+        if (!capture.isEmpty()) {
+            QTest::qWait(180);
+            QVERIFY(window->grabWindow().save(QDir(capture).filePath(QString("credits-delta-plus-%1.png").arg(size.width()))));
+        }
+        QTRY_VERIFY(!delta("Codex")->property("running").toBool());
+        QTRY_VERIFY(!delta("Claude")->property("running").toBool());
+
+        // 4. Drop to zero animates negative delta cleanly and collapses the slot to zero.
+        controller.replaceSnapshot(buildSnapshot(56297.03, 2850, 0.0, 2002));
+        QTRY_VERIFY(!badge("Antigravity")->isVisible());
+        QTRY_VERIFY(delta("Antigravity")->property("running").toBool());
+        QCOMPARE(delta("Antigravity")->property("text").toString(), QString::fromUtf8("\u22122,500"));
+        QVERIFY(deltaInsideCard("Antigravity"));
+        QTRY_VERIFY(!delta("Antigravity")->property("running").toBool());
+        auto agyHeader = findItem(window->contentItem(), "providerHeader_Antigravity"); QVERIFY(agyHeader);
+        auto agyIdentity = findItem(window->contentItem(), "providerIdentityGroup_Antigravity"); QVERIFY(agyIdentity);
+        QTRY_COMPARE(agyHeader->size(), agyIdentity->size());
+
+        window->hide();
+    }
+
 private:
     static QString helperName() {
 #ifdef Q_OS_WIN

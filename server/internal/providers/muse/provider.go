@@ -171,6 +171,19 @@ func (p *Provider) Fetch(ctx context.Context) (data usage.UsageData, err error) 
 		if decoded.tier != "" {
 			data.Subtitle = &decoded.tier
 		}
+		if decoded.topupMinor != nil {
+			observed := p.now().UTC()
+			data.UsageDetails = &usage.UsageDetails{
+				Finances: &usage.FinancialDetails{
+					Observation: usage.Observation{State: usage.DetailOK, ObservedAt: &observed},
+					Items: []usage.FinancialItem{{
+						Currency:              "USD",
+						Scope:                 &usage.UsageScope{Kind: "personal"},
+						PrepaidRemainingMinor: decoded.topupMinor,
+					}},
+				},
+			}
+		}
 		return data.WithBuckets(decoded.buckets), nil
 	}
 	data = attachAuth(data, candidates, nil)

@@ -55,7 +55,14 @@ func parseUsage(body []byte, data usage.UsageData) (usage.UsageData, error) {
 			data = data.WithBuckets(buckets)
 		}
 	}
-	data.Buckets = usage.NormalizeBuckets(append(buckets, decoded.optionalMeters(usage.MaxBuckets-len(buckets))...))
+	creditDetails, creditBucket := decoded.parseCredits(time.Now().UTC())
+	if creditDetails != nil {
+		if data.UsageDetails == nil {
+			data.UsageDetails = &usage.UsageDetails{}
+		}
+		data.UsageDetails.Credits = creditDetails
+	}
+	data.Buckets = usage.NormalizeBuckets(append(buckets, decoded.optionalMeters(usage.MaxBuckets-len(buckets), creditBucket)...))
 	return data, nil
 }
 

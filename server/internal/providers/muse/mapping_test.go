@@ -61,6 +61,9 @@ func Test_Fetch_reports_top_up_balance_as_status_meter(t *testing.T) {
 			if extra.ID != "extra" || extra.Label != "Additional tokens" || extra.Measurement != usage.MeasurementStatus || extra.StatusText == nil || *extra.StatusText != tt.want {
 				t.Fatalf("extra = %+v", extra)
 			}
+			if data.UsageDetails == nil || data.UsageDetails.Finances == nil || len(data.UsageDetails.Finances.Items) != 1 || data.UsageDetails.Finances.Items[0].PrepaidRemainingMinor == nil || *data.UsageDetails.Finances.Items[0].PrepaidRemainingMinor != 250 {
+				t.Fatalf("finances = %+v", data.UsageDetails)
+			}
 		})
 	}
 }

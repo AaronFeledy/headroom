@@ -106,3 +106,22 @@ func TestUserScopeExportsNoIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestBillingDetailsDecodeAdditionalUsageLimit(t *testing.T) {
+	data := baseUsageData()
+	body := `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-07-01T00:00:00Z","end":"2026-07-08T00:00:00Z"},"creditUsagePercent":12,"prepaidBalance":{"val":2002},"additionalUsageLimit":{"state":"STATE_LIMITED","limit":{"val":5000},"spent":{"val":350},"resetsAt":"2027-01-01T00:00:00+00:00","reached":false}}}`
+	if err := mapBilling(strings.NewReader(body), &data, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	items := data.UsageDetails.Finances.Items
+	if len(items) != 2 {
+		t.Fatalf("items = %#v", items)
+	}
+	if items[0].PrepaidRemainingMinor == nil || *items[0].PrepaidRemainingMinor != 2002 {
+		t.Fatalf("prepaid = %#v", items[0])
+	}
+	extra := items[1]
+	if extra.ExtraEnabled == nil || !*extra.ExtraEnabled || extra.ExtraCapMinor == nil || *extra.ExtraCapMinor != 5000 || extra.ExtraUsedMinor == nil || *extra.ExtraUsedMinor != 350 || extra.ResetsAt == nil || extra.ResetsAt.Year() != 2027 {
+		t.Fatalf("additional usage limit = %#v", extra)
+	}
+}

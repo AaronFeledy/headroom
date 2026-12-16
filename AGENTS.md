@@ -529,6 +529,19 @@ days and at most 512 records, is owner-only, replaces a corrupt file, leaves a
 newer schema untouched in memory only, and retries a failed write on the next
 evaluation. Reminders never consume resets or keep redemption handles.
 
+Credit delta tracking in the desktop UI persists each provider row's last-viewed
+balance in `<settings basename>.credits.json` beside `settings.json` (disabled
+in capture mode), storing only a SHA-256 hash of the connection, row key, kind,
+and unit alongside the numeric amount (owner-only, max 256 records, newer schema
+left untouched read-only). Non-monetary credit balances (ChatGPT/Codex and
+Antigravity) travel in additive `usage_details.credits` (omitted when absent),
+while USD prepaid balances travel in `usage_details.finances[].prepaid_remaining_minor`
+(Claude via `/api/oauth/usage` `spend.balance` or cached `/api/oauth/organizations/:orgUUID/prepaid/credits`,
+Grok via `/v1/billing?format=credits`, Cursor via cached `GetUserPrepaidBilling`,
+OpenCode Go console sign-ins via cached same-origin `/console/api/billing/status`,
+and Muse via `topupBalance`). Failed, stale, or unknown readings never corrupt
+saved credit baselines.
+
 The API contract is frozen in `server/internal/usage`: optional strings and
 reset timestamps are explicit `null`; `is_success` is derived from
 `error == null`; `buckets` is always present and empty on error; `auth` is

@@ -36,6 +36,7 @@ type optionalResult struct {
 	planObserved  time.Time
 	planStale     bool
 	grants        *grantObservation
+	prepaid       *prepaidObservation
 	sand          *cursorSandUsage
 }
 
@@ -64,7 +65,7 @@ func (c *Client) optionalMetadata(ctx context.Context, cookie string) optionalRe
 	defer cancel()
 	var result optionalResult
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		result.period, result.periodFailure = c.fetchCurrentPeriod(ctx, cookie)
@@ -77,6 +78,7 @@ func (c *Client) optionalMetadata(ctx context.Context, cookie string) optionalRe
 		}
 	}()
 	go func() { defer wg.Done(); result.grants = c.fetchGrants(ctx, cookie) }()
+	go func() { defer wg.Done(); result.prepaid = c.fetchPrepaidBilling(ctx, cookie) }()
 	go func() {
 		defer wg.Done()
 		sandCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -97,7 +99,7 @@ func (c *Client) optionalRead(ctx context.Context, cookie, path string) optional
 		defer cancel()
 		var resp *http.Response
 		var err error
-		if path == planInfoPath || path == sandUsagePath {
+		if path == planInfoPath || path == sandUsagePath || path == prepaidBillingPath {
 			resp, err = c.postJSON(child, path, cookie, []byte("{}"))
 		} else {
 			resp, err = c.grantRequest(child, cookie, path)
@@ -132,6 +134,9 @@ func validOptionalBody(path string, body []byte) bool {
 	if path == sandUsagePath {
 		var sand cursorSandUsage
 		return json.Unmarshal(body, &sand) == nil && (sand.percentReported || sand.HasNonZeroIncludedLimit || sand.HasAvailableUsage != nil || sand.UsesPooledEnterpriseAllowance != nil || safeLabel(sand.GrokPlanLabel) != nil)
+	}
+	if path == prepaidBillingPath {
+		return parsePrepaidBilling(body) != nil
 	}
 	if path != planInfoPath {
 		return parseGrants(body) != nil

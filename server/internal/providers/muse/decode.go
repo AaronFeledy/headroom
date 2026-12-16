@@ -37,10 +37,11 @@ type subscription struct {
 	TopupRowValueLabel *string  `json:"topupRowValueLabel"`
 }
 
-// report is the decoded usage reply: meters and the plan name.
+// report is the decoded usage reply: meters, plan name, and optional top-up balance in USD cents.
 type report struct {
-	buckets []usage.Bucket
-	tier    string
+	buckets    []usage.Bucket
+	tier       string
+	topupMinor *int64
 }
 
 // decodeReport reads the first text/x-component row that carries a
@@ -80,6 +81,13 @@ func decodeReport(body []byte) (report, error) {
 		buckets = append(buckets, usage.Bucket{ID: usage.BucketExtra, Label: "Additional tokens", StatusText: &text, Measurement: usage.MeasurementStatus})
 	}
 	decoded := report{buckets: buckets}
+	if plan.TopupBalance != nil && !math.IsNaN(*plan.TopupBalance) && !math.IsInf(*plan.TopupBalance, 0) && *plan.TopupBalance >= 0 {
+		cents := math.Floor(*plan.TopupBalance / (microDollars / 100))
+		if cents <= float64(usage.MaxSafeInteger) {
+			minor := int64(cents)
+			decoded.topupMinor = &minor
+		}
+	}
 	if plan.Tier != nil {
 		decoded.tier = clirun.Printable(plan.Tier.Name, maxEchoedRunes)
 	}

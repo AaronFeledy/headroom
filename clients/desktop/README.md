@@ -109,6 +109,16 @@ Other notification state is session-only and is never written to disk. Unseen ev
 coalesce by target, with at most 128 targets retained; a fresh warning transition
 can notify about the same meter again after acknowledgement.
 
+Each provider card displays reported credit balances (non-monetary provider
+credits or USD prepaid balances) in a compact header readout. The desktop tracks
+each row's last-viewed balance beside the settings file in
+`settings.credits.json` (or `<name>.credits.json` for `--config <name>.json`),
+storing only a SHA-256 hash of the connection, row, and unit alongside the last
+viewed numeric balance (owner-only on Linux and macOS, read-only if written by a
+newer schema). When a balance changes while the window is closed or while the
+card is actively visible, the readout pulses in green or orange with a floating
+`+#` or `−#` delta animation and advances the saved baseline once seen.
+
 ## Build and run
 
 Requires CMake 3.25+, a C++17 compiler, and Qt 6.12+ with Quick, Quick Controls 2,

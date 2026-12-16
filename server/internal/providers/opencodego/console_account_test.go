@@ -42,12 +42,12 @@ func Test_Provider_Fetch_reads_v1_console_sign_in(t *testing.T) {
 	if data.Auth.SignInCommand != nil || data.ReauthCommand == nil || *data.ReauthCommand != "opencode console login" {
 		t.Fatalf("sign-in command = %v reauth command = %v", data.Auth.SignInCommand, data.ReauthCommand)
 	}
-	auths, _, requests := server.recorded()
-	if requests != 1 || len(auths) != 1 || auths[0] != "Bearer console-token" {
-		t.Fatalf("requests = %d authorizations = %v", requests, auths)
+	auths, paths, requests := server.recorded()
+	if requests != 2 || paths[0] != "/zen/go/v1/usage" || paths[1] != consoleBillingPath || auths[0] != "Bearer console-token" {
+		t.Fatalf("requests = %d paths = %v authorizations = %v", requests, paths, auths)
 	}
 	orgs := server.orgHeaders()
-	if len(orgs) != 1 || orgs[0] != "wrk_fixture" {
+	if len(orgs) < 1 || orgs[0] != "wrk_fixture" {
 		t.Fatalf("organization headers = %v", orgs)
 	}
 }
@@ -201,15 +201,15 @@ func Test_Provider_Fetch_console_sign_in_respects_the_import_marker(t *testing.T
 			if data.Auth.State != test.wantState {
 				t.Fatalf("auth = %#v", data.Auth)
 			}
-			auths, _, requests := server.recorded()
+			auths, paths, requests := server.recorded()
 			if !test.wantRequest {
 				if requests != 0 {
 					t.Fatalf("requests = %d, want none", requests)
 				}
 				return
 			}
-			if requests != 1 || len(auths) != 1 || auths[0] != "Bearer console-token" {
-				t.Fatalf("requests = %d authorizations = %v", requests, auths)
+			if requests != 2 || paths[0] != "/zen/go/v1/usage" || paths[1] != consoleBillingPath || auths[0] != "Bearer console-token" {
+				t.Fatalf("requests = %d paths = %v authorizations = %v", requests, paths, auths)
 			}
 		})
 	}
@@ -251,12 +251,12 @@ func Test_Provider_Fetch_credentials_path_reads_a_console_account(t *testing.T) 
 	if data.ReauthCommand == nil || *data.ReauthCommand != consoleSignInCommand {
 		t.Fatalf("reauth command = %v", data.ReauthCommand)
 	}
-	auths, _, requests := server.recorded()
-	if requests != 1 || len(auths) != 1 || auths[0] != "Bearer console-token" {
-		t.Fatalf("requests = %d authorizations = %v", requests, auths)
+	auths, paths, requests := server.recorded()
+	if requests != 2 || paths[0] != "/zen/go/v1/usage" || paths[1] != consoleBillingPath || auths[0] != "Bearer console-token" {
+		t.Fatalf("requests = %d paths = %v authorizations = %v", requests, paths, auths)
 	}
 	orgs := server.orgHeaders()
-	if len(orgs) != 1 || orgs[0] != "wrk_fixture" {
+	if len(orgs) < 1 || orgs[0] != "wrk_fixture" {
 		t.Fatalf("organization headers = %v", orgs)
 	}
 }

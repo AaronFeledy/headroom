@@ -117,6 +117,11 @@ func attachBillingDetails(decoded billingResponse, data *usage.UsageData, now ti
 			details.Finances = &usage.FinancialDetails{Observation: observation(now), Items: []usage.FinancialItem{}}
 		}
 		details.Finances.Items = append(details.Finances.Items, usage.FinancialItem{Currency: "USD", Scope: &usage.UsageScope{Kind: "unknown"}, ExtraUsedMinor: used, ExtraCapMinor: cap, ExtraEnabled: decoded.OnDemandEnabled})
+	} else if item, ok := additionalUsageFinancialItem(config.AdditionalUsageLimit); ok {
+		if details.Finances == nil {
+			details.Finances = &usage.FinancialDetails{Observation: observation(now), Items: []usage.FinancialItem{}}
+		}
+		details.Finances.Items = append(details.Finances.Items, item)
 	}
 	if config.ProductUsage != nil && len(config.ProductUsage) <= usage.MaxDetailItems {
 		products := &usage.ProductUsageDetails{Observation: observation(now), Items: []usage.ProductUsageItem{}}
@@ -139,4 +144,37 @@ func attachBillingDetails(decoded billingResponse, data *usage.UsageData, now ti
 		details.ProductUsage = products
 	}
 	data.UsageDetails = details
+}
+
+func additionalUsageFinancialItem(limit *additionalUsageLimit) (usage.FinancialItem, bool) {
+	if limit == nil {
+		return usage.FinancialItem{}, false
+	}
+	used := limit.Spent.minor()
+	capVal := limit.Limit.minor()
+	var enabled *bool
+	switch strings.TrimSpace(limit.State) {
+	case "STATE_LIMITED", "STATE_UNLIMITED":
+		t := true
+		enabled = &t
+	case "STATE_DISABLED":
+		f := false
+		enabled = &f
+	}
+	if used == nil && capVal == nil && enabled == nil {
+		return usage.FinancialItem{}, false
+	}
+	var resetsAt *time.Time
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(limit.ResetsAt)); err == nil {
+		utc := parsed.UTC()
+		resetsAt = &utc
+	}
+	return usage.FinancialItem{
+		Currency:       "USD",
+		Scope:          &usage.UsageScope{Kind: "unknown"},
+		ResetsAt:       resetsAt,
+		ExtraUsedMinor: used,
+		ExtraCapMinor:  capVal,
+		ExtraEnabled:   enabled,
+	}, true
 }

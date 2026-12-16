@@ -31,6 +31,7 @@ type UsageDetails struct {
 	CreditGrants   *CreditGrantDetails    `json:"credit_grants"`
 	ResetInventory *ResetInventoryDetails `json:"reset_inventory"`
 	ProductUsage   *ProductUsageDetails   `json:"product_usage"`
+	Credits        *CreditBalanceDetails  `json:"credits,omitempty"`
 }
 
 type Observation struct {
@@ -120,4 +121,16 @@ type ProductUsageDetails struct {
 type ProductUsageItem struct {
 	Product         string  `json:"product"`
 	ReportedPercent float64 `json:"reported_percent"`
+}
+
+// CreditBalanceDetails reports non-monetary credit balances (such as OpenAI
+// credits or Google AI credits) without converting them into currency units.
+type CreditBalanceDetails struct {
+	Observation
+	Unit         string   `json:"unit"`
+	Label        *string  `json:"label"`
+	Remaining    *float64 `json:"remaining"`
+	Unlimited    *bool    `json:"unlimited"`
+	LimitReached *bool    `json:"limit_reached"`
+	DetailText   *string  `json:"detail_text"`
 }

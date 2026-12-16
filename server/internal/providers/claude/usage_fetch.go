@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,42 +16,44 @@ import (
 // carries the ordinary windows and the cedar_ember reset-status block. Claude
 // may reject the parameter outright; that rejection is remembered per access
 // token so later polls use the plain URL until the window expires.
-func (c *Client) fetchUsage(ctx context.Context, creds *credentials) (usage.UsageData, *bankStatus, *statusError, error) {
+func (c *Client) fetchUsage(ctx context.Context, creds *credentials) (usage.UsageData, *bankStatus, bool, *statusError, error) {
 	endpoint, parameterized := c.usageEndpoint(creds.accessToken)
-	data, status, statusErr, err := c.requestUsage(ctx, endpoint, creds)
+	data, status, canFetchPrepaid, statusErr, err := c.requestUsage(ctx, endpoint, creds)
 	if err != nil || !parameterized || !parameterRejected(statusErr) {
-		return data, status, statusErr, err
+		return data, status, canFetchPrepaid, statusErr, err
 	}
 	c.rememberParameterRejection(creds.accessToken)
 	return c.requestUsage(ctx, c.usageURL, creds)
 }
 
-func (c *Client) requestUsage(ctx context.Context, endpoint string, creds *credentials) (usage.UsageData, *bankStatus, *statusError, error) {
+func (c *Client) requestUsage(ctx context.Context, endpoint string, creds *credentials) (usage.UsageData, *bankStatus, bool, *statusError, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return usage.UsageData{}, nil, nil, fmt.Errorf("build usage request: %w", err)
+		return usage.UsageData{}, nil, false, nil, fmt.Errorf("build usage request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+creds.accessToken)
 	req.Header.Set("anthropic-beta", betaHeader)
 	req.Header.Set("User-Agent", c.userAgent())
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return usage.UsageData{}, nil, nil, usage.TransportFailure(err)
+		return usage.UsageData{}, nil, false, nil, usage.TransportFailure(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		failure := usage.HTTPFailure(resp)
-		return usage.UsageData{}, nil, &statusError{statusCode: resp.StatusCode, body: string(body), failure: failure}, nil
+		return usage.UsageData{}, nil, false, &statusError{statusCode: resp.StatusCode, body: string(body), failure: failure}, nil
 	}
 	if err != nil {
-		return usage.UsageData{}, nil, nil, usage.TransportFailure(err)
+		return usage.UsageData{}, nil, false, nil, usage.TransportFailure(err)
 	}
 	parsed, err := parseUsageResponse(body, creds.subscriptionType)
 	if err != nil {
-		return usage.UsageData{}, nil, nil, err
+		return usage.UsageData{}, nil, false, nil, err
 	}
-	return parsed, parseBankStatus(body), nil, nil
+	var raw usageResponse
+	_ = json.Unmarshal(body, &raw)
+	return parsed, parseBankStatus(body), raw.hasSpendPurchaseSignal(), nil, nil
 }
 
 func (c *Client) usageEndpoint(token string) (string, bool) {

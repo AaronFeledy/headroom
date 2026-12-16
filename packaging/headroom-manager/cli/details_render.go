@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -134,6 +135,7 @@ func renderDetailsWithPlain(details *UsageDetails, wrapWidth int) (string, strin
 		}
 	}
 	renderFinancialDetails(details, write)
+	renderCreditBalance(details.Credits, write)
 	if grants := details.CreditGrants; grants != nil && grants.visible() {
 		for _, grant := range grants.Items {
 			if grant.Currency != "USD" {
@@ -204,4 +206,73 @@ func hasRichEquivalentPlain(plain, text string) bool {
 	}
 	clean := terminalText(text)
 	return clean != "" && strings.Contains(plain, clean)
+}
+
+func renderCreditBalance(credits *CreditBalanceDetails, write func(string)) {
+	if !creditBalanceRenderable(credits) {
+		return
+	}
+	label := "Credits"
+	if credits.Label != nil {
+		if clean := terminalText(*credits.Label); clean != "" {
+			label = clean
+		}
+	}
+	parts := []string{}
+	if credits.Unlimited != nil && *credits.Unlimited {
+		parts = append(parts, "unlimited")
+	} else if credits.Remaining != nil {
+		parts = append(parts, formatCreditAmount(*credits.Remaining)+" remaining")
+	}
+	if credits.LimitReached != nil && *credits.LimitReached {
+		parts = append(parts, "limit reached")
+	}
+	if credits.DetailText != nil {
+		if clean := terminalText(*credits.DetailText); clean != "" {
+			parts = append(parts, clean)
+		}
+	}
+	if len(parts) > 0 {
+		write(label + ": " + strings.Join(parts, " · ") + credits.context())
+	}
+}
+
+func creditBalanceRenderable(credits *CreditBalanceDetails) bool {
+	if credits == nil || !credits.visible() {
+		return false
+	}
+	if credits.Unlimited != nil && *credits.Unlimited {
+		return true
+	}
+	if credits.Remaining == nil || math.IsNaN(*credits.Remaining) || math.IsInf(*credits.Remaining, 0) || *credits.Remaining <= 0 || *credits.Remaining > 9007199254740991 {
+		return false
+	}
+	return true
+}
+
+func formatCreditAmount(value float64) string {
+	rounded := math.Round(value*100) / 100
+	if rounded == 0 {
+		return "0"
+	}
+	raw := strconv.FormatFloat(rounded, 'f', -1, 64)
+	intPart, fracPart, hasFrac := strings.Cut(raw, ".")
+	if len(intPart) > 3 {
+		var b strings.Builder
+		rem := len(intPart) % 3
+		if rem == 0 {
+			rem = 3
+		}
+		b.WriteString(intPart[:rem])
+		for i := rem; i < len(intPart); i += 3 {
+			b.WriteByte(',')
+			b.WriteString(intPart[i : i+3])
+		}
+		if hasFrac {
+			b.WriteByte('.')
+			b.WriteString(fracPart)
+		}
+		return b.String()
+	}
+	return raw
 }

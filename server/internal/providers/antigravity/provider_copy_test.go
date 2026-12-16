@@ -23,12 +23,16 @@ func Test_Fetch_runs_Headroom_copy_when_no_own_agy_exists(t *testing.T) {
 	data := fetch(t, provider)
 
 	// Then
-	if data.Error != nil || len(runner.commands) != 1 {
+	if data.Error != nil || len(runner.commands) != 2 {
 		t.Fatalf("error %q, runs %d", errorText(data), len(runner.commands))
 	}
 	command := runner.commands[0]
 	if command.Path != copy.Path || !slices.Equal(command.Args, []string{"usage", "--json"}) {
 		t.Fatalf("ran %q %q, want the copy %q with usage --json", command.Path, command.Args, copy.Path)
+	}
+	creditsCmd := runner.commands[1]
+	if creditsCmd.Path != copy.Path || !slices.Equal(creditsCmd.Args, []string{"-p", "/credits", "--output-format", "json"}) {
+		t.Fatalf("ran credits %q %q, want the copy %q with -p /credits --output-format json", creditsCmd.Path, creditsCmd.Args, copy.Path)
 	}
 	if value, _ := envValue(command.Env, "AGY_CLI_DISABLE_AUTO_UPDATE"); value != "true" {
 		t.Fatalf("AGY_CLI_DISABLE_AUTO_UPDATE = %q", value)
@@ -134,6 +138,7 @@ func Test_Fetch_removed_copy_is_missing_and_runs_nothing(t *testing.T) {
 	copy := fixture.writeCopy(t, "1.5.26")
 	provider, runner := fixture.provider(clirun.Result{Stdout: []byte(sampleUsage)}, "headroom providers login antigravity")
 	fetch(t, provider)
+	beforeRemove := len(runner.commands)
 	if err := os.Remove(filepath.Join(copy.Dir, providercli.PointerFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +147,8 @@ func Test_Fetch_removed_copy_is_missing_and_runs_nothing(t *testing.T) {
 	data := fetch(t, provider)
 
 	// Then
-	if len(runner.commands) != 1 || errorText(data) != notFoundMessage || data.Auth.SignInCommand != nil || data.ReauthCommand != nil {
-		t.Fatalf("runs %d error %q sign-in %v", len(runner.commands), errorText(data), data.Auth.SignInCommand)
+	if len(runner.commands) != beforeRemove || errorText(data) != notFoundMessage || data.Auth.SignInCommand != nil || data.ReauthCommand != nil {
+		t.Fatalf("runs %d (was %d) error %q sign-in %v", len(runner.commands), beforeRemove, errorText(data), data.Auth.SignInCommand)
 	}
 }
 

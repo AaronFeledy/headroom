@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
@@ -41,6 +42,8 @@ type Provider struct {
 	httpClient  *http.Client
 	usageURL    string
 	now         func() time.Time
+	billingMu   sync.Mutex
+	billing     billingCache
 }
 
 func NewProvider(opts Options) *Provider {
@@ -179,7 +182,9 @@ func (p *Provider) fetchUsage(ctx context.Context, data usage.UsageData, loaded 
 	if err != nil {
 		return responseChanged(data), nil
 	}
-	return data.WithBuckets(buckets), nil
+	data = data.WithBuckets(buckets)
+	p.attachConsoleBilling(ctx, &data, loaded)
+	return data, nil
 }
 
 func (p *Provider) send(ctx context.Context, creds credential) (*http.Response, error) {

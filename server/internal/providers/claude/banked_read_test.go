@@ -48,6 +48,8 @@ func Test_BankedMetadata_one_usage_request_carries_status(t *testing.T) {
 			}
 			profileCalls.Add(1)
 			writeResponse(t, w, `{"account":{"uuid":"22222222-2222-2222-2222-222222222222"},"organization":{"uuid":"11111111-1111-1111-1111-111111111111"}}`)
+		case "/api/oauth/organizations/11111111-1111-1111-1111-111111111111/prepaid/credits":
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected read path: %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -118,6 +120,8 @@ func Test_BankedMetadata_profile_plan_name_sets_subtitle(t *testing.T) {
 		case "/api/oauth/profile":
 			profileCalls.Add(1)
 			writeResponse(t, w, `{"account":{"uuid":"22222222-2222-2222-2222-222222222222"},"organization":{"uuid":"11111111-1111-1111-1111-111111111111","plan_display_name":"Ultra"}}`)
+		case "/api/oauth/organizations/11111111-1111-1111-1111-111111111111/prepaid/credits":
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected read path: %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -161,6 +165,8 @@ func Test_BankedMetadata_profile_without_plan_name_keeps_credential_label(t *tes
 			writeResponse(t, w, fixtureUsageWithStatus)
 		case "/api/oauth/profile":
 			writeResponse(t, w, `{"account":{"uuid":"22222222-2222-2222-2222-222222222222"},"organization":{"uuid":"11111111-1111-1111-1111-111111111111"}}`)
+		case "/api/oauth/organizations/11111111-1111-1111-1111-111111111111/prepaid/credits":
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected read path: %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -200,6 +206,8 @@ func Test_BankedMetadata_profile_unusable_plan_name_keeps_credential_label(t *te
 					writeResponse(t, w, fixtureUsageWithStatus)
 				case "/api/oauth/profile":
 					writeResponse(t, w, `{"account":{"uuid":"22222222-2222-2222-2222-222222222222"},"organization":{"uuid":"11111111-1111-1111-1111-111111111111","plan_display_name":`+tc.planJSON+`}}`)
+				case "/api/oauth/organizations/11111111-1111-1111-1111-111111111111/prepaid/credits":
+					w.WriteHeader(http.StatusNotFound)
 				default:
 					t.Errorf("unexpected read path: %s", r.URL.Path)
 					w.WriteHeader(404)

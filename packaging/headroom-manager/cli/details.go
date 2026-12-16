@@ -15,6 +15,7 @@ type UsageDetails struct {
 	CreditGrants   *CreditGrantDetails
 	ResetInventory *ResetInventoryDetails
 	ProductUsage   *ProductUsageDetails
+	Credits        *CreditBalanceDetails
 }
 
 type Observation struct {
@@ -116,6 +117,16 @@ type ProductUsageItem struct {
 	ReportedPercent *float64 `json:"reported_percent"`
 }
 
+type CreditBalanceDetails struct {
+	Observation
+	Unit         string   `json:"unit"`
+	Label        *string  `json:"label"`
+	Remaining    *float64 `json:"remaining"`
+	Unlimited    *bool    `json:"unlimited"`
+	LimitReached *bool    `json:"limit_reached"`
+	DetailText   *string  `json:"detail_text"`
+}
+
 func optionalDetail[T any](data []byte) *T {
 	var value *T
 	if json.Unmarshal(data, &value) != nil {
@@ -139,6 +150,7 @@ func (details *UsageDetails) UnmarshalJSON(data []byte) error {
 	details.CreditGrants = optionalDetail[CreditGrantDetails](fields["credit_grants"])
 	details.ResetInventory = optionalDetail[ResetInventoryDetails](fields["reset_inventory"])
 	details.ProductUsage = optionalDetail[ProductUsageDetails](fields["product_usage"])
+	details.Credits = optionalDetail[CreditBalanceDetails](fields["credits"])
 	if details.Finances != nil && len(details.Finances.Items) > 64 {
 		details.Finances = nil
 	}

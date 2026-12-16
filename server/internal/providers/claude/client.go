@@ -133,7 +133,7 @@ func (c *Client) Fetch(ctx context.Context) (result usage.UsageData, fetchErr er
 		}
 		creds = ready
 		epoch = usage.CredentialEpoch(c.name, creds.path, fmt.Sprint(creds.source), creds.accessToken)
-		data, bank, statusErr, err := c.fetchUsage(ctx, creds)
+		data, bank, canFetchPrepaid, statusErr, err := c.fetchUsage(ctx, creds)
 		if err != nil {
 			var typed *usage.FetchFailure
 			if errors.As(err, &typed) {
@@ -144,6 +144,7 @@ func (c *Client) Fetch(ctx context.Context) (result usage.UsageData, fetchErr er
 		if statusErr == nil {
 			authExpired = false
 			c.attachResetCredits(ctx, creds, &data, bank)
+			c.attachPrepaidCredits(ctx, creds, &data, canFetchPrepaid)
 			c.applyPlanSubtitle(ctx, creds, &data)
 			failure = data.FetchFailure
 			// A canceled bank attachment has no trustworthy reset binding.
