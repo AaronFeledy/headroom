@@ -19,6 +19,7 @@ type modernFixture struct {
 	sand    string
 	grants  string
 	balance string
+	prepaid string
 }
 
 func modernClient(t *testing.T, fixture modernFixture) *Client {
@@ -40,6 +41,8 @@ func modernClient(t *testing.T, fixture modernFixture) *Client {
 			body = fixture.grants
 		case grantBalancePath:
 			body = fixture.balance
+		case prepaidBillingPath:
+			body = fixture.prepaid
 		case authMePath:
 			method = http.MethodGet
 		default:

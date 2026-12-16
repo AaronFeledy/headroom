@@ -502,6 +502,10 @@ percent meters and reset actions. Its sections are:
 - `product_usage`: provider-reported percentage breakdown, optionally linked by
   `parent_bucket_id`. These are not independent quotas and must not be summed
   into a new usage meter.
+- `credits` (omitted when absent): non-monetary provider credit balances (such
+  as ChatGPT/Codex credits and Antigravity AI credits) with `unit`, `label`,
+  `remaining`, `unlimited`, `limit_reached`, and optional `detail_text`, kept
+  separate from monetary `finances`.
 
 Sections (each quota row for `quotas`) carry `state`: `ok`, `stale`, `unknown`,
 or `unsupported`, plus nullable `observed_at`. Stale data retains its original

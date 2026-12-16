@@ -78,6 +78,16 @@ func (d *UsageDetails) Clone() *UsageDetails {
 		products.Items = slices.Clone(d.ProductUsage.Items)
 		cloned.ProductUsage = &products
 	}
+	if d.Credits != nil {
+		credits := *d.Credits
+		credits.ObservedAt = cloneDetailValue(d.Credits.ObservedAt)
+		credits.Label = cloneDetailValue(d.Credits.Label)
+		credits.Remaining = cloneDetailValue(d.Credits.Remaining)
+		credits.Unlimited = cloneDetailValue(d.Credits.Unlimited)
+		credits.LimitReached = cloneDetailValue(d.Credits.LimitReached)
+		credits.DetailText = cloneDetailValue(d.Credits.DetailText)
+		cloned.Credits = &credits
+	}
 	return &cloned
 }
 
@@ -88,7 +98,7 @@ func cloneDetailScope(scope *UsageScope) *UsageScope {
 	return &UsageScope{Kind: scope.Kind, SharedPool: cloneDetailValue(scope.SharedPool)}
 }
 
-func cloneDetailValue[T string | bool | int64 | time.Time](value *T) *T {
+func cloneDetailValue[T string | bool | int64 | float64 | time.Time](value *T) *T {
 	if value == nil {
 		return nil
 	}

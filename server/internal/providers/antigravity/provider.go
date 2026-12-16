@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/clirun"
@@ -53,12 +54,16 @@ type Options struct {
 	Search            providercli.Search
 	CopySignInCommand string
 	Run               clirun.Runner
+	Now               func() time.Time
 }
 
 type Provider struct {
 	search            providercli.Search
 	copySignInCommand string
 	run               clirun.Runner
+	now               func() time.Time
+	creditsMu         sync.Mutex
+	credits           creditsCache
 }
 
 func NewProvider(opts Options) *Provider {
@@ -91,7 +96,11 @@ func NewProvider(opts Options) *Provider {
 	if run == nil {
 		run = clirun.Run
 	}
-	return &Provider{search: search, copySignInCommand: opts.CopySignInCommand, run: run}
+	now := opts.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	return &Provider{search: search, copySignInCommand: opts.CopySignInCommand, run: run, now: now}
 }
 
 // CLIStatus reports which agy the provider would run and where Headroom's
@@ -166,10 +175,16 @@ func (p *Provider) Fetch(ctx context.Context) (result usage.UsageData, fetchErr 
 	if err != nil {
 		return ranFailed(data, changedMessage), nil
 	}
-	return data.WithBuckets(buckets), nil
+	data = data.WithBuckets(buckets)
+	p.attachCredits(ctx, found.Path, &data)
+	return data, nil
 }
 
 func (p *Provider) runUsage(ctx context.Context, binary string) (clirun.Result, error) {
+	return p.runCLI(ctx, binary, []string{"usage", "--json"}, runTimeout)
+}
+
+func (p *Provider) runCLI(ctx context.Context, binary string, args []string, timeout time.Duration) (clirun.Result, error) {
 	set := []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true", "NO_COLOR=1"}
 	shim, browser, err := browserShim()
 	if err != nil {
@@ -186,9 +201,9 @@ func (p *Provider) runUsage(ctx context.Context, binary string) (clirun.Result, 
 	}
 	return p.run(ctx, clirun.Command{
 		Path:    binary,
-		Args:    []string{"usage", "--json"},
+		Args:    args,
 		Env:     clirun.Env(os.Environ(), nil, set...),
-		Timeout: runTimeout,
+		Timeout: timeout,
 	})
 }
 

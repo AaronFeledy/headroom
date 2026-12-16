@@ -86,8 +86,12 @@ func renderWithWidth(providers []Provider, now time.Time, color bool, warnings m
 			output.WriteString("  No usage meters.\n")
 		}
 		detailsRendered, detailsPlain := renderDetailsWithPlain(provider.UsageDetails, wrapWidth)
+		hasRichCredits := provider.UsageDetails != nil && creditBalanceRenderable(provider.UsageDetails.Credits)
 		for _, bucket := range provider.Buckets {
 			if statusOnly(bucket) {
+				if bucket.ID == "credits" && hasRichCredits {
+					continue
+				}
 				fmt.Fprintf(&output, "  %s", terminalText(bucket.Label))
 				if bucket.StatusText != nil {
 					fmt.Fprintf(&output, ": %s", terminalText(*bucket.StatusText))

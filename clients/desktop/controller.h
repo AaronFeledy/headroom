@@ -19,6 +19,7 @@
 #include "tlsproof.h"
 #include "resetpolicy.h"
 #include "reminders.h"
+#include "credittracker.h"
 #include "trayvisual.h"
 #include "toolinstall.h"
 
@@ -132,6 +133,9 @@ public:
     Q_INVOKABLE bool isPercent(const QVariantMap &bucket) const;
     Q_INVOKABLE QStringList detailRows(const QVariantMap &provider) const;
     Q_INVOKABLE QStringList detailSummary(const QVariantMap &provider) const;
+    Q_INVOKABLE QVariantMap creditInfo(const QVariantMap &provider) const;
+    Q_INVOKABLE QVariantMap claimCreditDelta(const QString &provider);
+    Q_INVOKABLE QVariantMap pendingCreditDelta(const QString &provider) const;
     Q_INVOKABLE QVariantList notches(const QString &provider, const QVariantMap &bucket) const;
     Q_INVOKABLE QVariantMap pacing(const QString &provider, const QVariantMap &bucket) const;
     Q_INVOKABLE QString countdown(const QString &timestamp) const;
@@ -173,6 +177,7 @@ signals:
     void retrySecondsChanged();
     void providerTermsRequired(const QString &id, const QVariantMap &terms);
     void providerCliInstallChanged();
+    void creditDeltasChanged();
 protected:
     void acceptSnapshot(const QVariantList &providers);
     bool acceptProviderDirectory(const QJsonObject &reply);
@@ -260,11 +265,14 @@ private:
     QNetworkRequest resetRouteRequest(const QString &provider, const QString &route) const;
     void cancelAutomationRequest();
     void finishAutomationRequest(QNetworkReply *reply, bool arming, const QString &provider);
+    QString creditConnectionScope() const;
     Notifications m_notificationCenter;
     QStringList m_order;
     SettingsService m_settingsService;
     Reminders m_reminders;
     QString m_reminderError;
+    CreditTracker m_creditTracker;
+    QString m_creditTrackerError;
     QString m_mode = "remote", m_url, m_token, m_sshUrl, m_message;
     ConnectionStatus m_status = ConnectionStatus::Setup;
     Request m_request = Request::None;

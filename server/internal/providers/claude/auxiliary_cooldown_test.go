@@ -98,6 +98,8 @@ func Test_BankedMetadata_failed_profile_lookup_backs_off_and_recovers(t *testing
 				return
 			}
 			writeResponse(t, w, `{"account":{"uuid":"22222222-2222-2222-2222-222222222222"},"organization":{"uuid":"11111111-1111-1111-1111-111111111111"}}`)
+		case "/api/oauth/organizations/11111111-1111-1111-1111-111111111111/prepaid/credits":
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Error("unexpected request")
 			w.WriteHeader(400)

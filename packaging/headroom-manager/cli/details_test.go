@@ -169,3 +169,36 @@ func TestOnceAndJSONReadSyntheticHTTPWithoutLosingFields(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderCreditBalanceDeduplicatesStatusBucket(t *testing.T) {
+	status := "56,222.03 credits left"
+	measurement := "status"
+	label := "Credits"
+	remaining := 56222.0312
+	unlimited := false
+	detail := "~120–240 local msgs"
+	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	out := render([]Provider{{
+		ProviderName: "Codex",
+		Buckets: []Bucket{
+			{ID: "credits", Label: "Credits", Measurement: &measurement, StatusText: &status},
+			{ID: "session", Label: "5-Hour", Utilization: 12},
+		},
+		UsageDetails: &UsageDetails{
+			Credits: &CreditBalanceDetails{
+				Observation: Observation{State: "ok", ObservedAt: &now},
+				Unit:        "credits",
+				Label:       &label,
+				Remaining:   &remaining,
+				Unlimited:   &unlimited,
+				DetailText:  &detail,
+			},
+		},
+	}}, now, false, map[string]warningState{})
+	if !strings.Contains(out, "Credits: 56,222.03 remaining · ~120–240 local msgs") {
+		t.Fatalf("missing rich credits line:\n%s", out)
+	}
+	if strings.Contains(out, "56,222.03 credits left") {
+		t.Fatalf("duplicate status bucket rendered:\n%s", out)
+	}
+}

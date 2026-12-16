@@ -191,3 +191,54 @@ func TestWeeklyAndThirtyDaysPreserveWeeklyOnlyHeader(t *testing.T) {
 		t.Fatalf("%+v %v", data, err)
 	}
 }
+
+func TestParseUsagePopulatesStructuredCreditsDetails(t *testing.T) {
+	data, err := parseUsage([]byte(`{
+		"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000}},
+		"credits":{
+			"has_credits":true,
+			"unlimited":false,
+			"overage_limit_reached":true,
+			"balance":"56222.0312345678",
+			"approx_local_messages":[120,240],
+			"approx_cloud_messages":[30,60]
+		}
+	}`), baseUsage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.UsageDetails == nil || data.UsageDetails.Credits == nil {
+		t.Fatalf("UsageDetails.Credits = nil")
+	}
+	c := data.UsageDetails.Credits
+	if c.Unit != "credits" || c.Remaining == nil || *c.Remaining < 56222.03 || *c.Remaining > 56222.04 {
+		t.Fatalf("Credits = %+v", c)
+	}
+	if c.Unlimited == nil || *c.Unlimited || c.LimitReached == nil || !*c.LimitReached {
+		t.Fatalf("Unlimited/LimitReached = %+v", c)
+	}
+	if c.DetailText == nil || *c.DetailText != "Limit reached · ~120–240 local msgs · ~30–60 cloud msgs" {
+		t.Fatalf("DetailText = %v", c.DetailText)
+	}
+	if len(data.Buckets) != 2 || data.Buckets[1].ID != "credits" || *data.Buckets[1].StatusText != "56,222.03 credits left" {
+		t.Fatalf("Buckets = %+v", data.Buckets)
+	}
+}
+
+func TestParseUsageHandlesUnlimitedAndKnownZeroCredits(t *testing.T) {
+	unlimited, err := parseUsage([]byte(`{"rate_limit":{"primary_window":{"used_percent":5}},"credits":{"has_credits":true,"unlimited":true}}`), baseUsage())
+	if err != nil || unlimited.UsageDetails == nil || unlimited.UsageDetails.Credits == nil || !*unlimited.UsageDetails.Credits.Unlimited {
+		t.Fatalf("unlimited = %+v err = %v", unlimited, err)
+	}
+	if len(unlimited.Buckets) != 2 || *unlimited.Buckets[1].StatusText != "Unlimited credits" {
+		t.Fatalf("unlimited buckets = %+v", unlimited.Buckets)
+	}
+
+	zero, err := parseUsage([]byte(`{"rate_limit":{"primary_window":{"used_percent":5}},"credits":{"has_credits":false,"balance":"0"}}`), baseUsage())
+	if err != nil || zero.UsageDetails == nil || zero.UsageDetails.Credits == nil || zero.UsageDetails.Credits.Remaining == nil || *zero.UsageDetails.Credits.Remaining != 0 {
+		t.Fatalf("zero = %+v err = %v", zero, err)
+	}
+	if len(zero.Buckets) != 1 {
+		t.Fatalf("zero credits should not emit status bucket: %+v", zero.Buckets)
+	}
+}

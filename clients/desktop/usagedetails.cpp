@@ -26,6 +26,41 @@ QJsonValue integer(const QJsonValue &v) {
     return !v.isDouble() || !std::isfinite(n) || n < 0 || n > 9007199254740991.0 || std::floor(n) != n
         ? nullValue : v;
 }
+QJsonValue detailText(const QJsonValue &v) {
+    if (!v.isString()) return nullValue;
+    const QString s = v.toString().trimmed();
+    static const QRegularExpression unsafe(QStringLiteral("[<>@:/\\\\\\x{0000}-\\x{001f}\\x{007f}-\\x{009f}\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}]|[0-9a-fA-F]{32}"));
+    return s.isEmpty() || s.size() > 160 || unsafe.match(s).hasMatch() ? nullValue : QJsonValue(s);
+}
+QJsonValue nonNegativeNumber(const QJsonValue &v) {
+    const double n = v.toDouble(-1);
+    return !v.isDouble() || !std::isfinite(n) || n < 0 || n > 9007199254740991.0 ? nullValue : v;
+}
+QJsonValue unitToken(const QJsonValue &v) {
+    if (!v.isString()) return nullValue;
+    const QString s = v.toString().trimmed();
+    static const QRegularExpression valid(QStringLiteral("^[a-z0-9_]{1,32}$"));
+    return valid.match(s).hasMatch() ? QJsonValue(s) : nullValue;
+}
+QString addCommas(const QString &digits) {
+    if (digits.size() <= 3) return digits;
+    QString out;
+    out.reserve(digits.size() + (digits.size() - 1) / 3);
+    int rem = digits.size() % 3;
+    if (rem == 0) rem = 3;
+    out.append(digits.left(rem));
+    for (int i = rem; i < digits.size(); i += 3) {
+        out.append(QLatin1Char(','));
+        out.append(digits.mid(i, 3));
+    }
+    return out;
+}
+QString unitDisplayLabel(const QString &unit, const QString &labelText) {
+    if (unit == QStringLiteral("ai_credits")) return QStringLiteral("AI credits");
+    if (unit == QStringLiteral("credits")) return QStringLiteral("credits");
+    if (!labelText.isEmpty()) return labelText.toLower();
+    return QStringLiteral("credits");
+}
 QJsonValue boolean(const QJsonValue &v) { return v.isBool() ? v : nullValue; }
 QJsonValue scope(const QJsonValue &v) {
     if (!v.isObject()) return nullValue;
@@ -121,6 +156,22 @@ QJsonValue Usage::normalizeDetails(const QJsonValue &value) {
         }
         out[key] = section;
     }
+    if (input.contains(QStringLiteral("credits"))) {
+        const auto raw = input["credits"].toObject();
+        auto section = observation(input["credits"]);
+        if (section.isEmpty()) {
+            out["credits"] = nullValue;
+        } else {
+            const auto unit = unitToken(raw["unit"]);
+            section["unit"] = unit.isNull() ? QJsonValue(QStringLiteral("credits")) : unit;
+            section["label"] = label(raw["label"]);
+            section["remaining"] = nonNegativeNumber(raw["remaining"]);
+            section["unlimited"] = boolean(raw["unlimited"]);
+            section["limit_reached"] = boolean(raw["limit_reached"]);
+            section["detail_text"] = detailText(raw["detail_text"]);
+            out["credits"] = section;
+        }
+    }
     return out;
 }
 
@@ -174,6 +225,22 @@ QStringList Usage::detailRows(const QVariantMap &provider, const QDateTime &now)
         if (!date(r["resets_at"]).isEmpty()) facts << "Period ends " + date(r["resets_at"]);
         add(finances, facts.join(" · "), r);
     }
+    const auto credits = details["credits"].toMap();
+    if (known(credits)) {
+        const bool unlimited = credits["unlimited"].toBool();
+        const bool hasRemaining = !credits["remaining"].isNull();
+        const double remaining = hasRemaining ? credits["remaining"].toDouble() : 0.0;
+        if (unlimited || (hasRemaining && remaining > 0.0)) {
+            const QString heading = credits["label"].toString().isEmpty() ? QStringLiteral("Credits") : credits["label"].toString();
+            QStringList facts;
+            facts << (unlimited ? heading + QStringLiteral(": Unlimited")
+                                : heading + QStringLiteral(": ") + Usage::formatCreditNumber(remaining) + QStringLiteral(" remaining"));
+            if (credits["limit_reached"].toBool()) facts << QStringLiteral("Overage limit reached");
+            const QString extra = credits["detail_text"].toString();
+            if (!extra.isEmpty()) facts << extra;
+            add(credits, facts.join(QStringLiteral(" · ")));
+        }
+    }
     const auto grants = details["credit_grants"].toMap();
     for (const auto &v : grants["items"].toList()) {
         const auto r = v.toMap();
@@ -211,4 +278,177 @@ QStringList Usage::detailRows(const QVariantMap &provider, const QDateTime &now)
             + QString::number(r["reported_percent"].toDouble(), 'g', 6) + "% (not a quota)");
     }
     return rows;
+}
+
+QString Usage::formatCreditNumber(double value) {
+    if (!std::isfinite(value)) return QStringLiteral("0");
+    const double absVal = std::abs(value);
+    const double rounded = std::round(absVal * 100.0) / 100.0;
+    if (rounded == 0.0) return QStringLiteral("0");
+    QString raw = QString::number(rounded, 'f', 2);
+    while (raw.endsWith(QLatin1Char('0'))) raw.chop(1);
+    if (raw.endsWith(QLatin1Char('.'))) raw.chop(1);
+    const int dot = raw.indexOf(QLatin1Char('.'));
+    if (dot < 0) return addCommas(raw);
+    return addCommas(raw.left(dot)) + raw.mid(dot);
+}
+
+QString Usage::formatUsdMinor(qint64 cents) {
+    const qint64 absCents = cents < 0 ? -cents : cents;
+    const QString whole = addCommas(QString::number(absCents / 100));
+    return QStringLiteral("$%1.%2").arg(whole).arg(absCents % 100, 2, 10, QLatin1Char('0'));
+}
+
+QString Usage::formatCreditDelta(double delta, const QString &kind) {
+    if (!std::isfinite(delta)) return {};
+    const QString sign = delta > 0 ? QStringLiteral("+") : QStringLiteral("\u2212");
+    if (kind == QStringLiteral("usd")) {
+        const qint64 cents = std::llround(std::abs(delta));
+        if (cents <= 0) return {};
+        return sign + formatUsdMinor(cents);
+    }
+    const double rounded = std::round(std::abs(delta) * 100.0) / 100.0;
+    if (rounded < 0.01) return {};
+    return sign + formatCreditNumber(rounded);
+}
+
+QVariantMap Usage::creditInfo(const QVariantMap &provider) {
+    QVariantMap empty{{QStringLiteral("known"), false}, {QStringLiteral("visible"), false}};
+    if (!provider[QStringLiteral("error")].isNull() || !provider[QStringLiteral("is_success")].toBool()) return empty;
+    const bool providerStale = provider[QStringLiteral("stale")].toBool();
+    const auto details = provider[QStringLiteral("usage_details")].toMap();
+
+    // 1. Structured non-USD credit balances (e.g. ChatGPT/Codex credits, Antigravity AI credits).
+    const auto credits = details[QStringLiteral("credits")].toMap();
+    if (known(credits)) {
+        const bool unlimited = credits[QStringLiteral("unlimited")].toBool();
+        const bool hasRemaining = !credits[QStringLiteral("remaining")].isNull();
+        const double remaining = hasRemaining ? credits[QStringLiteral("remaining")].toDouble() : 0.0;
+        if (unlimited || hasRemaining) {
+            const bool stale = providerStale || credits[QStringLiteral("state")] == QStringLiteral("stale");
+            const bool limitReached = credits[QStringLiteral("limit_reached")].toBool();
+            const QString unit = credits[QStringLiteral("unit")].toString().isEmpty()
+                ? QStringLiteral("credits") : credits[QStringLiteral("unit")].toString();
+            const QString heading = credits[QStringLiteral("label")].toString().isEmpty()
+                ? QStringLiteral("Credits") : credits[QStringLiteral("label")].toString();
+            const QString valueText = unlimited ? QStringLiteral("Unlimited") : formatCreditNumber(remaining);
+            const QString unitText = unlimited ? QStringLiteral("credits") : unitDisplayLabel(unit, heading);
+            QStringList tip;
+            if (unlimited) tip << (heading + QStringLiteral(": Unlimited"));
+            else tip << (heading + QStringLiteral(": ") + valueText + QLatin1Char(' ') + unitText + QStringLiteral(" left"));
+            if (limitReached) tip << QStringLiteral("Overage limit reached");
+            const QString detail = credits[QStringLiteral("detail_text")].toString();
+            if (!detail.isEmpty()) tip << detail;
+            if (stale) {
+                const QString observed = date(credits[QStringLiteral("observed_at")]);
+                tip << (observed.isEmpty() ? QStringLiteral("Previously reported") : QStringLiteral("Previously reported · ") + observed);
+            }
+            return {
+                {QStringLiteral("known"), true},
+                {QStringLiteral("visible"), unlimited || remaining > 0.0},
+                {QStringLiteral("kind"), QStringLiteral("credits")},
+                {QStringLiteral("unit"), unit},
+                {QStringLiteral("label"), heading},
+                {QStringLiteral("amount"), remaining},
+                {QStringLiteral("unlimited"), unlimited},
+                {QStringLiteral("limitReached"), limitReached},
+                {QStringLiteral("stale"), stale},
+                {QStringLiteral("valueText"), valueText},
+                {QStringLiteral("unitText"), unitText},
+                {QStringLiteral("tooltip"), tip.join(QLatin1Char('\n'))},
+                {QStringLiteral("source"), QStringLiteral("details_credits")},
+            };
+        }
+    }
+
+    // 2. Structured USD prepaid credit balances (Claude, Grok, Cursor, OpenCode Go, Muse).
+    const auto finances = details[QStringLiteral("finances")].toMap();
+    if (known(finances)) {
+        for (const auto &value : finances[QStringLiteral("items")].toList()) {
+            const auto item = value.toMap();
+            if (item[QStringLiteral("prepaid_remaining_minor")].isNull()) continue;
+            const qint64 cents = item[QStringLiteral("prepaid_remaining_minor")].toLongLong();
+            const bool stale = providerStale || finances[QStringLiteral("state")] == QStringLiteral("stale");
+            const QString valueText = formatUsdMinor(cents);
+            QStringList tip;
+            QString head = QStringLiteral("Prepaid credits: ") + valueText + QStringLiteral(" USD");
+            if (item[QStringLiteral("scope")].toMap()[QStringLiteral("kind")] == QStringLiteral("team"))
+                head += QStringLiteral(" (team)");
+            tip << head;
+            if (!item[QStringLiteral("auto_top_up_enabled")].isNull())
+                tip << (item[QStringLiteral("auto_top_up_enabled")].toBool() ? QStringLiteral("Auto top-up enabled") : QStringLiteral("Auto top-up off"));
+            if (stale) {
+                const QString observed = date(finances[QStringLiteral("observed_at")]);
+                tip << (observed.isEmpty() ? QStringLiteral("Previously reported") : QStringLiteral("Previously reported · ") + observed);
+            }
+            return {
+                {QStringLiteral("known"), true},
+                {QStringLiteral("visible"), cents > 0},
+                {QStringLiteral("kind"), QStringLiteral("usd")},
+                {QStringLiteral("unit"), QStringLiteral("USD")},
+                {QStringLiteral("label"), QStringLiteral("Credits")},
+                {QStringLiteral("amount"), static_cast<double>(cents)},
+                {QStringLiteral("unlimited"), false},
+                {QStringLiteral("limitReached"), false},
+                {QStringLiteral("stale"), stale},
+                {QStringLiteral("valueText"), valueText},
+                {QStringLiteral("unitText"), QStringLiteral("credits")},
+                {QStringLiteral("tooltip"), tip.join(QLatin1Char('\n'))},
+                {QStringLiteral("source"), QStringLiteral("details_finances")},
+            };
+        }
+    }
+
+    // 3. Legacy fallback for older servers emitting a status-only "credits" bucket.
+    for (const auto &value : provider[QStringLiteral("buckets")].toList()) {
+        const auto bucket = value.toMap();
+        if (bucket[QStringLiteral("id")] != QStringLiteral("credits") || Usage::isPercent(bucket)) continue;
+        const QString status = bucket[QStringLiteral("status_text")].toString().trimmed();
+        if (status.compare(QStringLiteral("Unlimited credits"), Qt::CaseInsensitive) == 0) {
+            return {
+                {QStringLiteral("known"), true},
+                {QStringLiteral("visible"), true},
+                {QStringLiteral("kind"), QStringLiteral("credits")},
+                {QStringLiteral("unit"), QStringLiteral("credits")},
+                {QStringLiteral("label"), QStringLiteral("Credits")},
+                {QStringLiteral("amount"), 0.0},
+                {QStringLiteral("unlimited"), true},
+                {QStringLiteral("limitReached"), false},
+                {QStringLiteral("stale"), providerStale},
+                {QStringLiteral("valueText"), QStringLiteral("Unlimited")},
+                {QStringLiteral("unitText"), QStringLiteral("credits")},
+                {QStringLiteral("tooltip"), QStringLiteral("Credits: Unlimited")},
+                {QStringLiteral("source"), QStringLiteral("legacy_bucket")},
+            };
+        }
+        static const QRegularExpression legacyPattern(QStringLiteral("^([0-9][0-9,]*(?:\\.[0-9]+)?)\\s+credits\\s+left$"), QRegularExpression::CaseInsensitiveOption);
+        const auto match = legacyPattern.match(status);
+        if (!match.hasMatch()) continue;
+        QString num = match.captured(1);
+        num.remove(QLatin1Char(','));
+        bool ok = false;
+        const double amount = num.toDouble(&ok);
+        if (!ok || !std::isfinite(amount) || amount < 0.0 || amount > 9007199254740991.0) continue;
+        const QString valueText = formatCreditNumber(amount);
+        QStringList tip{QStringLiteral("Credits: ") + valueText + QStringLiteral(" credits left")};
+        const QString detail = bucket[QStringLiteral("detail_text")].toString().trimmed();
+        if (!detail.isEmpty()) tip << detail;
+        return {
+            {QStringLiteral("known"), true},
+            {QStringLiteral("visible"), amount > 0.0},
+            {QStringLiteral("kind"), QStringLiteral("credits")},
+            {QStringLiteral("unit"), QStringLiteral("credits")},
+            {QStringLiteral("label"), QStringLiteral("Credits")},
+            {QStringLiteral("amount"), amount},
+            {QStringLiteral("unlimited"), false},
+            {QStringLiteral("limitReached"), false},
+            {QStringLiteral("stale"), providerStale},
+            {QStringLiteral("valueText"), valueText},
+            {QStringLiteral("unitText"), QStringLiteral("credits")},
+            {QStringLiteral("tooltip"), tip.join(QLatin1Char('\n'))},
+            {QStringLiteral("source"), QStringLiteral("legacy_bucket")},
+        };
+    }
+
+    return empty;
 }

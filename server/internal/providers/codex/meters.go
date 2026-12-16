@@ -1,7 +1,10 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,19 +31,124 @@ var decimalBalance = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 var meterName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}$`)
 var separators = regexp.MustCompile(`[^a-z0-9]+`)
 
-func (r whamResponse) optionalMeters(room int) []usage.Bucket {
-	var meters []usage.Bucket
-	var credits struct {
-		Balance    string `json:"balance"`
-		HasCredits bool   `json:"has_credits"`
-		Unlimited  bool   `json:"unlimited"`
+type whamCredits struct {
+	Balance             string  `json:"balance"`
+	HasCredits          bool    `json:"has_credits"`
+	Unlimited           bool    `json:"unlimited"`
+	OverageLimitReached *bool   `json:"overage_limit_reached"`
+	ApproxLocalMessages []int64 `json:"approx_local_messages"`
+	ApproxCloudMessages []int64 `json:"approx_cloud_messages"`
+}
+
+func (r whamResponse) parseCredits(observed time.Time) (*usage.CreditBalanceDetails, *usage.Bucket) {
+	trimmed := bytes.TrimSpace(r.Credits)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
 	}
-	if json.Unmarshal(r.Credits, &credits) == nil && !credits.Unlimited && len(credits.Balance) <= 32 && decimalBalance.MatchString(credits.Balance) {
+	var credits whamCredits
+	if json.Unmarshal(trimmed, &credits) != nil {
+		return nil, nil
+	}
+	var remaining *float64
+	hasValidBalance := len(credits.Balance) <= 32 && decimalBalance.MatchString(credits.Balance)
+	if hasValidBalance {
 		balance, err := strconv.ParseFloat(credits.Balance, 64)
-		if err == nil && balance <= float64(usage.MaxSafeInteger) && (credits.HasCredits || balance > 0) {
-			text := strconv.FormatFloat(balance, 'f', -1, 64) + " credits left"
-			meters = append(meters, usage.Bucket{ID: usage.BucketCredits, Label: "Credits", Measurement: usage.MeasurementStatus, StatusText: &text})
+		if err == nil && !math.IsNaN(balance) && !math.IsInf(balance, 0) && balance >= 0 && balance <= float64(usage.MaxSafeInteger) {
+			remaining = &balance
 		}
+	}
+	if !credits.Unlimited && remaining == nil {
+		return nil, nil
+	}
+	label := "Credits"
+	unlimited := credits.Unlimited
+	obs := observed.UTC()
+	detailText := formatCreditDetailText(credits)
+	details := &usage.CreditBalanceDetails{
+		Observation:  usage.Observation{State: usage.DetailOK, ObservedAt: &obs},
+		Unit:         "credits",
+		Label:        &label,
+		Remaining:    remaining,
+		Unlimited:    &unlimited,
+		LimitReached: credits.OverageLimitReached,
+		DetailText:   detailText,
+	}
+	var text string
+	switch {
+	case credits.Unlimited:
+		text = "Unlimited credits"
+	case credits.HasCredits || *remaining > 0:
+		text = formatCreditNumber(*remaining) + " credits left"
+	default:
+		return details, nil
+	}
+	return details, &usage.Bucket{ID: usage.BucketCredits, Label: "Credits", Measurement: usage.MeasurementStatus, StatusText: &text, DetailText: detailText}
+}
+
+func formatCreditNumber(value float64) string {
+	rounded := math.Round(value*100) / 100
+	if rounded == 0 {
+		return "0"
+	}
+	raw := strconv.FormatFloat(rounded, 'f', -1, 64)
+	intPart, fracPart, hasFrac := strings.Cut(raw, ".")
+	if len(intPart) > 3 {
+		var b strings.Builder
+		b.Grow(len(intPart) + (len(intPart)-1)/3 + len(fracPart) + 1)
+		rem := len(intPart) % 3
+		if rem == 0 {
+			rem = 3
+		}
+		b.WriteString(intPart[:rem])
+		for i := rem; i < len(intPart); i += 3 {
+			b.WriteByte(',')
+			b.WriteString(intPart[i : i+3])
+		}
+		if hasFrac {
+			b.WriteByte('.')
+			b.WriteString(fracPart)
+		}
+		return b.String()
+	}
+	return raw
+}
+
+func formatCreditDetailText(credits whamCredits) *string {
+	var parts []string
+	if credits.OverageLimitReached != nil && *credits.OverageLimitReached {
+		parts = append(parts, "Limit reached")
+	}
+	if r := formatMessageRange(credits.ApproxLocalMessages, "local"); r != "" {
+		parts = append(parts, r)
+	}
+	if r := formatMessageRange(credits.ApproxCloudMessages, "cloud"); r != "" {
+		parts = append(parts, r)
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	joined := strings.Join(parts, " · ")
+	return &joined
+}
+
+func formatMessageRange(values []int64, kind string) string {
+	if len(values) != 2 {
+		return ""
+	}
+	lo, hi := values[0], values[1]
+	if lo < 0 || hi < lo || hi == 0 || hi > usage.MaxSafeInteger {
+		return ""
+	}
+	if lo == hi {
+		return fmt.Sprintf("~%s %s msgs", formatCreditNumber(float64(lo)), kind)
+	}
+	return fmt.Sprintf("~%s–%s %s msgs", formatCreditNumber(float64(lo)), formatCreditNumber(float64(hi)), kind)
+}
+
+func (r whamResponse) optionalMeters(room int, creditBucket *usage.Bucket) []usage.Bucket {
+	var meters []usage.Bucket
+	if creditBucket != nil && room > 0 {
+		meters = append(meters, *creditBucket)
 	}
 
 	var limits []json.RawMessage

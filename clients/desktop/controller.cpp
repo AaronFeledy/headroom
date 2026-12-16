@@ -22,6 +22,10 @@ QString remindersPath(const QString &settingsPath) {
     const QFileInfo settings(settingsPath);
     return settings.absoluteDir().filePath(settings.completeBaseName() + QStringLiteral(".reminders.json"));
 }
+QString creditsPath(const QString &settingsPath) {
+    const QFileInfo settings(settingsPath);
+    return settings.absoluteDir().filePath(settings.completeBaseName() + QStringLiteral(".credits.json"));
+}
 // Diagnostics name extra accounts by their config id only; labels are user text.
 QString diagnosticRowName(const QVariantMap &row) {
     const auto account = row.value("account").toMap();
@@ -35,6 +39,7 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
                        bool startPolling, bool captureMode)
     : QObject(parent), m_settingsService(configPath, allowAutomaticMigration),
       m_reminders(remindersPath(m_settingsService.path())),
+      m_creditTracker(captureMode ? QString() : creditsPath(m_settingsService.path())),
       m_startPolling(startPolling), m_captureMode(captureMode), m_sshNetwork(sshOptions),
       m_server(std::move(serverOptions), this),
       m_credentials([&] {
@@ -94,10 +99,12 @@ Controller::Controller(const QString &configPath, QObject *parent, bool allowAut
             m_notificationCenter.observeServerEvents(replacement, notify, settings.unusedReminders);
         }
         m_notificationCenter.observeUsage(m_providers, false);
+        const bool creditsChanged = m_creditTracker.observeProviders(m_providers, creditConnectionScope());
         updateMeterStates();
         if (restoredVisibility) emit settingsChanged();
         emit providersChanged();
         emit changed();
+        if (creditsChanged) emit creditDeltasChanged();
         m_credentials.consider(m_providers);
     });
     connect(&m_server, &ManagedServer::available, this, [this] {
@@ -539,7 +546,13 @@ void Controller::acceptSnapshot(const QVariantList &providers) {
     // session supersedes.
     const auto restored = updateMeterStates();
     m_notificationCenter.observeUsage(m_providers, m_notifications, QDateTime::currentDateTimeUtc(), restored, muted);
+    const bool creditsChanged = m_creditTracker.observeProviders(m_providers, creditConnectionScope());
+    if (m_creditTracker.error() != m_creditTrackerError) {
+        m_creditTrackerError = m_creditTracker.error();
+        if (!m_creditTrackerError.isEmpty()) log(QStringLiteral("Credits"), m_creditTrackerError);
+    }
     emit providersChanged(); emit settingsChanged(); emit changed();
+    if (creditsChanged) emit creditDeltasChanged();
     m_credentials.consider(m_providers);
 }
 Controller::~Controller() {
@@ -812,6 +825,21 @@ QVariantMap Controller::concern(const QString &provider, const QVariantMap &buck
 bool Controller::isPercent(const QVariantMap &bucket) const { return Usage::isPercent(bucket); }
 QStringList Controller::detailRows(const QVariantMap &provider) const { return Usage::detailRows(provider); }
 QStringList Controller::detailSummary(const QVariantMap &provider) const { return Usage::detailSummary(provider); }
+QVariantMap Controller::creditInfo(const QVariantMap &provider) const { return Usage::creditInfo(provider); }
+QVariantMap Controller::claimCreditDelta(const QString &provider) {
+    if (m_captureMode) return {};
+    return m_creditTracker.claimDelta(provider);
+}
+QVariantMap Controller::pendingCreditDelta(const QString &provider) const {
+    return m_creditTracker.pendingDelta(provider);
+}
+QString Controller::creditConnectionScope() const {
+    if (m_mode == QStringLiteral("local")) return QStringLiteral("local");
+    if (m_mode == QStringLiteral("ssh")) return QStringLiteral("ssh:") + m_sshUrl.trimmed();
+    const QUrl parsed(m_url.trimmed());
+    if (!parsed.isValid() || parsed.host().isEmpty()) return QStringLiteral("remote:") + m_url.trimmed();
+    return QStringLiteral("remote:%1:%2%3").arg(parsed.host().toLower()).arg(parsed.port()).arg(parsed.path());
+}
 QString Controller::warningColor(int severity) const { return Usage::warningColor(Usage::WarningLevel(qBound(0, severity, 3))); }
 QSet<QString> Controller::updateMeterStates() {
     // Don't infer recovery from old usage readings during a connection outage.

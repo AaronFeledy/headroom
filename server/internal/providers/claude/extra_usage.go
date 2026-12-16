@@ -96,19 +96,112 @@ func (a spendAmount) matches(value *float64) bool {
 // The legacy credit fields alone do not establish a currency or scale.
 func (r usageResponse) extraSpend() *usage.FinancialDetails {
 	var spend struct {
-		Used  spendAmount `json:"used"`
-		Limit spendAmount `json:"limit"`
+		Used       spendAmount     `json:"used"`
+		Limit      spendAmount     `json:"limit"`
+		Balance    json.RawMessage `json:"balance"`
+		AutoReload json.RawMessage `json:"auto_reload"`
 	}
-	extra := r.ExtraUsage
-	if extra == nil || json.Unmarshal(r.Spend, &spend) != nil || !spend.Used.matches(extra.UsedCredits) {
+	if json.Unmarshal(r.Spend, &spend) != nil {
 		return nil
 	}
-	item := usage.FinancialItem{Currency: "USD", ExtraUsedMinor: spend.Used.Minor, ExtraEnabled: extra.IsEnabled}
-	if spend.Limit.matches(extra.MonthlyLimit) {
-		item.ExtraCapMinor = spend.Limit.Minor
+	var item usage.FinancialItem
+	hasData := false
+	extra := r.ExtraUsage
+	if extra != nil && spend.Used.matches(extra.UsedCredits) {
+		item.Currency = "USD"
+		item.ExtraUsedMinor = spend.Used.Minor
+		item.ExtraEnabled = extra.IsEnabled
+		if spend.Limit.matches(extra.MonthlyLimit) {
+			item.ExtraCapMinor = spend.Limit.Minor
+		}
+		hasData = true
+	}
+	if balCur, balMinor := parseSpendBalance(spend.Balance); balMinor != nil {
+		if item.Currency == "" || item.Currency == balCur {
+			item.Currency = balCur
+			item.PrepaidRemainingMinor = balMinor
+			hasData = true
+		}
+	}
+	if autoReload := parseSpendAutoReload(spend.AutoReload); autoReload != nil && hasData {
+		item.AutoTopUpEnabled = autoReload
+	}
+	if !hasData {
+		return nil
 	}
 	now := time.Now().UTC()
 	return &usage.FinancialDetails{Observation: usage.Observation{State: usage.DetailOK, ObservedAt: &now}, Items: []usage.FinancialItem{item}}
+}
+
+func parseSpendBalance(raw json.RawMessage) (string, *int64) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", nil
+	}
+	var direct spendAmount
+	if json.Unmarshal(raw, &direct) == nil {
+		if cur, minor := direct.currencyMinor(); minor != nil {
+			return cur, minor
+		}
+	}
+	var nested struct {
+		Credits *spendAmount `json:"credits"`
+		Money   *spendAmount `json:"money"`
+	}
+	if json.Unmarshal(raw, &nested) == nil {
+		for _, candidate := range []*spendAmount{nested.Credits, nested.Money} {
+			if candidate == nil {
+				continue
+			}
+			if cur, minor := candidate.currencyMinor(); minor != nil {
+				return cur, minor
+			}
+		}
+	}
+	return "", nil
+}
+
+// currencyMinor accepts only a valid currency code with two-digit minor units.
+func (a spendAmount) currencyMinor() (string, *int64) {
+	cur := validCurrencyCode(a.Currency)
+	if cur == "" || a.Exponent != 2 || a.Minor == nil || *a.Minor < 0 || *a.Minor > usage.MaxSafeInteger {
+		return "", nil
+	}
+	v := *a.Minor
+	return cur, &v
+}
+
+func parseSpendAutoReload(raw json.RawMessage) *bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var direct bool
+	if json.Unmarshal(raw, &direct) == nil {
+		return &direct
+	}
+	var obj struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && obj.Enabled != nil {
+		v := *obj.Enabled
+		return &v
+	}
+	return nil
+}
+
+func (r usageResponse) hasSpendPurchaseSignal() bool {
+	if len(r.Spend) == 0 {
+		return false
+	}
+	var spend struct {
+		CanPurchaseCredits *bool `json:"can_purchase_credits"`
+		Enabled            *bool `json:"enabled"`
+	}
+	if json.Unmarshal(r.Spend, &spend) != nil {
+		return false
+	}
+	return (spend.CanPurchaseCredits != nil && *spend.CanPurchaseCredits) || (spend.Enabled != nil && *spend.Enabled)
 }
 
 func usd(minor int64) string { return fmt.Sprintf("$%d.%02d", minor/100, minor%100) }

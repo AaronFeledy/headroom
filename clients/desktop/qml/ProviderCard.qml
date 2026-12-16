@@ -14,7 +14,11 @@ Rectangle {
     ListModel { id: meterModel }
     // Meters update in place by bucket id so bar animations survive polls.
     function syncMeters() {
-        const list = (provider && provider.buckets) ? provider.buckets : []
+        const raw = (provider && provider.buckets) ? provider.buckets : []
+        const info = backend.creditInfo(provider)
+        const list = info.visible === true
+            ? raw.filter(b => !(b.id === "credits" && !backend.isPercent(b)))
+            : raw
         const wanted = Object.create(null)
         for (let i = 0; i < list.length; ++i) wanted[list[i].id] = true
         for (let i = meterModel.count - 1; i >= 0; --i) {
@@ -89,6 +93,11 @@ Rectangle {
     readonly property bool managingReset: resetState.managing === true
     readonly property string usageUrl: name === "Claude" ? "https://claude.ai/settings/usage" : name === "Codex" ? "https://chatgpt.com/codex/settings/usage" : ""
     property var clock: backend.state
+    readonly property var creditInfo: {
+        card.provider; card.clock
+        return backend.creditInfo(card.provider)
+    }
+    readonly property bool hasCreditBadge: !card.failed && card.creditInfo.visible === true
     property var weeklyBucket: {
         for (let bucket of provider.buckets || []) if (bucket.id === "weekly") return bucket
         return null
@@ -323,7 +332,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignTop
                 columns: card.stacked ? 2 : 1
                 // A zero-size slot still receives spacing, so drop it with the control.
-                columnSpacing: resetSlot.shown ? 8 : 0; rowSpacing: resetSlot.shown ? 6 : 0
+                columnSpacing: headerExtras.shown ? 8 : 0; rowSpacing: headerExtras.shown ? 6 : 0
                 Item {
                     id: providerHeader
                     objectName: "providerHeader_" + card.name
@@ -387,18 +396,197 @@ Rectangle {
                     }
                 }
                 Item {
-                    id: resetSlot
-                    // Keep the loader alive at zero so its notification delta can float.
-                    // An empty slot stays on the right so that delta remains inside the card.
-                    readonly property bool shown: card.hasBankedResets || card.managingReset
+                    id: headerExtras
+                    readonly property bool shown: creditSlot.shown || resetSlot.shown
+                    Layout.fillWidth: false
                     Layout.alignment: card.stacked || !shown ? Qt.AlignRight | Qt.AlignVCenter : Qt.AlignLeft | Qt.AlignTop
-                    implicitWidth: shown ? resetControl.implicitWidth : 0
-                    implicitHeight: shown ? resetControl.implicitHeight : 0
-                    Loader {
-                        id: resetControl
-                        objectName: "bankedResetControl_" + card.name
-                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                        sourceComponent: bankedResetsControl
+                    implicitWidth: shown ? Math.min(headerExtrasColumn.implicitWidth, card.stacked ? 260 : 138) : 0
+                    implicitHeight: shown ? headerExtrasColumn.implicitHeight : 0
+                    ColumnLayout {
+                        id: headerExtrasColumn
+                        x: card.stacked || !headerExtras.shown ? parent.width - width : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: (creditSlot.shown && resetSlot.shown) ? 3 : 0
+                        Item {
+                            id: creditSlot
+                            objectName: "creditSlot_" + card.name
+                            // Keep the anchor alive at zero so a drop-to-zero delta can still float cleanly.
+                            readonly property bool shown: card.hasCreditBadge
+                            Layout.fillWidth: false
+                            Layout.alignment: card.stacked || !shown ? Qt.AlignRight | Qt.AlignVCenter : Qt.AlignLeft | Qt.AlignTop
+                            implicitWidth: shown ? creditReadout.width : 0
+                            implicitHeight: shown ? creditReadout.implicitHeight : 0
+                            Item {
+                                id: creditReadout
+                                objectName: "creditBadge_" + card.name
+                                visible: card.hasCreditBadge
+                                x: card.stacked || !creditSlot.shown ? parent.width - width : 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                readonly property bool limitReached: card.creditInfo.limitReached === true
+                                readonly property bool stale: card.creditInfo.stale === true
+                                readonly property color pulseColor: creditDelta.positive ? Theme.green : Theme.orange
+                                implicitWidth: creditRow.implicitWidth
+                                implicitHeight: creditRow.implicitHeight
+                                width: Math.min(implicitWidth, card.stacked ? 260 : 138)
+                                opacity: stale ? 0.68 : 1.0
+                                Rectangle {
+                                    id: creditPulse
+                                    objectName: "creditPulse_" + card.name
+                                    anchors.fill: parent
+                                    anchors.leftMargin: -7
+                                    anchors.rightMargin: -7
+                                    anchors.topMargin: -4
+                                    anchors.bottomMargin: -4
+                                    radius: 7
+                                    color: Qt.alpha(creditReadout.pulseColor, 0.20)
+                                    border.width: 1
+                                    border.color: Qt.alpha(creditReadout.pulseColor, 0.50)
+                                    opacity: 0
+                                    enabled: false
+                                }
+                                RowLayout {
+                                    id: creditRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 4
+                                    Text {
+                                        id: creditValueLabel
+                                        objectName: "creditValue_" + card.name
+                                        text: card.creditInfo.valueText || ""
+                                        textFormat: Text.PlainText
+                                        readonly property color baseColor: creditReadout.limitReached ? Theme.orange : Theme.foreground
+                                        color: creditPulse.opacity > 0.01
+                                            ? Qt.tint(baseColor, Qt.alpha(creditReadout.pulseColor, creditPulse.opacity * 0.65))
+                                            : baseColor
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                        Layout.alignment: Qt.AlignBaseline
+                                    }
+                                    Text {
+                                        id: creditUnitLabel
+                                        objectName: "creditUnit_" + card.name
+                                        visible: text.length > 0
+                                        text: card.creditInfo.unitText || ""
+                                        textFormat: Text.PlainText
+                                        color: Theme.muted
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        Layout.alignment: Qt.AlignBaseline
+                                    }
+                                }
+                                HoverHandler { id: creditHover }
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: (card.creditInfo.valueText || "") + (card.creditInfo.unitText ? " " + card.creditInfo.unitText : "")
+                                Accessible.description: card.creditInfo.tooltip || ""
+                                ToolTip.visible: creditHover.hovered && ToolTip.text.length > 0
+                                ToolTip.text: {
+                                    const lines = []
+                                    if (card.creditInfo.tooltip) lines.push(card.creditInfo.tooltip)
+                                    if (creditDelta.lastChangeText.length > 0)
+                                        lines.push("Changed " + creditDelta.lastChangeText + " since last view")
+                                    return lines.join("\n")
+                                }
+                            }
+                            Text {
+                                id: creditDelta
+                                objectName: "creditDelta_" + card.name
+                                property real delta: 0
+                                property bool positive: true
+                                property string deltaText: ""
+                                property string lastChangeText: ""
+                                property real rise: 0
+                                property real riseLimit: 0
+                                readonly property bool running: creditFloatAway.running
+                                function tryClaim() {
+                                    if (!card.presentingNotifications || !card.visible || card.width <= 0 || card.height <= 0) return
+                                    if (card.notificationViewport) {
+                                        const point = creditSlot.mapToItem(card.notificationViewport, 0, creditSlot.height / 2)
+                                        if (point.y < 0 || point.y > card.notificationViewport.height) return
+                                    }
+                                    const event = backend.claimCreditDelta(card.name)
+                                    if (!event || !event.text) return
+                                    positive = event.positive === true
+                                    delta = event.delta || 0
+                                    deltaText = event.text
+                                    lastChangeText = event.text
+                                    rise = 0
+                                    const topOffset = creditSlot.shown ? (creditSlot.height - height) / 2 : -height / 2
+                                    riseLimit = Math.min(30, Math.max(0, creditSlot.mapToItem(card, 0, topOffset).y - 4))
+                                    creditFloatAway.restart()
+                                }
+                                x: card.stacked ? parent.width - width : 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                transformOrigin: card.stacked ? Item.Right : Item.Left
+                                text: deltaText
+                                textFormat: Text.PlainText
+                                color: positive ? Theme.green : Theme.orange
+                                font.pixelSize: 20; font.weight: Font.Bold
+                                style: Text.Outline; styleColor: Theme.surface
+                                opacity: 0; z: 10; enabled: false
+                                transform: Translate { y: -creditDelta.rise }
+                                Connections {
+                                    target: card
+                                    function onPresentingNotificationsChanged() {
+                                        if (card.presentingNotifications) Qt.callLater(creditDelta.tryClaim)
+                                        else {
+                                            creditFloatAway.stop()
+                                            creditDelta.opacity = 0
+                                            creditPulse.opacity = 0
+                                            creditDelta.lastChangeText = ""
+                                        }
+                                    }
+                                    function onVisibleChanged() { if (card.visible) Qt.callLater(creditDelta.tryClaim) }
+                                    function onWidthChanged() { Qt.callLater(creditDelta.tryClaim) }
+                                }
+                                Connections {
+                                    target: backend
+                                    function onCreditDeltasChanged() { Qt.callLater(creditDelta.tryClaim) }
+                                }
+                                Connections {
+                                    target: card.notificationViewport ? card.notificationViewport.contentItem : null
+                                    function onContentYChanged() { Qt.callLater(creditDelta.tryClaim) }
+                                }
+                                Component.onCompleted: Qt.callLater(creditDelta.tryClaim)
+                                ParallelAnimation {
+                                    id: creditFloatAway
+                                    NumberAnimation { target: creditDelta; property: "rise"; from: 0; to: Theme.reducedMotion ? 0 : creditDelta.riseLimit; duration: Theme.reducedMotion ? 0 : 1200; easing.type: Easing.OutCubic }
+                                    SequentialAnimation {
+                                        NumberAnimation { target: creditDelta; property: "opacity"; from: 0; to: 1; duration: 80 }
+                                        PauseAnimation { duration: 380 }
+                                        NumberAnimation { target: creditDelta; property: "opacity"; to: 0; duration: 740 }
+                                    }
+                                    SequentialAnimation {
+                                        NumberAnimation { target: creditDelta; property: "scale"; from: Theme.reducedMotion ? 1 : 0.72; to: Theme.reducedMotion ? 1 : 1.16; duration: Theme.reducedMotion ? 0 : 150; easing.type: Easing.OutBack }
+                                        NumberAnimation { target: creditDelta; property: "scale"; to: 1; duration: Theme.reducedMotion ? 0 : 160 }
+                                    }
+                                    SequentialAnimation {
+                                        NumberAnimation { target: creditPulse; property: "opacity"; from: 0; to: creditReadout.visible ? 1.0 : 0; duration: Theme.reducedMotion ? 0 : 140; easing.type: Easing.OutCubic }
+                                        PauseAnimation { duration: Theme.reducedMotion ? 300 : 260 }
+                                        NumberAnimation { target: creditPulse; property: "opacity"; to: 0; duration: Theme.reducedMotion ? 120 : 800; easing.type: Easing.OutQuad }
+                                    }
+                                }
+                            }
+                        }
+                        Item {
+                            id: resetSlot
+                            // Keep the loader alive at zero so its notification delta can float.
+                            // An empty slot stays on the right so that delta remains inside the card.
+                            readonly property bool shown: card.hasBankedResets || card.managingReset
+                            Layout.fillWidth: false
+                            Layout.alignment: card.stacked || !shown ? Qt.AlignRight | Qt.AlignVCenter : Qt.AlignLeft | Qt.AlignTop
+                            implicitWidth: shown ? resetControl.implicitWidth : 0
+                            implicitHeight: shown ? resetControl.implicitHeight : 0
+                            Loader {
+                                id: resetControl
+                                objectName: "bankedResetControl_" + card.name
+                                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                sourceComponent: bankedResetsControl
+                            }
+                        }
                     }
                 }
             }
@@ -461,6 +649,7 @@ Rectangle {
                 Layout.fillWidth: true
                 provider: card.provider
                 clock: card.clock
+                suppressPrepaidSummary: card.hasCreditBadge && card.creditInfo.source === "details_finances"
             }
         }
         ColumnLayout {

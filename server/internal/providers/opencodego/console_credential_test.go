@@ -40,12 +40,12 @@ func Test_Provider_Fetch_v2_console_oauth_row_sends_its_organization(t *testing.
 	if !slices.Equal(data.Auth.Checked, want) {
 		t.Fatalf("checked = %#v, want %#v", data.Auth.Checked, want)
 	}
-	auths, _, requests := server.recorded()
-	if requests != 1 || len(auths) != 1 || auths[0] != "Bearer oauth-token" {
-		t.Fatalf("requests = %d authorizations = %v", requests, auths)
+	auths, paths, requests := server.recorded()
+	if requests != 2 || paths[0] != "/zen/go/v1/usage" || paths[1] != consoleBillingPath || auths[0] != "Bearer oauth-token" {
+		t.Fatalf("requests = %d paths = %v authorizations = %v", requests, paths, auths)
 	}
 	orgs := server.orgHeaders()
-	if len(orgs) != 1 || orgs[0] != "wrk_fixture" {
+	if len(orgs) < 1 || orgs[0] != "wrk_fixture" {
 		t.Fatalf("organization headers = %v", orgs)
 	}
 }

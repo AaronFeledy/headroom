@@ -7,8 +7,14 @@ ColumnLayout {
     required property var provider
     property var clock
     property bool expanded: false
+    property bool suppressPrepaidSummary: false
     readonly property var rows: { details.clock; return backend.detailRows(provider) }
-    readonly property var summary: { details.clock; return backend.detailSummary(provider) }
+    readonly property var summary: {
+        details.clock
+        const list = backend.detailSummary(provider)
+        if (!details.suppressPrepaidSummary) return list
+        return list.filter(line => !line.startsWith("Prepaid balance: ") && !line.startsWith("Previously reported: Prepaid balance: "))
+    }
     objectName: "usageDetails_" + provider.provider_name
     readonly property var trends: provider.is_success && !provider.stale
         ? (provider.buckets || []).filter(b => b.history && backend.isPercent(b)) : []

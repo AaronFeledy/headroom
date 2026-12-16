@@ -215,7 +215,7 @@ func TestGrantRPCUsesSelectedJWTAndOnlyFallsBackWhenUnavailable(t *testing.T) {
 func TestOptionalTimeoutBudgetIsBounded(t *testing.T) {
 	// Given
 	c := optionalTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == planInfoPath || r.URL.Path == sandUsagePath || r.URL.Path == grantListPath || r.URL.Path == grantBalancePath {
+		if r.URL.Path == planInfoPath || r.URL.Path == sandUsagePath || r.URL.Path == grantListPath || r.URL.Path == grantBalancePath || r.URL.Path == prepaidBillingPath {
 			if _, err := io.Copy(io.Discard, r.Body); err != nil {
 				t.Error(err)
 				return

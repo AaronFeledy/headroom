@@ -26,6 +26,9 @@ type bankCache struct {
 	planName     string
 	profileNext  time.Time
 	profileDelay time.Duration
+	prepaid      *prepaidCache
+	prepaidNext  time.Time
+	prepaidDelay time.Duration
 }
 
 func (c *Client) applyBankHeaders(req *http.Request, token string) {

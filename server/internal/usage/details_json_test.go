@@ -28,6 +28,7 @@ func TestUsageDetailsJSONEmitsExplicitNullsWhenUnknown(t *testing.T) {
 		{"window", usage.ResetWindow{}, `{"count":0,"valid_from":null,"expires_at":null}`},
 		{"products", usage.ProductUsageDetails{}, `{"state":"","observed_at":null,"parent_bucket_id":null,"items":null}`},
 		{"product", usage.ProductUsageItem{Product: "Grok Code"}, `{"product":"Grok Code","reported_percent":0}`},
+		{"credits", usage.CreditBalanceDetails{Unit: "credits"}, `{"state":"","observed_at":null,"unit":"credits","label":null,"remaining":null,"unlimited":null,"limit_reached":null,"detail_text":null}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

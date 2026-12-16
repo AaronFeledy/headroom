@@ -50,12 +50,16 @@
 //
 // # Requests and safety
 //
-// Each poll makes exactly one GET https://opencode.ai/zen/go/v1/usage with the
-// bearer token and, for console credentials, the organization header. A
-// redirect to another origin is never followed, so the token cannot leave the
-// usage origin. Reported percentages are already 0-100 and are never scaled.
-// Headroom never writes, refreshes, rotates, or logs the OpenCode sign-in,
-// including console tokens; OpenCode owns refresh.
+// Each poll makes one GET https://opencode.ai/zen/go/v1/usage with the
+// bearer token and, for console credentials, the organization header. For
+// console sign-ins, an optional cached (5m fresh / 15m stale) read of
+// `<origin>/console/api/billing/status` (same origin, sending `x-org-id`)
+// populates `usage_details.finances[].prepaid_remaining_minor` from
+// `balanceMicroCents` (floored to whole USD cents) without degrading usage or
+// auth on failure. A redirect to another origin is never followed, so the token
+// cannot leave the usage origin. Reported percentages are already 0-100 and are
+// never scaled. Headroom never writes, refreshes, rotates, or logs the OpenCode
+// sign-in, including console tokens; OpenCode owns refresh.
 //
 // # Reporting
 //

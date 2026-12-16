@@ -59,6 +59,21 @@ func attachDetails(data *usage.UsageData, summary cursorUsageSummary, optional o
 		}
 		details.Finances.Items = append(details.Finances.Items, usage.FinancialItem{Currency: "USD", Scope: &usage.UsageScope{Kind: "unknown"}, ExtraEnabled: settings.Enabled, AutoTopUpEnabled: settings.AutoTopUpEnabled})
 	}
+	if prepaid := optional.prepaid; prepaid != nil {
+		prepaidObs := usage.Observation{State: usage.DetailOK, ObservedAt: &prepaid.observed}
+		if prepaid.stale {
+			prepaidObs.State = usage.DetailStale
+		}
+		if details.Finances == nil {
+			details.Finances = &usage.FinancialDetails{Observation: prepaidObs}
+		}
+		details.Finances.Items = append(details.Finances.Items, usage.FinancialItem{
+			Currency:              "USD",
+			Scope:                 &usage.UsageScope{Kind: "personal"},
+			PrepaidRemainingMinor: prepaid.available,
+			AutoTopUpEnabled:      prepaid.autoTopUp,
+		})
+	}
 	// Sand controls are product-local; FinancialItem cannot bind them to Sand.
 	// Keep its quota metadata above, without promoting controls to account finances.
 	if optional.grants != nil {

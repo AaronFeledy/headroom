@@ -6,7 +6,10 @@
 // Headroom never opens, decodes, refreshes, or sends Antigravity credentials
 // and never calls Google's private APIs. Each poll runs
 // `agy usage --json` with these fixed arguments only (CLI 1.5.22 or newer
-// required). This checks quotas without starting a conversation. Section 6
+// required). After usage succeeds, an optional, cached (10m fresh / 30m stale)
+// `agy -p /credits --output-format json` read populates `usage_details.credits`
+// without failing usage or altering authentication on errors. This checks quotas
+// and credits without starting a conversation. Section 6
 // of Google's Antigravity Terms explicitly permits running the unmodified
 // CLI in headless mode, and Google's FAQ says
 // the same, so enabling the provider needs no terms acknowledgement. It is

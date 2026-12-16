@@ -165,10 +165,13 @@ func parseUsageResponse(body []byte, subscription *string) (usage.UsageData, err
 	}
 
 	base := usage.UsageData{ProviderName: providerName, Subtitle: subscription, SessionFromFiveHour: sessionFromFiveHour}
+	spendDetails := response.extraSpend()
+	if spendDetails != nil {
+		base.UsageDetails = &usage.UsageDetails{Finances: spendDetails}
+	}
 	if extra, ok := response.ExtraUsage.toBucket(); ok {
-		if details := response.extraSpend(); details != nil {
-			base.UsageDetails = &usage.UsageDetails{Finances: details}
-			item := details.Items[0]
+		if spendDetails != nil && len(spendDetails.Items) > 0 && spendDetails.Items[0].ExtraUsedMinor != nil {
+			item := spendDetails.Items[0]
 			status := usd(*item.ExtraUsedMinor) + " used"
 			if item.ExtraCapMinor != nil {
 				status = usd(*item.ExtraUsedMinor) + " / " + usd(*item.ExtraCapMinor)

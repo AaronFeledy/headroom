@@ -48,7 +48,7 @@ func TestConfirmedWeeklyNeverRevertsToSummaryAfterPeriodFailure(t *testing.T) {
 						return
 					}
 					fmt.Fprint(w, weeklyPeriodFixture)
-				case "POST " + planInfoPath, "POST " + sandUsagePath, "POST " + grantListPath, "POST " + grantBalancePath:
+				case "POST " + planInfoPath, "POST " + sandUsagePath, "POST " + grantListPath, "POST " + grantBalancePath, "POST " + prepaidBillingPath:
 					http.NotFound(w, r)
 				default:
 					t.Errorf("unexpected endpoint: %s %s", r.Method, r.URL.RequestURI())

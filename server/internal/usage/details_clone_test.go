@@ -32,6 +32,7 @@ func TestUsageDetailsClonePreservesNilAndEmptyCollections(t *testing.T) {
 			Plan: &usage.PlanDetails{}, Quotas: []usage.QuotaDetails{{}},
 			Finances: &usage.FinancialDetails{}, CreditGrants: &usage.CreditGrantDetails{},
 			ResetInventory: &usage.ResetInventoryDetails{}, ProductUsage: &usage.ProductUsageDetails{},
+			Credits: &usage.CreditBalanceDetails{},
 		}},
 		{"known empty collections", &usage.UsageDetails{
 			Quotas:         []usage.QuotaDetails{},
@@ -96,8 +97,9 @@ func populatedDetails() *usage.UsageDetails {
 	starts, resets := observed.Add(-time.Hour), observed.Add(time.Hour)
 	expires, validFrom := observed.Add(24*time.Hour), observed.Add(-time.Minute)
 	observation := usage.Observation{State: usage.DetailOK, ObservedAt: &observed}
-	label, product, bucket := "Pro", "Grok Code", "plan"
+	label, product, bucket, creditLabel, creditDetail := "Pro", "Grok Code", "plan", "Credits", "~100 local messages"
 	zero, limit, remaining, prepaid, extra, cap := int64(0), usage.MaxSafeInteger, int64(2400), int64(1200), int64(150), int64(5000)
+	creditRemaining := 56222.03
 	reported, valid := int64(3), int64(2)
 	enabled, disabled := true, false
 	scope := &usage.UsageScope{Kind: "team", SharedPool: &enabled}
@@ -121,6 +123,11 @@ func populatedDetails() *usage.UsageDetails {
 		ProductUsage: &usage.ProductUsageDetails{
 			Observation: observation, ParentBucketID: &bucket,
 			Items: []usage.ProductUsageItem{{Product: product, ReportedPercent: 12.5}},
+		},
+		Credits: &usage.CreditBalanceDetails{
+			Observation: observation, Unit: "credits", Label: &creditLabel,
+			Remaining: &creditRemaining, Unlimited: &disabled, LimitReached: &disabled,
+			DetailText: &creditDetail,
 		},
 	}
 }
