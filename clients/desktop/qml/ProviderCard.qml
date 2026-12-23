@@ -49,6 +49,7 @@ Rectangle {
     // A failed provider may carry its last successful reading as stale meters.
     readonly property bool stale: failed && provider.stale === true
     readonly property string readingAge: { card.clock; return backend.readingAgeLabel(provider.last_reading_at || 0) }
+    readonly property string retryStatus: { card.clock; return backend.retryStatusLabel(card.provider) }
     readonly property var loginCopy: { backend.settings; return backend.loginCopy(provider) }
     readonly property bool hasAuthCopy: !!loginCopy.title
     // A lost sign-in also offers an inline hide-until-sign-in action.
@@ -609,6 +610,14 @@ Rectangle {
                     color: Theme.muted; font.pixelSize: 11
                     Layout.fillWidth: true; wrapMode: Text.Wrap
                 }
+                Text {
+                    objectName: "providerStaleRetry_" + card.name
+                    visible: card.retryStatus.length > 0
+                    textFormat: Text.PlainText
+                    text: card.retryStatus
+                    color: Theme.muted; font.pixelSize: 11
+                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                }
             }
         }
         ColumnLayout {
@@ -701,6 +710,15 @@ Rectangle {
                         ToolTip.text: "Open Cursor sign-in in your browser"
                     }
                 }
+            }
+            Text {
+                objectName: "providerRetryStatus_" + card.name
+                visible: !card.signInCard && !card.cursorLoginRequired && card.retryStatus.length > 0
+                textFormat: Text.PlainText
+                text: card.retryStatus
+                color: Theme.muted
+                font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                Layout.topMargin: -6
             }
             ActionButton {
                 visible: !card.hasAuthCopy && !!card.provider.reauth_command

@@ -422,10 +422,14 @@ Read-only usage network failures and HTTP 408/5xx retry after 10, 20, and 40
 seconds (capped by the configured polling interval), then resume normal cadence.
 A successful attempt resets that recovery episode; requesting refresh does not.
 HTTP 429 deadlines apply to scheduled, explicit, and synchronous fetches. Valid
-`Retry-After` seconds/dates are never shortened; otherwise backoff starts at the
-larger of the configured interval or 60 seconds and doubles up to the larger of
-that interval or five minutes. OAuth refresh, credential, parsing, and trust
-failures do not receive accelerated retries.
+`Retry-After` seconds/dates are never shortened for the same credential;
+otherwise backoff starts at the larger of the configured interval or 60 seconds
+and doubles up to the larger of that interval or five minutes. For adaptive
+providers such as Claude, repeated upstream HTTP 401/403 responses back off
+exponentially up to fifteen minutes (or the provider's maximum spacing) on
+scheduled polls while still allowing manual refresh once past spacing; OAuth
+refresh, missing credential, parsing, and trust failures keep normal cadence and
+do not receive accelerated retries.
 
 Claude's usage endpoint accepts roughly one request per two minutes per token,
 and other clients spend the same budget. Claude starts at least three minutes
@@ -436,6 +440,11 @@ reading, a failed attempt, or any percent meter at 90% or more restores normal
 cadence. Every fetch path honors the learned spacing; transport failures with no
 response keep the normal transient retry. A 429 without a usable `Retry-After`
 uses the new spacing as its cooldown, while a future `Retry-After` is honored.
+While waiting on a rate-limit cooldown or HTTP auth backoff, Claude checks again
+when it detects changed credentials on disk (or in macOS Keychain during an
+explicit refresh or once a minute during a longer cooldown), at most once every
+15 seconds; returning to an already rate-limited credential still honors its
+`Retry-After`.
 Diagnostics keep `retry_after` as the upstream header and report the real
 `next_attempt_at`, `cooldown_until`, and `cooldown_source`.
 

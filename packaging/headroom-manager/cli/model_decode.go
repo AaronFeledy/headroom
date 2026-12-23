@@ -109,13 +109,20 @@ func decodeUsage(body []byte) ([]Provider, error) {
 		if hasBuckets && (len(bytes.TrimSpace(bucketsJSON)) == 0 || bytes.TrimSpace(bucketsJSON)[0] != '[') {
 			return nil, errors.New("usage server returned an invalid bucket contract")
 		}
+		var fetchStatus struct {
+			FetchedAt   json.RawMessage `json:"fetched_at"`
+			Failure     json.RawMessage `json:"failure_kind"`
+			Diagnostics *struct {
+				NextAttemptAt json.RawMessage `json:"next_attempt_at"`
+				CooldownUntil json.RawMessage `json:"cooldown_until"`
+			} `json:"diagnostics"`
+		}
+		hasFetchStatus := json.Unmarshal(raw["fetch_status"], &fetchStatus) == nil
 		if hasBuckets && provider.Error == nil {
-			var status struct {
-				FetchedAt time.Time       `json:"fetched_at"`
-				Failure   json.RawMessage `json:"failure_kind"`
-			}
-			if json.Unmarshal(raw["fetch_status"], &status) == nil && (len(status.Failure) == 0 || string(status.Failure) == "null") {
-				provider.fetchedAt = status.FetchedAt
+			if hasFetchStatus && (len(fetchStatus.Failure) == 0 || string(fetchStatus.Failure) == "null") {
+				if at := optionalDetail[time.Time](fetchStatus.FetchedAt); at != nil && !at.IsZero() {
+					provider.fetchedAt = *at
+				}
 			}
 			var rawBuckets []map[string]json.RawMessage
 			if json.Unmarshal(bucketsJSON, &rawBuckets) != nil {
@@ -135,6 +142,20 @@ func decodeUsage(body []byte) ([]Provider, error) {
 		}
 		seen[key] = true
 		if provider.Error != nil {
+			if hasFetchStatus {
+				if at := optionalDetail[time.Time](fetchStatus.FetchedAt); at != nil && !at.IsZero() {
+					provider.fetchedAt = *at
+				}
+				if fetchStatus.Diagnostics != nil {
+					if nextAt := optionalDetail[time.Time](fetchStatus.Diagnostics.NextAttemptAt); nextAt != nil && !nextAt.IsZero() {
+						provider.nextAttemptAt = *nextAt
+					}
+					if cooldownAt := optionalDetail[time.Time](fetchStatus.Diagnostics.CooldownUntil); cooldownAt != nil && !cooldownAt.IsZero() &&
+						(provider.nextAttemptAt.IsZero() || cooldownAt.After(provider.nextAttemptAt)) {
+						provider.nextAttemptAt = *cooldownAt
+					}
+				}
+			}
 			provider.Buckets = []Bucket{}
 			provider.RateLimitResetCredits = nil
 			provider.UsageDetails = nil

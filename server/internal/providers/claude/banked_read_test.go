@@ -309,6 +309,101 @@ func Test_BankedMetadata_parameter_rejection_does_not_retry_profile_errors(t *te
 	}
 }
 
+func Test_BankedMetadata_accepted_token_does_not_retry_403_as_parameter_rejection(t *testing.T) {
+	// Given a token that already succeeded with cedar_ember=1 and then receives
+	// a 403 (such as a suspended account), followed later by a 400.
+	path := writeClaudeCredentials(t, credentialFixture{Access: "fixture-access", Refresh: "fixture-refresh", ExpiresAt: futureMillis(t)})
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	var parameterCalls, plainCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/usage":
+			if r.URL.RawQuery == "cedar_ember=1" {
+				parameterCalls.Add(1)
+			} else {
+				plainCalls.Add(1)
+			}
+			code := int(status.Load())
+			if code != http.StatusOK && r.URL.RawQuery == "cedar_ember=1" {
+				w.WriteHeader(code)
+				writeResponse(t, w, `{"error":{"type":"permission_error","message":"account suspended"}}`)
+				return
+			}
+			writeResponse(t, w, fixtureUsageOnly)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	c := New(Options{CredentialsPath: path, HTTPClient: server.Client(), UsageURL: server.URL + "/usage"})
+
+	// First request succeeds with cedar_ember=1.
+	first, err := c.Fetch(context.Background())
+	if err != nil || first.Error != nil || parameterCalls.Load() != 1 || plainCalls.Load() != 0 {
+		t.Fatalf("initial fetch failed: %v %v param=%d plain=%d", err, first.Error, parameterCalls.Load(), plainCalls.Load())
+	}
+
+	// Subsequent 403 on the same token does NOT retry plain URL or remember rejection.
+	status.Store(http.StatusForbidden)
+	second, err := c.Fetch(context.Background())
+	if err != nil || second.Error == nil || second.FetchFailure == nil || second.FetchFailure.Kind != usage.FailureAuth {
+		t.Fatalf("403 result = %+v, %v", second.FetchFailure, err)
+	}
+	if parameterCalls.Load() != 2 || plainCalls.Load() != 0 {
+		t.Fatalf("accepted token retried 403 on plain URL: param=%d plain=%d", parameterCalls.Load(), plainCalls.Load())
+	}
+
+	// Explicit 400 still falls back once to the plain URL (also proving the prior
+	// 403 did not suppress cedar_ember=1).
+	status.Store(http.StatusBadRequest)
+	third, err := c.Fetch(context.Background())
+	if err != nil || third.Error != nil || parameterCalls.Load() != 3 || plainCalls.Load() != 1 {
+		t.Fatalf("400 fallback failed: err=%v dataErr=%v param=%d plain=%d", err, third.Error, parameterCalls.Load(), plainCalls.Load())
+	}
+}
+
+func Test_BankedMetadata_failed_plain_403_does_not_suppress_parameter_after_recovery(t *testing.T) {
+	// Given a fresh token that receives 403 on both cedar_ember=1 and plain URL
+	// while suspended, then recovers with the same token.
+	path := writeClaudeCredentials(t, credentialFixture{Access: "suspended-fresh", Refresh: "fixture-refresh", ExpiresAt: futureMillis(t)})
+	var suspended atomic.Bool
+	suspended.Store(true)
+	var parameterCalls, plainCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/usage" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.RawQuery == "cedar_ember=1" {
+			parameterCalls.Add(1)
+		} else {
+			plainCalls.Add(1)
+		}
+		if suspended.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			writeResponse(t, w, `{"error":{"type":"permission_error","message":"account suspended"}}`)
+			return
+		}
+		writeResponse(t, w, fixtureUsageWithStatus)
+	}))
+	defer server.Close()
+	c := New(Options{CredentialsPath: path, HTTPClient: server.Client(), UsageURL: server.URL + "/usage"})
+
+	// While suspended, both parameterized and plain return 403.
+	first, err := c.Fetch(context.Background())
+	if err != nil || first.Error == nil || parameterCalls.Load() != 1 || plainCalls.Load() != 1 {
+		t.Fatalf("suspended fetch: err=%v dataErr=%v param=%d plain=%d", err, first.Error, parameterCalls.Load(), plainCalls.Load())
+	}
+
+	// Once reactivated with the same token, cedar_ember=1 is still tried immediately.
+	suspended.Store(false)
+	recovered, err := c.Fetch(context.Background())
+	if err != nil || recovered.Error != nil || parameterCalls.Load() != 2 || plainCalls.Load() != 1 {
+		t.Fatalf("recovered fetch skipped cedar_ember=1: err=%v dataErr=%v param=%d plain=%d", err, recovered.Error, parameterCalls.Load(), plainCalls.Load())
+	}
+}
+
 func Test_BankedMetadata_claude_429_reports_usage_rate_limit_and_upstream_header(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

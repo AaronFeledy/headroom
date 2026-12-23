@@ -291,7 +291,9 @@ When a provider fails only temporarily, its card keeps the last successful
 meters as a clearly labelled stale reading: muted percentages and bars, the last
 known pace text and marker in muted colors, no live warning labels, scheduled
 reset times instead of live countdowns, and a **Last successful reading …** line
-with the current error. These messages share the provider identity group: they
+with the current error (plus last-checked and next-retry timing when the server
+reports `fetch_status.diagnostics`; non-stale failed cards that are still signed
+in show the same retry timing line). These messages share the provider identity group: they
 sit beside the logo/name/plan when that group has room, and below it in the
 narrow left column of a wide dashboard. Pacing is frozen from the last
 successful desktop snapshot, including its tooltip, and does not advance during

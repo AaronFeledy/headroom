@@ -3,7 +3,6 @@ package claude
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -83,6 +82,7 @@ type Client struct {
 	emberMu            sync.Mutex
 	emberToken         string
 	emberUntil         time.Time
+	emberAcceptedToken string
 }
 
 func (c *Client) Name() string { return c.name }
@@ -132,7 +132,7 @@ func (c *Client) Fetch(ctx context.Context) (result usage.UsageData, fetchErr er
 			return errorUsageData("Token refresh failed. Will retry."), nil
 		}
 		creds = ready
-		epoch = usage.CredentialEpoch(c.name, creds.path, fmt.Sprint(creds.source), creds.accessToken)
+		epoch = c.credentialEpoch(creds)
 		data, bank, canFetchPrepaid, statusErr, err := c.fetchUsage(ctx, creds)
 		if err != nil {
 			var typed *usage.FetchFailure

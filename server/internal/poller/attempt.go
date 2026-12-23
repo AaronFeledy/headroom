@@ -57,26 +57,36 @@ type providerState struct {
 	enabled    bool
 	generation uint64
 
-	fetchMu          fetchLock
-	lookInFlight     bool // guarded by owner.mu
-	mu               sync.RWMutex
-	entry            Entry
-	hasEntry         bool
-	lastGood         usage.UsageData
-	hasLastGood      bool
-	interval         time.Duration
-	policy           usage.PollPolicy
-	spacing          time.Duration
-	idle             time.Duration
-	cleanStreak      int
-	lastReading      reading
-	hasReading       bool
-	nextDue          time.Time
-	rateUntil        time.Time
-	attemptAt        time.Time
-	responseAt       time.Time
-	transientRetries int
-	rateDelay        time.Duration
+	fetchMu                fetchLock
+	lookInFlight           bool // guarded by owner.mu
+	fetchInFlight          bool // guarded by owner.mu
+	mu                     sync.RWMutex
+	entry                  Entry
+	hasEntry               bool
+	lastGood               usage.UsageData
+	hasLastGood            bool
+	interval               time.Duration
+	policy                 usage.PollPolicy
+	spacing                time.Duration
+	idle                   time.Duration
+	cleanStreak            int
+	lastReading            reading
+	hasReading             bool
+	nextDue                time.Time
+	rateUntil              time.Time
+	attemptAt              time.Time
+	responseAt             time.Time
+	transientRetries       int
+	rateDelay              time.Duration
+	authFailureStreak      int
+	authFailureEpoch       string
+	rateLimitedEpochs      map[string]time.Time
+	wokenEpoch             string
+	probing                bool
+	lastCredProbeAt        time.Time
+	lastSlowCredProbeAt    time.Time
+	lastInteractiveProbeAt time.Time
+	lastWakeAt             time.Time
 }
 
 type enabledSnapshot struct {
@@ -128,6 +138,7 @@ func (s enabledSnapshot) tryReserveLocked() reservation {
 
 func (s enabledSnapshot) validateReservationLocked() reservation {
 	if s.currentLocked() {
+		s.fetchInFlight = true
 		return reservationGranted
 	}
 	s.releaseLocked()
@@ -234,6 +245,30 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 		}
 		s.mu.Unlock()
 		return entry, false
+	}
+	if probe, ok := s.provider.(usage.CredentialEpochProbe); ok {
+		s.mu.Lock()
+		s.pruneRateLimitedEpochs(current)
+		hasLimited := len(s.rateLimitedEpochs) > 0
+		s.mu.Unlock()
+		if hasLimited {
+			if peek := probe.PeekCredentialEpoch(ctx, true); peek != nil && *peek != "" {
+				s.mu.Lock()
+				s.pruneRateLimitedEpochs(current)
+				if until, limited := s.rateLimitedEpochs[*peek]; limited {
+					if until.After(s.rateUntil) {
+						s.rateUntil = until
+					}
+					if s.nextDue.Before(until) {
+						s.nextDue = until
+					}
+					entry = copyEntry(s.entry)
+					s.mu.Unlock()
+					return entry, false
+				}
+				s.mu.Unlock()
+			}
+		}
 	}
 
 	data, err := fetchProvider(ctx, s.name, s.provider)

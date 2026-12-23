@@ -9,7 +9,29 @@ import (
 
 // cleanStreakToStepDown is the number of consecutive successful usage
 // responses that earns one spacing reduction.
-const cleanStreakToStepDown = 4
+const (
+	cleanStreakToStepDown = 4
+	maxAuthBackoff        = 15 * time.Minute
+)
+
+// authBackoffDelay doubles base for each consecutive upstream HTTP auth failure
+// past the first, capped at capDelay so short intervals still reach the cap.
+func authBackoffDelay(base, capDelay time.Duration, streak int) time.Duration {
+	if streak < 2 {
+		return 0
+	}
+	if base <= 0 {
+		base = time.Minute
+	}
+	if capDelay < base {
+		capDelay = base
+	}
+	delay := base
+	for step := 1; step < streak && delay < capDelay; step++ {
+		delay = min(capDelay, delay*2)
+	}
+	return delay
+}
 
 func providerPolicy(provider usage.Provider) usage.PollPolicy {
 	policied, ok := provider.(usage.PollPolicyProvider)

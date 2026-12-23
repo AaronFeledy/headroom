@@ -28,6 +28,7 @@ type Bucket struct {
 
 type Provider struct {
 	fetchedAt             time.Time
+	nextAttemptAt         time.Time
 	Auth                  *ProviderAuth          `json:"auth"`
 	ProviderName          string                 `json:"provider_name"`
 	ProviderType          string                 `json:"-"`

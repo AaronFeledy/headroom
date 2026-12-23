@@ -36,6 +36,7 @@ type credentials struct {
 	source           credentialSource
 	snapshot         credstore.Snapshot
 	store            credentialStore
+	candidates       []storeCandidate
 	rediscover       bool
 }
 

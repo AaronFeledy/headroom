@@ -203,3 +203,73 @@ func TestWatchModeFailsFastOnInvalidFlagsAndShowsOfflineReason(t *testing.T) {
 		}
 	})
 }
+
+func TestRenderShowsRetryTimingForFailedSignedInProviders(t *testing.T) {
+	now := time.Date(2026, 12, 22, 18, 22, 0, 0, time.UTC)
+	fetched := now.Add(-16 * time.Minute).Format(time.RFC3339Nano)
+	shortRetry := now.Add(10 * time.Minute).Format(time.RFC3339Nano)
+	longCooldown := now.Add(44 * time.Minute).Format(time.RFC3339Nano)
+	nextDayRetry := now.Add(26 * time.Hour).Format(time.RFC3339Nano)
+
+	cases := []struct {
+		name        string
+		body        string
+		wantContain string
+		wantAbsent  string
+	}{
+		{
+			name: "signed-in rate limited prefers later cooldown_until",
+			body: `[{"provider_name":"Claude (Secondary)","provider_type":"Claude","account":{"id":"secondary","label":"Secondary"},` +
+				`"error":"Rate limited. Will retry.","is_success":false,"needs_reauth":false,"buckets":[],` +
+				`"auth":{"state":"signed_in","sign_in_command":null,"sign_in_url":null},` +
+				`"fetch_status":{"fetched_at":"` + fetched + `","failure_kind":"rate_limited",` +
+				`"diagnostics":{"next_attempt_at":"` + shortRetry + `","cooldown_until":"` + longCooldown + `"}}}]`,
+			wantContain: "Last checked 16m ago · Next retry in 44m (",
+		},
+		{
+			name: "signed-out hides retry countdown",
+			body: `[{"provider_name":"Codex","error":"Not signed in.","is_success":false,"needs_reauth":true,"buckets":[],` +
+				`"auth":{"state":"signed_out","sign_in_command":"codex login","sign_in_url":null},` +
+				`"fetch_status":{"fetched_at":"` + fetched + `","failure_kind":"auth","diagnostics":{"next_attempt_at":"` + longCooldown + `"}}}]`,
+			wantContain: "Sign-in required",
+			wantAbsent:  "Next retry",
+		},
+		{
+			name: "legacy needs_reauth without auth hides retry countdown",
+			body: `[{"provider_name":"Cursor","error":"Log in again","is_success":false,"needs_reauth":true,"buckets":[],` +
+				`"fetch_status":{"fetched_at":"` + fetched + `","diagnostics":{"next_attempt_at":"` + longCooldown + `"}}}]`,
+			wantContain: "Sign-in required",
+			wantAbsent:  "Next retry",
+		},
+		{
+			name: "malformed fetched_at keeps valid next_attempt_at",
+			body: `[{"provider_name":"Grok","error":"API error (500)","is_success":false,"needs_reauth":false,"buckets":[],` +
+				`"fetch_status":{"fetched_at":"bad-timestamp","diagnostics":{"next_attempt_at":"` + longCooldown + `"}}}]`,
+			wantContain: "Next retry in 44m (",
+			wantAbsent:  "Last checked",
+		},
+		{
+			name: "retry crossing midnight includes date",
+			body: `[{"provider_name":"Claude","error":"Rate limited. Will retry.","is_success":false,"needs_reauth":false,"buckets":[],` +
+				`"auth":{"state":"signed_in","sign_in_command":null,"sign_in_url":null},` +
+				`"fetch_status":{"fetched_at":"` + fetched + `","diagnostics":{"next_attempt_at":"` + nextDayRetry + `"}}}]`,
+			wantContain: now.Add(26 * time.Hour).Local().Format("Jan 2 15:04"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			providers, err := decodeUsage([]byte(tc.body))
+			if err != nil {
+				t.Fatalf("decodeUsage failed: %v", err)
+			}
+			out := render(providers, now, false, map[string]warningState{})
+			if tc.wantContain != "" && !strings.Contains(out, tc.wantContain) {
+				t.Fatalf("output missing %q:\n%s", tc.wantContain, out)
+			}
+			if tc.wantAbsent != "" && strings.Contains(out, tc.wantAbsent) {
+				t.Fatalf("output unexpectedly contained %q:\n%s", tc.wantAbsent, out)
+			}
+		})
+	}
+}

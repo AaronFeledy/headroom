@@ -15,15 +15,29 @@ import (
 // fetchUsage makes at most one parameterized usage request. The same body
 // carries the ordinary windows and the cedar_ember reset-status block. Claude
 // may reject the parameter outright; that rejection is remembered per access
-// token so later polls use the plain URL until the window expires.
+// token so later polls use the plain URL until the window expires. Once a
+// token has already succeeded with the parameter, a later 403 reflects an
+// account or permission error rather than parameter rejection.
 func (c *Client) fetchUsage(ctx context.Context, creds *credentials) (usage.UsageData, *bankStatus, bool, *statusError, error) {
 	endpoint, parameterized := c.usageEndpoint(creds.accessToken)
 	data, status, canFetchPrepaid, statusErr, err := c.requestUsage(ctx, endpoint, creds)
+	if err == nil && statusErr == nil && parameterized {
+		c.rememberParameterAcceptance(creds.accessToken)
+	}
 	if err != nil || !parameterized || !parameterRejected(statusErr) {
 		return data, status, canFetchPrepaid, statusErr, err
 	}
-	c.rememberParameterRejection(creds.accessToken)
-	return c.requestUsage(ctx, c.usageURL, creds)
+	if statusErr.statusCode == http.StatusForbidden && c.parameterAccepted(creds.accessToken) {
+		return data, status, canFetchPrepaid, statusErr, err
+	}
+	plainData, plainStatus, plainCanFetchPrepaid, plainStatusErr, plainErr := c.requestUsage(ctx, c.usageURL, creds)
+	// Record parameter rejection only when the plain URL succeeds; if both fail
+	// (e.g. a suspended account returning 403), keep the parameter eligible once
+	// the account recovers.
+	if plainErr == nil && plainStatusErr == nil {
+		c.rememberParameterRejection(creds.accessToken)
+	}
+	return plainData, plainStatus, plainCanFetchPrepaid, plainStatusErr, plainErr
 }
 
 func (c *Client) requestUsage(ctx context.Context, endpoint string, creds *credentials) (usage.UsageData, *bankStatus, bool, *statusError, error) {
@@ -65,9 +79,24 @@ func (c *Client) usageEndpoint(token string) (string, bool) {
 	return withCedarEmberParam(c.usageURL), true
 }
 
+func (c *Client) rememberParameterAcceptance(token string) {
+	c.emberMu.Lock()
+	defer c.emberMu.Unlock()
+	c.emberAcceptedToken = token
+}
+
+func (c *Client) parameterAccepted(token string) bool {
+	c.emberMu.Lock()
+	defer c.emberMu.Unlock()
+	return token != "" && c.emberAcceptedToken == token
+}
+
 func (c *Client) rememberParameterRejection(token string) {
 	c.emberMu.Lock()
 	defer c.emberMu.Unlock()
+	if c.emberAcceptedToken == token {
+		c.emberAcceptedToken = ""
+	}
 	c.emberToken = token
 	c.emberUntil = time.Now().Add(paramRejectionTTL)
 }

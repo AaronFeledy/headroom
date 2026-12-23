@@ -79,6 +79,10 @@ func renderWithWidth(providers []Provider, now time.Time, color bool, warnings m
 			}
 			if provider.NeedsReauth {
 				output.WriteString("  Sign-in required\n")
+			} else if provider.Auth == nil || provider.Auth.State == "signed_in" {
+				if status := retryStatusLine(provider.fetchedAt, provider.nextAttemptAt, now); status != "" {
+					fmt.Fprintf(&output, "  %s\n", status)
+				}
 			}
 			continue
 		}
@@ -244,6 +248,44 @@ func bankedKindBreakdown(credits *RateLimitResetCredits) string {
 	return " (" + strings.Join(parts, ", ") + ")"
 }
 
+func retryStatusLine(fetchedAt, nextAttemptAt, now time.Time) string {
+	if nextAttemptAt.IsZero() {
+		return ""
+	}
+	var parts []string
+	if !fetchedAt.IsZero() {
+		if elapsed := now.Sub(fetchedAt); elapsed >= time.Minute {
+			parts = append(parts, "Last checked "+formatMinutes(int64(elapsed/time.Minute))+" ago")
+		}
+	}
+	if remaining := nextAttemptAt.Sub(now); remaining > 0 {
+		wait := "under 1m"
+		if remaining >= time.Minute {
+			seconds := int64(math.Ceil(remaining.Seconds()))
+			wait = formatMinutes((seconds + 59) / 60)
+		}
+		localNow, localRetry := now.Local(), nextAttemptAt.Local()
+		clock := localRetry.Format("15:04")
+		if localNow.Year() != localRetry.Year() || localNow.YearDay() != localRetry.YearDay() {
+			clock = localRetry.Format("Jan 2 15:04")
+		}
+		parts = append(parts, fmt.Sprintf("Next retry in %s (%s)", wait, clock))
+	} else if len(parts) > 0 {
+		parts = append(parts, "Retrying soon")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatMinutes(minutes int64) string {
+	if minutes >= 1440 {
+		return fmt.Sprintf("%dd %dh", minutes/1440, minutes%1440/60)
+	}
+	if minutes >= 60 {
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+	}
+	return fmt.Sprintf("%dm", minutes)
+}
+
 func countdown(reset *time.Time, now time.Time) string {
 	if reset == nil {
 		return "No scheduled reset"
@@ -252,14 +294,7 @@ func countdown(reset *time.Time, now time.Time) string {
 	if seconds <= 0 {
 		return "Reset pending"
 	}
-	minutes := (seconds + 59) / 60
-	if minutes >= 1440 {
-		return fmt.Sprintf("Resets in %dd %dh", minutes/1440, minutes%1440/60)
-	}
-	if minutes >= 60 {
-		return fmt.Sprintf("Resets in %dh %dm", minutes/60, minutes%60)
-	}
-	return fmt.Sprintf("Resets in %dm", minutes)
+	return "Resets in " + formatMinutes((seconds+59)/60)
 }
 
 func colored(value string, severity int, enabled bool) string {

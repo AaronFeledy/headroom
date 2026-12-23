@@ -20,6 +20,14 @@ bool signedIn(const QVariantMap &provider) {
     if (!provider.contains(QStringLiteral("auth"))) return true; // Older servers: no auth contract to contradict.
     return provider.value(QStringLiteral("auth")).toMap().value(QStringLiteral("state")).toString() == QStringLiteral("signed_in");
 }
+
+QString relativeElapsed(qint64 seconds) {
+    const qint64 minutes = qMax<qint64>(0, seconds) / 60;
+    if (minutes < 1) return QStringLiteral("just now");
+    if (minutes < 60) return QStringLiteral("%1m ago").arg(minutes);
+    if (minutes < 1440) return QStringLiteral("%1h %2m ago").arg(minutes / 60).arg(minutes % 60);
+    return QStringLiteral("%1d %2h ago").arg(minutes / 1440).arg(minutes % 1440 / 60);
+}
 }
 
 void Controller::markBackendUnavailable(bool outage, const QString &message) {
@@ -160,13 +168,39 @@ QVariantList Controller::displayProviders() const {
 QString Controller::readingAgeLabel(qint64 observedAt) const {
     if (observedAt <= 0) return {};
     const auto now = QDateTime::currentDateTime();
-    const qint64 seconds = qMax<qint64>(0, now.toSecsSinceEpoch() - observedAt);
-    const qint64 minutes = seconds / 60;
-    QString relative;
-    if (minutes < 1) relative = QStringLiteral("just now");
-    else if (minutes < 60) relative = QStringLiteral("%1m ago").arg(minutes);
-    else if (minutes < 1440) relative = QStringLiteral("%1h %2m ago").arg(minutes / 60).arg(minutes % 60);
-    else relative = QStringLiteral("%1d %2h ago").arg(minutes / 1440).arg(minutes % 1440 / 60);
+    const QString relative = relativeElapsed(now.toSecsSinceEpoch() - observedAt);
     const QString absolute = Usage::resetTimeLabel(QDateTime::fromSecsSinceEpoch(observedAt).toUTC().toString(Qt::ISODate), now);
     return absolute.isEmpty() ? relative : QStringLiteral("%1 (%2)").arg(relative, absolute);
+}
+
+QString Controller::retryStatusLabel(const QVariantMap &provider) const {
+    if (provider.value(QStringLiteral("is_success")).toBool() || !signedIn(provider)) return {};
+    if (m_maskedProviders.contains(provider.value(QStringLiteral("provider_name")).toString())) return {};
+    const auto status = provider.value(QStringLiteral("fetch_status")).toMap();
+    if (status.value(QStringLiteral("failure_kind")).toString().isEmpty()) return {};
+    const auto diagnostics = status.value(QStringLiteral("diagnostics")).toMap();
+    if (diagnostics.isEmpty()) return {};
+    QDateTime retryAt = QDateTime::fromString(diagnostics.value(QStringLiteral("next_attempt_at")).toString(), Qt::ISODateWithMs).toUTC();
+    const QDateTime cooldownUntil = QDateTime::fromString(diagnostics.value(QStringLiteral("cooldown_until")).toString(), Qt::ISODateWithMs).toUTC();
+    if (cooldownUntil.isValid() && (!retryAt.isValid() || cooldownUntil > retryAt)) retryAt = cooldownUntil;
+    if (!retryAt.isValid()) return {};
+
+    const auto now = QDateTime::currentDateTime();
+    const auto nowUtc = now.toUTC();
+    QStringList parts;
+    const QDateTime fetchedAt = QDateTime::fromString(status.value(QStringLiteral("fetched_at")).toString(), Qt::ISODateWithMs).toUTC();
+    if (fetchedAt.isValid()) {
+        const qint64 elapsed = nowUtc.toSecsSinceEpoch() - fetchedAt.toSecsSinceEpoch();
+        if (elapsed >= 60) parts.append(QStringLiteral("Last checked %1").arg(relativeElapsed(elapsed)));
+    }
+    const qint64 remaining = nowUtc.secsTo(retryAt);
+    if (remaining > 0) {
+        const QString wait = remaining < 60 ? QStringLiteral("under 1m") : Usage::remainingText(remaining);
+        const QString at = Usage::resetTimeLabel(retryAt.toString(Qt::ISODate), now);
+        parts.append(at.isEmpty() ? QStringLiteral("Next retry in %1").arg(wait)
+                                  : QStringLiteral("Next retry in %1 (%2)").arg(wait, at));
+    } else if (!parts.isEmpty()) {
+        parts.append(QStringLiteral("Retrying soon"));
+    }
+    return parts.join(QStringLiteral(" · "));
 }

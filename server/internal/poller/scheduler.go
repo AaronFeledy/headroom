@@ -4,9 +4,19 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"time"
 
 	"github.com/AaronFeledy/claude-usage-widget/server/internal/usage"
+)
+
+const (
+	credentialProbeInterval            = 5 * time.Second
+	slowCredentialProbeInterval        = time.Minute
+	interactiveCredentialProbeInterval = 5 * time.Second
+	credentialWakeFloor                = 15 * time.Second
+	credentialProbeTimeout             = 2 * time.Second
+	maxTrackedRateEpochs               = 16
 )
 
 var ErrRefreshUnavailable = errors.New("refresh unavailable")
@@ -60,18 +70,24 @@ func (p *Poller) dispatchDue(states []enabledSnapshot) {
 	if p.serviceCtx == nil || p.serviceCtx.Err() != nil {
 		return
 	}
+	baseCtx := p.serviceCtx
 	now := p.clock.Now()
 	for _, s := range states {
 		s.mu.RLock()
 		due := !now.Before(s.nextDue) && !now.Before(s.rateUntil)
 		s.mu.RUnlock()
-		if due && s.tryReserveLocked() == reservationGranted {
-			p.launch(s, true)
+		if due {
+			if s.tryReserveLocked() == reservationGranted {
+				p.launch(s, true)
+			}
+			continue
 		}
+		p.maybeStartBackgroundProbeLocked(s, baseCtx, now)
 	}
 }
 
 func (p *Poller) RequestRefresh() (RefreshResult, error) {
+	p.probeInteractiveCredentialChanges()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	states := p.enabledStatesLocked()
@@ -148,6 +164,7 @@ func (s enabledSnapshot) release() {
 
 func (s enabledSnapshot) releaseLocked() {
 	p := s.owner
+	s.fetchInFlight = false
 	s.fetchMu.Unlock()
 	// A look owns its fetch outside any refresh round.
 	if s.lookInFlight {
@@ -176,8 +193,35 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 	success := entry.Data.Error == nil
 	delay := s.scheduledDelay()
 	drawnSchedule := s.policy.ScheduledMin > 0
+	epoch := ""
+	if entry.Data.CredentialEpoch != nil {
+		epoch = *entry.Data.CredentialEpoch
+	}
 	if success {
 		s.transientRetries = 0
+		s.wokenEpoch = ""
+	} else if epoch != "" && epoch == s.wokenEpoch {
+		s.wokenEpoch = ""
+	}
+	_, probeable := s.provider.(usage.CredentialEpochProbe)
+	if failure != nil && failure.Kind == usage.FailureAuth &&
+		(failure.HTTPStatus == http.StatusUnauthorized || failure.HTTPStatus == http.StatusForbidden) &&
+		epoch != "" && (s.hasPolicy() || probeable) {
+		// 403 does not auto-refresh, so a new epoch means an external credential
+		// change. 401 may rotate the token on each attempt, so consecutive 401s
+		// keep stepping up rather than resetting the streak to 1.
+		if failure.HTTPStatus == http.StatusForbidden && s.authFailureEpoch != "" && s.authFailureEpoch != epoch {
+			s.authFailureStreak = 1
+		} else {
+			s.authFailureStreak++
+		}
+		s.authFailureEpoch = epoch
+		if authDelay := authBackoffDelay(max(s.interval, s.spacing), max(s.policy.MaxSpacing, maxAuthBackoff), s.authFailureStreak); authDelay > 0 {
+			delay = max(delay, authDelay)
+		}
+	} else {
+		s.authFailureStreak = 0
+		s.authFailureEpoch = ""
 	}
 	if failure != nil {
 		switch failure.Kind {
@@ -216,6 +260,9 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 		if until := now.Add(cooldown); until.After(s.rateUntil) {
 			s.rateUntil = until
 		}
+		if !success {
+			s.rememberRateLimitedEpoch(epoch, s.rateUntil, now)
+		}
 		if drawnSchedule || s.hasPolicy() || success {
 			delay = max(delay, cooldown)
 		} else {
@@ -233,4 +280,214 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 		delay = max(delay, s.rateUntil.Sub(now))
 	}
 	s.nextDue = now.Add(delay)
+}
+
+func (p *Poller) maybeStartBackgroundProbeLocked(s enabledSnapshot, baseCtx context.Context, now time.Time) {
+	probe, ok := s.provider.(usage.CredentialEpochProbe)
+	if !ok || !s.currentLocked() || s.fetchInFlight {
+		return
+	}
+	s.mu.Lock()
+	if s.probing {
+		s.mu.Unlock()
+		return
+	}
+	lastEpoch, remaining, waiting := s.waitingForCredentialChangeLocked(now)
+	if !waiting {
+		s.mu.Unlock()
+		return
+	}
+	allowSlow := remaining > slowCredentialProbeInterval &&
+		!s.attemptAt.IsZero() && !now.Before(s.attemptAt.Add(slowCredentialProbeInterval)) &&
+		(s.lastSlowCredProbeAt.IsZero() || !now.Before(s.lastSlowCredProbeAt.Add(slowCredentialProbeInterval)))
+	if !allowSlow && !s.lastCredProbeAt.IsZero() && now.Before(s.lastCredProbeAt.Add(credentialProbeInterval)) {
+		s.mu.Unlock()
+		return
+	}
+	s.probing = true
+	s.lastCredProbeAt = now
+	if allowSlow {
+		s.lastSlowCredProbeAt = now
+	}
+	s.mu.Unlock()
+
+	// Run off the scheduler goroutine so stalled filesystem I/O cannot delay
+	// other providers or block poller shutdown.
+	p.probes.Add(1)
+	go p.runBackgroundProbe(s, baseCtx, probe, lastEpoch, allowSlow)
+}
+
+func (p *Poller) runBackgroundProbe(s enabledSnapshot, baseCtx context.Context, probe usage.CredentialEpochProbe, lastEpoch string, allowSlow bool) {
+	defer p.probes.Done()
+	defer func() {
+		s.mu.Lock()
+		s.probing = false
+		s.mu.Unlock()
+	}()
+	probeCtx, cancel := context.WithTimeout(baseCtx, credentialProbeTimeout)
+	newEpoch := probe.PeekCredentialEpoch(probeCtx, allowSlow)
+	cancel()
+	if newEpoch == nil || *newEpoch == "" || *newEpoch == lastEpoch {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.serviceCtx == nil || p.serviceCtx.Err() != nil || !s.currentLocked() || s.fetchInFlight {
+		return
+	}
+	now := p.clock.Now()
+	s.mu.Lock()
+	woke := s.applyCredentialWakeLocked(now, lastEpoch, *newEpoch)
+	s.mu.Unlock()
+	if woke && s.tryReserveLocked() == reservationGranted {
+		p.launch(s, true)
+	}
+}
+
+func (p *Poller) probeInteractiveCredentialChanges() {
+	p.mu.Lock()
+	if p.serviceCtx == nil || p.serviceCtx.Err() != nil {
+		p.mu.Unlock()
+		return
+	}
+	baseCtx := p.serviceCtx
+	now := p.clock.Now()
+	type target struct {
+		snap      enabledSnapshot
+		probe     usage.CredentialEpochProbe
+		lastEpoch string
+	}
+	var targets []target
+	for _, s := range p.enabledStatesLocked() {
+		probe, ok := s.provider.(usage.CredentialEpochProbe)
+		if !ok || s.fetchInFlight {
+			continue
+		}
+		s.mu.Lock()
+		if s.probing {
+			s.mu.Unlock()
+			continue
+		}
+		lastEpoch, _, waiting := s.waitingForCredentialChangeLocked(now)
+		if !waiting || (!s.lastInteractiveProbeAt.IsZero() && now.Before(s.lastInteractiveProbeAt.Add(interactiveCredentialProbeInterval))) {
+			s.mu.Unlock()
+			continue
+		}
+		s.probing = true
+		s.lastInteractiveProbeAt = now
+		s.mu.Unlock()
+		targets = append(targets, target{snap: s, probe: probe, lastEpoch: lastEpoch})
+	}
+	p.mu.Unlock()
+
+	for _, item := range targets {
+		probeCtx, cancel := context.WithTimeout(baseCtx, credentialProbeTimeout)
+		ch := make(chan *string, 1)
+		p.probes.Add(1)
+		go func(item target) {
+			defer p.probes.Done()
+			defer func() {
+				item.snap.mu.Lock()
+				item.snap.probing = false
+				item.snap.mu.Unlock()
+			}()
+			ch <- item.probe.PeekCredentialEpoch(probeCtx, true)
+		}(item)
+		var newEpoch *string
+		select {
+		case newEpoch = <-ch:
+		case <-probeCtx.Done():
+		}
+		cancel()
+		if newEpoch == nil || *newEpoch == "" || *newEpoch == item.lastEpoch {
+			continue
+		}
+		p.mu.Lock()
+		if p.serviceCtx != nil && p.serviceCtx.Err() == nil && item.snap.currentLocked() && !item.snap.fetchInFlight {
+			wakeNow := p.clock.Now()
+			item.snap.mu.Lock()
+			item.snap.applyCredentialWakeLocked(wakeNow, item.lastEpoch, *newEpoch)
+			item.snap.mu.Unlock()
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (s *providerState) waitingForCredentialChangeLocked(now time.Time) (string, time.Duration, bool) {
+	if !s.hasEntry || s.entry.Data.Error == nil ||
+		s.entry.Data.CredentialEpoch == nil || *s.entry.Data.CredentialEpoch == "" {
+		return "", 0, false
+	}
+	var until time.Time
+	if now.Before(s.rateUntil) {
+		until = s.rateUntil
+	}
+	if s.authFailureStreak > 0 && s.nextDue.After(until) {
+		until = s.nextDue
+	}
+	if !now.Before(until) {
+		return "", 0, false
+	}
+	if !s.lastWakeAt.IsZero() && now.Before(s.lastWakeAt.Add(credentialWakeFloor)) {
+		return "", 0, false
+	}
+	return *s.entry.Data.CredentialEpoch, until.Sub(now), true
+}
+
+func (s *providerState) applyCredentialWakeLocked(now time.Time, lastEpoch, newEpoch string) bool {
+	currentEpoch, _, waiting := s.waitingForCredentialChangeLocked(now)
+	if !waiting || currentEpoch != lastEpoch {
+		return false
+	}
+	s.pruneRateLimitedEpochs(now)
+	if _, limited := s.rateLimitedEpochs[newEpoch]; limited {
+		return false
+	}
+	if newEpoch == s.wokenEpoch {
+		return false
+	}
+	s.wokenEpoch = newEpoch
+	s.lastWakeAt = now
+	s.rateUntil = time.Time{}
+	s.rateDelay = 0
+	s.authFailureStreak = 0
+	s.authFailureEpoch = ""
+	s.responseAt = time.Time{}
+	if s.hasPolicy() {
+		s.spacing = s.policy.MinSpacing
+		s.cleanStreak = 0
+	}
+	s.nextDue = now
+	return true
+}
+
+func (s *providerState) rememberRateLimitedEpoch(epoch string, until, now time.Time) {
+	if epoch == "" || !until.After(now) {
+		return
+	}
+	if s.rateLimitedEpochs == nil {
+		s.rateLimitedEpochs = make(map[string]time.Time)
+	}
+	s.pruneRateLimitedEpochs(now)
+	if existing, ok := s.rateLimitedEpochs[epoch]; !ok || until.After(existing) {
+		s.rateLimitedEpochs[epoch] = until
+	}
+	for len(s.rateLimitedEpochs) > maxTrackedRateEpochs {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range s.rateLimitedEpochs {
+			if oldestKey == "" || v.Before(oldestTime) {
+				oldestKey, oldestTime = k, v
+			}
+		}
+		delete(s.rateLimitedEpochs, oldestKey)
+	}
+}
+
+func (s *providerState) pruneRateLimitedEpochs(now time.Time) {
+	for k, v := range s.rateLimitedEpochs {
+		if !now.Before(v) {
+			delete(s.rateLimitedEpochs, k)
+		}
+	}
 }
