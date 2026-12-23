@@ -46,6 +46,11 @@ func (l fetchLock) Unlock() {
 	<-l.sem
 }
 
+type rateLimitedRecord struct {
+	until time.Time
+	entry Entry
+}
+
 type providerState struct {
 	name         string
 	providerType string
@@ -57,26 +62,36 @@ type providerState struct {
 	enabled    bool
 	generation uint64
 
-	fetchMu          fetchLock
-	lookInFlight     bool // guarded by owner.mu
-	mu               sync.RWMutex
-	entry            Entry
-	hasEntry         bool
-	lastGood         usage.UsageData
-	hasLastGood      bool
-	interval         time.Duration
-	policy           usage.PollPolicy
-	spacing          time.Duration
-	idle             time.Duration
-	cleanStreak      int
-	lastReading      reading
-	hasReading       bool
-	nextDue          time.Time
-	rateUntil        time.Time
-	attemptAt        time.Time
-	responseAt       time.Time
-	transientRetries int
-	rateDelay        time.Duration
+	fetchMu                fetchLock
+	lookInFlight           bool // guarded by owner.mu
+	fetchInFlight          bool // guarded by owner.mu
+	mu                     sync.RWMutex
+	entry                  Entry
+	hasEntry               bool
+	lastGood               usage.UsageData
+	hasLastGood            bool
+	interval               time.Duration
+	policy                 usage.PollPolicy
+	spacing                time.Duration
+	idle                   time.Duration
+	cleanStreak            int
+	lastReading            reading
+	hasReading             bool
+	nextDue                time.Time
+	rateUntil              time.Time
+	attemptAt              time.Time
+	responseAt             time.Time
+	transientRetries       int
+	rateDelay              time.Duration
+	authFailureStreak      int
+	authFailureEpoch       string
+	rateLimitedEpochs      map[string]rateLimitedRecord
+	wokenEpoch             string
+	probing                bool
+	lastCredProbeAt        time.Time
+	lastSlowCredProbeAt    time.Time
+	lastInteractiveProbeAt time.Time
+	lastWakeAt             time.Time
 }
 
 type enabledSnapshot struct {
@@ -128,6 +143,7 @@ func (s enabledSnapshot) tryReserveLocked() reservation {
 
 func (s enabledSnapshot) validateReservationLocked() reservation {
 	if s.currentLocked() {
+		s.fetchInFlight = true
 		return reservationGranted
 	}
 	s.releaseLocked()
@@ -235,6 +251,35 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 		s.mu.Unlock()
 		return entry, false
 	}
+	if probe, ok := s.provider.(usage.CredentialEpochProbe); ok {
+		s.mu.Lock()
+		s.pruneRateLimitedEpochs(current)
+		hasLimited := len(s.rateLimitedEpochs) > 0
+		s.mu.Unlock()
+		if hasLimited {
+			if peek := probe.PeekCredentialEpoch(ctx, true); peek != nil && *peek != "" {
+				s.mu.Lock()
+				s.pruneRateLimitedEpochs(current)
+				if rec, limited := s.rateLimitedEpochs[*peek]; limited {
+					if rec.until.After(s.rateUntil) {
+						s.rateUntil = rec.until
+					}
+					if s.nextDue.Before(rec.until) {
+						s.nextDue = rec.until
+					}
+					s.entry = copyEntry(rec.entry)
+					s.hasEntry = true
+					s.wokenEpoch = ""
+					s.authFailureStreak = 0
+					s.authFailureEpoch = ""
+					entry = copyEntry(s.entry)
+					s.mu.Unlock()
+					return entry, false
+				}
+				s.mu.Unlock()
+			}
+		}
+	}
 
 	data, err := fetchProvider(ctx, s.name, s.provider)
 
@@ -284,6 +329,9 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 	}
 	s.schedule(ctx, entry, failure, responded)
 	entry.Data.FetchStatus.Diagnostics = s.diagnostics(entry, failure)
+	if !success && entry.Data.CredentialEpoch != nil && s.rateUntil.After(completed) {
+		s.rememberRateLimitedEpoch(*entry.Data.CredentialEpoch, s.rateUntil, entry, completed)
+	}
 	s.entry = copyEntry(entry)
 	s.hasEntry = true
 	s.mu.Unlock()

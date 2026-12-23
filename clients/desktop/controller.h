@@ -106,6 +106,7 @@ public:
     void watchWindowForLooks(QWindow &window, bool capture);
     QJsonObject usageIPCResponse(const QJsonObject &request);
     Q_INVOKABLE QString readingAgeLabel(qint64 observedAt) const;
+    Q_INVOKABLE QString retryStatusLabel(const QVariantMap &provider) const;
     QVariantMap resetAction() const;
     // Display-ready kind text for one provider row, including read-only rows
     // with no reset action. Composed only by the reset policy.

@@ -46,7 +46,7 @@ func (s fileStore) unchanged(ctx context.Context, snapshot credstore.Snapshot) (
 	if err != nil {
 		return false, err
 	}
-	return info.ModTime().Equal(snapshot.ModTime), nil
+	return info.ModTime().Equal(snapshot.ModTime) && info.Size() == int64(len(snapshot.Data)), nil
 }
 
 // refresh takes Claude Code's mkdir lock when claudeCodeDir is set, then routes

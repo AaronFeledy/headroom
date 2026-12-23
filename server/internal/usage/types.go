@@ -42,6 +42,17 @@ type PollPolicyProvider interface {
 	PollPolicy() PollPolicy
 }
 
+// CredentialEpochProbe is optionally implemented by providers backed by an
+// external local credential store (such as Claude Code's credentials file).
+// PeekCredentialEpoch inspects the store read-only without network I/O,
+// token refresh, or mutating cached provider state, and returns the current
+// CredentialEpoch when a valid credential is available. When interactive is
+// false (background scheduler ticks), implementations must avoid spawning
+// external processes (such as macOS Keychain lookups).
+type CredentialEpochProbe interface {
+	PeekCredentialEpoch(ctx context.Context, interactive bool) *string
+}
+
 type UsageBucket struct {
 	Utilization float64
 	ResetsAt    *time.Time

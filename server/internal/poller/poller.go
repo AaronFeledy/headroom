@@ -47,6 +47,7 @@ type Poller struct {
 	round          map[*providerState]bool
 	workers        sync.WaitGroup
 	observers      sync.WaitGroup
+	probes         sync.WaitGroup
 	beforeReserve  func()
 	launchObserver func(func())
 }

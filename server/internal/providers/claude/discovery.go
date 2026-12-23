@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -76,7 +77,8 @@ func (c *Client) loadCredentials(ctx context.Context) (resolved *credentials, er
 		c.stateMu.Unlock()
 	}()
 	var keychainErr error
-	for index, candidate := range c.credentialCandidates(ctx) {
+	candidates := c.credentialCandidates(ctx)
+	for index, candidate := range candidates {
 		snapshot, loadErr := candidate.store.load(ctx)
 		entry := candidate.checked
 		entry.Status = "unreadable"
@@ -101,6 +103,7 @@ func (c *Client) loadCredentials(ctx context.Context) (resolved *credentials, er
 			return nil, parseErr
 		}
 		parsed.store = candidate.store
+		parsed.candidates = candidates[:index+1]
 		parsed.rediscover = keychainErr != nil || index > 0
 		checked[len(checked)-1].Status = "signed_in"
 		return parsed, nil
@@ -145,6 +148,7 @@ func (c *Client) ensureFreshCredentials(ctx context.Context, creds *credentials)
 				return nil, parseErr
 			}
 			parsed.store = ks
+			parsed.candidates = creds.candidates
 			c.stateMu.Lock()
 			c.loaded = parsed
 			c.checked = []usage.AuthChecked{{Kind: "keychain", Name: "Claude Code", Status: "signed_in"}}
@@ -167,6 +171,63 @@ func (c *Client) ensureFreshCredentials(ctx context.Context, creds *credentials)
 		return nil, err
 	}
 	return c.currentCredentials(ctx)
+}
+
+func (c *Client) credentialEpoch(creds *credentials) *string {
+	if creds == nil {
+		return nil
+	}
+	return usage.CredentialEpoch(c.name, creds.path, fmt.Sprint(creds.source), creds.accessToken)
+}
+
+// PeekCredentialEpoch inspects the candidate stores resolved by the last
+// loadCredentials call without mutating client state, refreshing tokens, or
+// making network requests. Background checks (interactive=false) skip macOS
+// Keychain subprocesses and rely on stat checks for the active file store;
+// candidate paths are reused so Windows never spawns wsl.exe here.
+func (c *Client) PeekCredentialEpoch(ctx context.Context, interactive bool) *string {
+	c.stateMu.Lock()
+	loaded := c.loaded
+	c.stateMu.Unlock()
+	if loaded == nil {
+		return nil
+	}
+	for _, candidate := range loaded.candidates {
+		if epoch, stop := c.peekCandidate(ctx, candidate, loaded, interactive); stop {
+			return epoch
+		}
+	}
+	return nil
+}
+
+func (c *Client) peekCandidate(ctx context.Context, candidate storeCandidate, loaded *credentials, interactive bool) (*string, bool) {
+	isLoaded := candidate.key == loaded.path && candidate.source == loaded.source
+	switch store := candidate.store.(type) {
+	case keychainStore:
+		if !interactive {
+			return nil, false
+		}
+	case fileStore:
+		if isLoaded {
+			if unchanged, err := store.unchanged(ctx, loaded.snapshot); err == nil && unchanged {
+				return c.credentialEpoch(loaded), true
+			}
+		}
+	default:
+		return nil, false
+	}
+	snapshot, err := candidate.store.load(ctx)
+	if err != nil {
+		if errors.Is(err, ErrCredentialsMissing) || keychainAccessError(err) {
+			return nil, false
+		}
+		return nil, true
+	}
+	parsed, err := parseCredentials(candidate.key, candidate.source, snapshot)
+	if err != nil {
+		return nil, true
+	}
+	return c.credentialEpoch(parsed), true
 }
 
 func expandConfigDir(path, home string) string {

@@ -45,7 +45,8 @@ inline QByteArray snapshot() {
 inline QByteArray snapshotWithFetchStatus(const QString &fetchedAt, const QString &epoch,
                                           const QHash<QString, QString> &failures = {},
                                           const QHash<QString, QString> &authStates = {},
-                                          const QString &error = QStringLiteral("Request timed out")) {
+                                          const QString &error = QStringLiteral("Request timed out"),
+                                          const QHash<QString, QJsonObject> &diagnostics = {}) {
     auto providers = QJsonDocument::fromJson(snapshot()).array();
     for (int i = 0; i < providers.size(); ++i) {
         auto provider = providers[i].toObject();
@@ -55,9 +56,11 @@ inline QByteArray snapshotWithFetchStatus(const QString &fetchedAt, const QStrin
             {"source", QJsonObject{{"kind", "cli"}, {"name", "Sample CLI"}}},
             {"sign_in_command", QJsonValue::Null}, {"sign_in_url", QJsonValue::Null},
             {"accepts_browser_credentials", false}, {"checked", QJsonArray{}}};
-        provider["fetch_status"] = QJsonObject{{"fetched_at", fetchedAt},
+        QJsonObject fetchStatus{{"fetched_at", fetchedAt},
             {"failure_kind", failed ? QJsonValue(failures.value(name)) : QJsonValue(QJsonValue::Null)},
             {"credential_epoch", epoch.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(epoch)}};
+        if (diagnostics.contains(name)) fetchStatus["diagnostics"] = diagnostics.value(name);
+        provider["fetch_status"] = fetchStatus;
         if (failed) {
             provider["error"] = error; provider["is_success"] = false; provider["buckets"] = QJsonArray{};
             provider["rate_limit_reset_credits"] = QJsonValue::Null;

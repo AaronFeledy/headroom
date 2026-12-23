@@ -223,6 +223,64 @@ private slots:
         QCOMPARE(shown["buckets"].toList().first().toMap()["utilization"].toDouble(), 42.0);
         QVERIFY(controller.providers().first().toMap()["buckets"].toList().isEmpty());
     }
+    void retryStatusLabelFormatsLastCheckedAndNextRetry() {
+        QTemporaryDir dir;
+        Controller controller(dir.filePath("settings.json"), nullptr, false, {}, disabledCredentials(), {}, false);
+        const auto now = QDateTime::currentDateTimeUtc();
+        auto makeProvider = [&](bool ok, const QString &failureKind, const QString &fetchedAt,
+                                const QString &nextAt, const QString &cooldownUntil,
+                                bool needsReauth = false, const QString &authState = QStringLiteral("signed_in")) {
+            QVariantMap diag;
+            if (!nextAt.isEmpty()) diag["next_attempt_at"] = nextAt;
+            if (!cooldownUntil.isEmpty()) diag["cooldown_until"] = cooldownUntil;
+            QVariantMap status{{"fetched_at", fetchedAt}};
+            if (!failureKind.isEmpty()) status["failure_kind"] = failureKind;
+            if (!diag.isEmpty()) status["diagnostics"] = diag;
+            return QVariantMap{{"provider_name", "Claude"}, {"is_success", ok}, {"needs_reauth", needsReauth},
+                {"auth", QVariantMap{{"state", authState}}}, {"fetch_status", status}};
+        };
+        // Successful, diagnostic-free, masked-outage (no failure_kind), and sign-in entries produce no retry line.
+        QVERIFY(controller.retryStatusLabel(makeProvider(true, {}, now.toString(Qt::ISODateWithMs), now.addSecs(600).toString(Qt::ISODateWithMs), {})).isEmpty());
+        QVERIFY(controller.retryStatusLabel(makeProvider(false, "rate_limited", now.toString(Qt::ISODateWithMs), {}, {})).isEmpty());
+        QVERIFY(controller.retryStatusLabel(makeProvider(false, {}, now.toString(Qt::ISODateWithMs), now.addSecs(600).toString(Qt::ISODateWithMs), {})).isEmpty());
+        QVERIFY(controller.retryStatusLabel(makeProvider(false, "auth", now.toString(Qt::ISODateWithMs), now.addSecs(600).toString(Qt::ISODateWithMs), {}, true)).isEmpty());
+        QVERIFY(controller.retryStatusLabel(makeProvider(false, "auth", now.toString(Qt::ISODateWithMs), now.addSecs(600).toString(Qt::ISODateWithMs), {}, false, "signed_out")).isEmpty());
+
+        // Freshly checked (< 1m ago) with future retry omits "Last checked".
+        const QString fresh = controller.retryStatusLabel(makeProvider(false, "transient",
+            now.addSecs(-10).toString(Qt::ISODateWithMs), now.addSecs(180).toString(Qt::ISODateWithMs), {}));
+        QVERIFY2(fresh.startsWith("Next retry in 3m ("), qPrintable(fresh));
+        QVERIFY(!fresh.contains("Last checked"));
+
+        // Older check (16m ago) with 44m cooldown shows both age and countdown.
+        const QString cooled = controller.retryStatusLabel(makeProvider(false, "rate_limited",
+            now.addSecs(-16 * 60 - 5).toString(Qt::ISODateWithMs),
+            now.addSecs(10 * 60).toString(Qt::ISODateWithMs),
+            now.addSecs(44 * 60).toString(Qt::ISODateWithMs)));
+        QVERIFY2(cooled.startsWith("Last checked 16m ago · Next retry in 44m ("), qPrintable(cooled));
+
+        // Elapsed retry deadline after an old check reports "Retrying soon".
+        const QString due = controller.retryStatusLabel(makeProvider(false, "rate_limited",
+            now.addSecs(-60 * 60 - 5).toString(Qt::ISODateWithMs),
+            now.addSecs(-5).toString(Qt::ISODateWithMs), {}));
+        QCOMPARE(due, QStringLiteral("Last checked 1h 0m ago · Retrying soon"));
+
+        // A live backend outage masking a previously healthy row must not display its old poll schedule.
+        ScriptedBackend backend; QVERIFY(backend.listen());
+        bool reachable = true;
+        const QJsonObject okDiag{{"next_attempt_at", now.addSecs(120).toString(Qt::ISODateWithMs)}};
+        const QByteArray healthyPayload = TestUsage::snapshotWithFetchStatus(
+            now.toString(Qt::ISODateWithMs), "epoch-a", {}, {}, QStringLiteral("Request timed out"), {{"Claude", okDiag}});
+        backend.respond = [&](const QByteArray &) { return reachable ? httpResponse(200, healthyPayload) : QByteArray(); };
+        QTemporaryDir outageDir;
+        Controller live(outageDir.filePath("settings.json"), nullptr, false, {}, disabledCredentials());
+        QVERIFY(live.saveSettings(QVariantMap{{"mode", "remote"}, {"url", backend.url()}, {"interval", 60}, {"notifications", false}}).isEmpty());
+        QTRY_COMPARE(live.state()["status"].toString(), QString("ready"));
+        reachable = false;
+        live.refresh();
+        QTRY_COMPARE(live.state()["status"].toString(), QString("offline"));
+        QVERIFY(live.retryStatusLabel(live.displayProviders().first().toMap()).isEmpty());
+    }
 };
 QTEST_GUILESS_MAIN(ProviderReadingsTest)
 #include "test_providerreadings.moc"

@@ -2391,6 +2391,46 @@ private slots:
         marker = findItem(window->contentItem(), "paceMarker_Grok_weekly"); QVERIFY(marker); QTRY_VERIFY(marker->isVisible());
         QCOMPARE(window->property("healthy").toInt(), 4);
     }
+    void failedAndStaleCardsShowRetryTimingWhenDiagnosticsPresent() {
+        QTemporaryDir dir;
+        const auto now = QDateTime::currentDateTimeUtc();
+        const auto fetched = now.addSecs(-16 * 60 - 5).toString(Qt::ISODateWithMs);
+        const auto retryAt = now.addSecs(44 * 60).toString(Qt::ISODateWithMs);
+        const QJsonObject diag{{"operation", "usage"}, {"http_status", 429},
+            {"next_attempt_at", retryAt}, {"cooldown_until", retryAt}, {"cooldown_source", "retry_after"}};
+        const QByteArray initial = TestUsage::snapshotWithFetchStatus(fetched, "epoch-a",
+            {{"Claude", "rate_limited"}, {"Codex", "auth"}}, {{"Codex", "signed_out"}},
+            QStringLiteral("Rate limited. Will retry."), {{"Claude", diag}, {"Codex", diag}});
+        ControllerFixture controller(dir.filePath("settings.json"), initial);
+        StartupService startup(dir.path(), QCoreApplication::applicationFilePath(), false);
+        AppInfo appInfo; UpdateService updateService(false); RemoteUpdateService remoteUpdate;
+        QQmlApplicationEngine engine;
+        loadDashboard(engine, controller, startup, appInfo, updateService, remoteUpdate, false);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()); QVERIFY(window);
+        window->resize(900, 860);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(controller.providers().size(), 4);
+
+        auto claudeRetry = findItem(window->contentItem(), "providerRetryStatus_Claude");
+        QVERIFY(claudeRetry);
+        QTRY_VERIFY(claudeRetry->isVisible());
+        QVERIFY(claudeRetry->property("text").toString().contains("Next retry"));
+        // Signed-out cards show login guidance, never a retry countdown.
+        auto codexRetry = findItem(window->contentItem(), "providerRetryStatus_Codex");
+        QVERIFY(codexRetry);
+        QVERIFY(!codexRetry->isVisible());
+
+        // After Claude succeeds once and then fails with rate_limited, the stale card also shows the retry line.
+        controller.replaceSnapshot(TestUsage::snapshotWithFetchStatus(now.addSecs(-120).toString(Qt::ISODateWithMs), "epoch-a"));
+        QTRY_VERIFY(findItem(window->contentItem(), "meter_Claude_session") && findItem(window->contentItem(), "meter_Claude_session")->isVisible());
+        controller.replaceSnapshot(TestUsage::snapshotWithFetchStatus(fetched, "epoch-a",
+            {{"Claude", "rate_limited"}}, {}, QStringLiteral("Rate limited. Will retry."), {{"Claude", diag}}));
+        auto staleRetry = findItem(window->contentItem(), "providerStaleRetry_Claude");
+        QVERIFY(staleRetry);
+        QTRY_VERIFY(staleRetry->isVisible());
+        QVERIFY(staleRetry->property("text").toString().contains("Next retry"));
+    }
 private:
     struct RowEdit {
         QString presence, auth, command, url;

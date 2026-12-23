@@ -26,6 +26,7 @@ func recoveryPoller(t *testing.T, provider usage.Provider) (*Poller, *advanceClo
 }
 
 func settle(p *Poller) {
+	p.probes.Wait()
 	for _, s := range p.enabledStates() {
 		s.fetchMu.Lock()
 		s.fetchMu.Unlock()
