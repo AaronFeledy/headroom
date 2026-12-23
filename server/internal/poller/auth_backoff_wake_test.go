@@ -280,10 +280,11 @@ func Test_Recovery_restoring_limited_token_after_other_token_403_still_honors_re
 		peekEpoch:        epochA,
 	}
 	p, clock, _ := recoveryPoller(t, provider)
+	deadlineA := clock.Now().Add(time.Hour)
 	provider.responses = []providerResult{
-		http429Result(epochA, clock.Now().Add(time.Hour)),
+		http429Result(epochA, deadlineA),
 		http403Result(epochB),
-		http403Result(epochA),
+		{data: usage.UsageData{CredentialEpoch: epochB, Buckets: []usage.Bucket{{ID: "session", Utilization: 25}}}},
 	}
 
 	// Token A gets 1-hour 429.
@@ -306,9 +307,30 @@ func Test_Recovery_restoring_limited_token_after_other_token_403_still_honors_re
 	if provider.calls.Load() != 2 {
 		t.Fatalf("restored limited token A bypassed Retry-After on scheduled poll: calls=%d", provider.calls.Load())
 	}
+	// Cached entry and diagnostics must reflect A's 429 cooldown, not B's 403.
+	restored, ok := p.Get("Claude")
+	if !ok || restored.Data.FetchStatus == nil || restored.Data.FetchStatus.CredentialEpoch == nil ||
+		*restored.Data.FetchStatus.CredentialEpoch != *epochA ||
+		restored.Data.FetchStatus.FailureKind == nil || *restored.Data.FetchStatus.FailureKind != usage.FailureRateLimited ||
+		restored.Data.FetchStatus.Diagnostics == nil ||
+		restored.Data.FetchStatus.Diagnostics.NextAttemptAt != deadlineA.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("restored entry did not reflect A's 429 cooldown: %+v", restored.Data.FetchStatus)
+	}
 	// Manual refresh also respects A's restored Retry-After.
 	if _, err := p.RequestRefresh(); !errors.Is(err, ErrRefreshRateLimited) {
 		t.Fatalf("manual refresh with restored A = %v, want ErrRefreshRateLimited", err)
+	}
+
+	// Switching back to B must wake immediately rather than being trapped behind A's cooldown.
+	provider.setPeekEpoch(epochB)
+	clock.next(credentialWakeFloor)
+	p.dispatchDue(p.enabledStates())
+	settle(p)
+	if provider.calls.Load() != 3 {
+		t.Fatalf("switching back to B did not wake from A's restored cooldown: calls=%d", provider.calls.Load())
+	}
+	if recovered, ok := p.Get("Claude"); !ok || recovered.Data.Error != nil {
+		t.Fatalf("token B did not recover: ok=%v entry=%+v", ok, recovered)
 	}
 }
 

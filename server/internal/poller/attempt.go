@@ -46,6 +46,11 @@ func (l fetchLock) Unlock() {
 	<-l.sem
 }
 
+type rateLimitedRecord struct {
+	until time.Time
+	entry Entry
+}
+
 type providerState struct {
 	name         string
 	providerType string
@@ -80,7 +85,7 @@ type providerState struct {
 	rateDelay              time.Duration
 	authFailureStreak      int
 	authFailureEpoch       string
-	rateLimitedEpochs      map[string]time.Time
+	rateLimitedEpochs      map[string]rateLimitedRecord
 	wokenEpoch             string
 	probing                bool
 	lastCredProbeAt        time.Time
@@ -255,13 +260,18 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 			if peek := probe.PeekCredentialEpoch(ctx, true); peek != nil && *peek != "" {
 				s.mu.Lock()
 				s.pruneRateLimitedEpochs(current)
-				if until, limited := s.rateLimitedEpochs[*peek]; limited {
-					if until.After(s.rateUntil) {
-						s.rateUntil = until
+				if rec, limited := s.rateLimitedEpochs[*peek]; limited {
+					if rec.until.After(s.rateUntil) {
+						s.rateUntil = rec.until
 					}
-					if s.nextDue.Before(until) {
-						s.nextDue = until
+					if s.nextDue.Before(rec.until) {
+						s.nextDue = rec.until
 					}
+					s.entry = copyEntry(rec.entry)
+					s.hasEntry = true
+					s.wokenEpoch = ""
+					s.authFailureStreak = 0
+					s.authFailureEpoch = ""
 					entry = copyEntry(s.entry)
 					s.mu.Unlock()
 					return entry, false
@@ -319,6 +329,9 @@ func (s *providerState) pollLocked(ctx context.Context, now func() time.Time) (E
 	}
 	s.schedule(ctx, entry, failure, responded)
 	entry.Data.FetchStatus.Diagnostics = s.diagnostics(entry, failure)
+	if !success && entry.Data.CredentialEpoch != nil && s.rateUntil.After(completed) {
+		s.rememberRateLimitedEpoch(*entry.Data.CredentialEpoch, s.rateUntil, entry, completed)
+	}
 	s.entry = copyEntry(entry)
 	s.hasEntry = true
 	s.mu.Unlock()

@@ -260,9 +260,6 @@ func (s *providerState) schedule(ctx context.Context, entry Entry, failure *usag
 		if until := now.Add(cooldown); until.After(s.rateUntil) {
 			s.rateUntil = until
 		}
-		if !success {
-			s.rememberRateLimitedEpoch(epoch, s.rateUntil, now)
-		}
 		if drawnSchedule || s.hasPolicy() || success {
 			delay = max(delay, cooldown)
 		} else {
@@ -461,23 +458,23 @@ func (s *providerState) applyCredentialWakeLocked(now time.Time, lastEpoch, newE
 	return true
 }
 
-func (s *providerState) rememberRateLimitedEpoch(epoch string, until, now time.Time) {
+func (s *providerState) rememberRateLimitedEpoch(epoch string, until time.Time, entry Entry, now time.Time) {
 	if epoch == "" || !until.After(now) {
 		return
 	}
 	if s.rateLimitedEpochs == nil {
-		s.rateLimitedEpochs = make(map[string]time.Time)
+		s.rateLimitedEpochs = make(map[string]rateLimitedRecord)
 	}
 	s.pruneRateLimitedEpochs(now)
-	if existing, ok := s.rateLimitedEpochs[epoch]; !ok || until.After(existing) {
-		s.rateLimitedEpochs[epoch] = until
+	if existing, ok := s.rateLimitedEpochs[epoch]; !ok || until.After(existing.until) {
+		s.rateLimitedEpochs[epoch] = rateLimitedRecord{until: until, entry: copyEntry(entry)}
 	}
 	for len(s.rateLimitedEpochs) > maxTrackedRateEpochs {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, v := range s.rateLimitedEpochs {
-			if oldestKey == "" || v.Before(oldestTime) {
-				oldestKey, oldestTime = k, v
+			if oldestKey == "" || v.until.Before(oldestTime) {
+				oldestKey, oldestTime = k, v.until
 			}
 		}
 		delete(s.rateLimitedEpochs, oldestKey)
@@ -486,7 +483,7 @@ func (s *providerState) rememberRateLimitedEpoch(epoch string, until, now time.T
 
 func (s *providerState) pruneRateLimitedEpochs(now time.Time) {
 	for k, v := range s.rateLimitedEpochs {
-		if !now.Before(v) {
+		if !now.Before(v.until) {
 			delete(s.rateLimitedEpochs, k)
 		}
 	}
